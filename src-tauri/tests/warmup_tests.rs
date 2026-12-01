@@ -148,33 +148,20 @@ fn a_warmed_code_serves_its_frame_from_the_cache() {
     );
 }
 
-// An edit landing mid-pass drops the queue with the caches. The frame playback
-// gets right after the edit must be the post-edit one: a stale frame landing
-// after the clear would serve pre-edit geometry for a whole loop.
+// An edit landing after the pass finished must still invalidate it: the queue
+// and the caches hold pre-edit frames, and the first frame playback gets after
+// the edit has to be the post-edit one. Warming to completion first (instead of
+// catching the pass mid-flight) makes those populated caches a fact of the test
+// rather than a race: one idle gap warms the whole 240-code list.
 #[test]
-fn an_edit_mid_warmup_lands_no_stale_frame() {
+fn an_edit_after_a_warm_pass_lands_no_stale_frame() {
     let state = common::spawn_stage_owner();
     state.open(&fixture("many_codes.usda"));
     let sender = state.sender();
 
     let before = request_animated_pose(&sender, Some(5.0)).expect("pose should reply");
-    // Catch the queue mid-pass: it is only filled on an idle gap, so poll until
-    // one has happened and most of the 240 codes are still pending.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let midpass = loop {
-        let progress = request_warmup_progress(&sender).expect("progress should reply");
-        if progress.1 > 0 && progress.0 < progress.1 {
-            break progress;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the queue never started: {progress:?}"
-        );
-    };
-    assert!(
-        midpass.0 < midpass.1,
-        "the queue should still be mid-pass: {midpass:?}"
-    );
+    let (warmed, total) = wait_until_warm(&sender);
+    assert_eq!(warmed, total, "the caches are full of pre-edit frames");
 
     request_set_attribute_value(
         &sender,
@@ -209,20 +196,19 @@ fn an_edit_restarts_the_queue_at_the_first_code() {
 
     let codes = request_time_codes(&sender).expect("time codes");
     let first = codes[0];
+    let last = *codes.last().expect("the fixture authors codes");
 
-    // Let the pass get under way: the cursor must be past the first code for
-    // the restart to be what puts it back in the caches.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let progress = request_warmup_progress(&sender).expect("progress should reply");
-        if progress.1 > 0 && progress.0 >= 4 && progress.0 < progress.1 {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the queue never started: {progress:?}"
-        );
-    }
+    // Let the pass finish: every code must be in the caches before the edit, so
+    // a cold first code afterwards can only mean the restart skipped it.
+    let (warmed, total) = wait_until_warm(&sender);
+    assert_eq!(warmed, total);
+    let hits = state.pose_frame_hits();
+    request_animated_pose(&sender, Some(last)).expect("pose should reply");
+    assert_eq!(
+        state.pose_frame_hits(),
+        hits + 1,
+        "the finished pass warmed the last code"
+    );
 
     request_set_attribute_value(
         &sender,
@@ -256,28 +242,34 @@ fn a_command_is_served_while_the_queue_is_still_pending() {
     state.open(&fixture("many_codes.usda"));
     let sender = state.sender();
 
-    // Sent straight after the open reply, so the owner has had only a couple
-    // of idle gaps: 240 codes cannot be warm yet, and the pose must not wait
-    // for them. The queue is filled on the next idle gap, which the pose reply
-    // does not guarantee has happened yet: poll for it (each poll is itself a
-    // command, so the pass advances at most one code per poll).
-    request_animated_pose(&sender, Some(3.0)).expect("pose should reply");
+    // The pose is the request that builds the skeleton the warm queue is filled
+    // from, so no code can have warmed before its reply: a reply that misses
+    // both caches proves the owner spent that idle gap serving the command and
+    // not the pass. A mid-pass snapshot is not a usable witness here — one idle
+    // gap warms the whole 240-code list, so a loaded machine has the pass
+    // finished before the first poll lands.
+    let hits = state.pose_frame_hits();
+    let pose = request_animated_pose(&sender, Some(3.0)).expect("pose should reply");
+    assert!(!pose.is_empty(), "the pose carries a frame");
+    assert_eq!(
+        state.pose_frame_hits(),
+        hits,
+        "the pose was evaluated live, not served from a warmed frame"
+    );
 
+    // The queue fills from the skeleton that pose built.
     let deadline = Instant::now() + Duration::from_secs(30);
-    let (warmed, total) = loop {
+    loop {
         let progress = request_warmup_progress(&sender).expect("progress should reply");
         if progress.1 > 0 {
-            break progress;
+            assert!(progress.0 <= progress.1, "{progress:?}");
+            break;
         }
         assert!(
             Instant::now() < deadline,
             "the queue should be filled by now"
         );
-    };
-    assert!(
-        warmed < total,
-        "the pose preempted the warmup instead of queueing behind it: {warmed}/{total}"
-    );
+    }
 }
 
 // Playback awareness (residual-stutter C2): a 12-pose batch is 13 owner turns
