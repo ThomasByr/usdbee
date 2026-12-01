@@ -241,6 +241,18 @@ fn node<'a>(nodes: &'a [PrimNode], path: &str) -> &'a PrimNode {
 }
 
 #[test]
+fn tree_omits_undefined_prims() {
+    // An `over`-only prim is not defined (spec 11.3): USD's own child query
+    // skips it, so the tree must too, or a flatten's prototype leftovers
+    // show up as root-level duplicates.
+    let (stage, _info) = open_stage(&fixture("undefined_proto.usda")).expect("stage should open");
+    let tree = serialize_tree(&stage).expect("tree should serialize");
+
+    assert_eq!(tree.len(), 1, "only the defined prim: {:?}", tree);
+    assert_eq!(tree[0].path, "/Scene");
+}
+
+#[test]
 fn basic_tree_matches_authored_hierarchy() {
     let state = spawn_stage_owner();
     open_via_owner(&state, "basic.usda");

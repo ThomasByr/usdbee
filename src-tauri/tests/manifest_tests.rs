@@ -363,6 +363,24 @@ fn manifest_expands_xform_prototype_renderable_subtree() {
 }
 
 #[test]
+fn manifest_omits_undefined_prims() {
+    // undefined_proto.usda mirrors an Isaac flatten: the instance's source
+    // prim stays in the namespace as a bare `over`, so the stage composes no
+    // defining specifier for it (nor for its `def` child). USD's traversal
+    // never yields such a prim, so neither may the manifest — else the
+    // leftover link meshes draw on top of the real one at the origin.
+    let nodes = open_fixture_manifest("undefined_proto.usda", None);
+
+    assert_absent(&nodes, "/Leftover_Visual");
+    assert_absent(&nodes, "/Leftover_Visual/shape");
+    assert_absent(&nodes, "/Leftover_Collision");
+    // The instance still expands its referenced prim, and real geometry stays.
+    let instanced = expect(&nodes, "/Scene/Instanced");
+    assert!(!instanced.children.is_empty());
+    assert!(expect(&nodes, "/Scene/Base/mesh").has_geometry);
+}
+
+#[test]
 fn manifest_omits_prototypes_without_instances() {
     let nodes = manifest();
 

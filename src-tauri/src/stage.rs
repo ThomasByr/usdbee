@@ -3083,7 +3083,7 @@ pub fn serialize_tree(stage: &Stage) -> Result<Vec<PrimNode>, String> {
 fn visible_children(prim: &openusd::usd::Prim) -> Result<Vec<openusd::usd::Prim>, String> {
     let mut children = Vec::new();
     for child in prim.children().map_err(stage_err)? {
-        if child.is_abstract().map_err(stage_err)? {
+        if child.is_abstract().map_err(stage_err)? || !child.is_defined().map_err(stage_err)? {
             continue;
         }
         children.push(child);
