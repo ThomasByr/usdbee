@@ -97,7 +97,11 @@ pub fn dependency_scan_from_stage(stage: &Stage, root: &Path) -> Result<Dependen
                     resolved: false,
                     size_bytes: None,
                     fallback_color: None,
-                    error_msg: Some("File not found at resolved location".to_string()),
+                    error_msg: if is_shader_source(identifier) {
+                        None
+                    } else {
+                        Some("File not found at resolved location".to_string())
+                    },
                 },
             });
         }
@@ -135,6 +139,15 @@ fn layer_stack_scan(stage: &Stage, root: &Path) -> DependencyScan {
         entries,
         degraded: true,
     }
+}
+
+/// Shader-source assets are dependencies USD records but usdbee cannot read
+/// them: the viewport renders UsdPreviewSurface only, so an MDL or MaterialX
+/// file is unsupported rather than broken. Reporting it as a missing file
+/// turns every Isaac/Omniverse export into a load error.
+fn is_shader_source(identifier: &str) -> bool {
+    let lowered = identifier.to_ascii_lowercase();
+    lowered.ends_with(".mdl") || lowered.ends_with(".mtlx")
 }
 
 fn resolved_entry(identifier: &str, root_dir: &Path) -> DependencyEntry {

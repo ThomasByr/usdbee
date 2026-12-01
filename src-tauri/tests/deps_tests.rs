@@ -29,6 +29,26 @@ fn scan_finds_referenced_asset() {
 }
 
 #[test]
+fn shader_source_asset_is_a_dependency_but_not_a_broken_ref() {
+    // An MDL shader library is a dependency USD records and usdbee cannot
+    // read: it belongs in the scan, but as unsupported, not as a missing
+    // file. A red Broken Ref here turns every Isaac export into a load error.
+    let scan = scan_dependencies(&fixture("mdl_shader.usda")).unwrap();
+
+    let dep = scan
+        .entries
+        .iter()
+        .find(|e| e.key == "OmniPBR.mdl")
+        .unwrap_or_else(|| panic!("MDL source asset must be listed: {:?}", scan.entries));
+    assert!(!dep.node.resolved);
+    assert!(
+        dep.node.error_msg.is_none(),
+        "a shader library is unsupported, not broken: {:?}",
+        dep.node
+    );
+}
+
+#[test]
 fn scan_of_self_contained_scene_returns_just_the_root() {
     let scan = scan_dependencies(&fixture("basic.usda")).unwrap();
 

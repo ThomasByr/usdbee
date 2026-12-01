@@ -22,3 +22,7 @@ export function formatBytes(bytes: number) {
 export function isTexture(path: string) {
   return /\.(png|jpe?g|exr|tiff?)$/i.test(path);
 }
+
+export function isShaderAsset(path: string) {
+  return /\.(mdl|mtlx)$/i.test(path);
+}

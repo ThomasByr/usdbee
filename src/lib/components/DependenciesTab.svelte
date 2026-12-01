@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatBytes, isTexture } from "$lib/utils/format";
+  import { formatBytes, isShaderAsset, isTexture } from "$lib/utils/format";
   import { openContainingFolder } from "$lib/utils/reveal";
 
   let {
@@ -73,6 +73,12 @@
               onchange={(e) => replaceWithColor(path, e)}
             />
           </div>
+        {:else if isShaderAsset(path)}
+          <span
+            class="size"
+            title="MDL and MaterialX shaders are not supported; the mesh renders without its material"
+            >Shader (unsupported)</span
+          >
         {:else}
           <span class="size" style="color: var(--danger);">Broken Ref</span>
         {/if}
