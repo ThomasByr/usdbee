@@ -4,20 +4,17 @@
 //! space — the same space `tessellation::mesh_data` reads points in.
 //!
 //! The math is entirely the openusd-schemas `skel` toolkit: binding
-//! resolution (`BindingAPI`), the skeleton's static data
-//! (`SkeletonResolver`), the per-prim influence set (`SkinningResolver`)
-//! and the linear-blend-skinning helpers. The one piece this module owns
-//! is the space mapping: the crate's `compute_skinned_points` returns
-//! points in SKEL space (the SkelRoot's frame), so the results must be
-//! mapped back into the mesh's local space through the mesh's
-//! local-to-SkelRoot chain `L` (points through `L⁻¹`, normals through the
-//! rotation part of `L⁻¹`, renormalized).
+//! resolution (`BindingAPI`), the skeleton's static data (`SkeletonQuery`),
+//! the per-prim influence set (`SkinningQuery`) and the linear-blend-skinning
+//! helpers. The one piece this module owns is the space mapping: the crate's
+//! `skinned_points` returns points in SKEL space (the SkelRoot's frame), so
+//! the results must be mapped back into the mesh's local space through the
+//! mesh's local-to-SkelRoot chain `L` (points through `L⁻¹`, normals through
+//! the inverse-transpose of `L⁻¹`, renormalized).
 //!
-//! The crate's resolver methods PANIC on rigid/per-vertex mismatches and
-//! on influence stride mismatches; the backend never panics on user data,
-//! so every crate call here is preceded by a validation guard and every
-//! failure surfaces as a readable `Err` (the tessellation caller then
-//! logs and renders the prim unskinned).
+//! The backend never panics on user data, so every crate call here is
+//! preceded by a validation guard and every failure surfaces as a readable
+//! `Err` (the tessellation caller then logs and renders the prim unskinned).
 
 use std::collections::HashMap;
 
@@ -115,16 +112,17 @@ pub(crate) fn skel_joint_transforms_vary(
 
 /// Skin `points` (and, when passed, per-vertex `normals`) of `prim` at
 /// `time` through its UsdSkel binding, in place. `Ok(false)` when the prim
-/// carries no `SkelBindingAPI` (the common case; the caller skips) or
-/// when the binding is rigidly deformed (rendered unskinned by scope
-/// decision); `Ok(true)` when the arrays were rewritten; `Err` for a
+/// carries no `SkelBindingAPI` (the common case; the caller skips);
+/// `Ok(true)` when the arrays were rewritten; `Err` for a
 /// detected-but-broken binding — in which case the inputs are left
 /// untouched and the caller renders them unskinned.
 ///
-/// shortcut: rigid (constant-interpolation) bindings render unskinned
-/// instead of applying their single 4×4, and blend shapes and
-/// dualQuaternion skinning are not evaluated (classic LBS only), when
-/// real rig assets need them.
+/// `time` is `None` for the default time: the authored default values, as
+/// `UsdTimeCode::Default` reads them (time samples are ignored). Rigidly
+/// deformed (constant-interpolation) prims skin through their single 4×4.
+///
+/// shortcut: blend shapes are not evaluated (skinning only), when real rig
+/// assets need them.
 pub fn skin_mesh(
     prim: &Prim,
     time: Option<f64>,
@@ -132,6 +130,7 @@ pub fn skin_mesh(
     normals: Option<&mut Vec<Vec3f>>,
 ) -> Result<bool, String> {
     let path = prim.path().to_string();
+    let time_code = time.map(TimeCode::new);
     let stage = prim.stage();
     let Some(binding) = BindingAPI::get(stage, prim.path().clone()).map_err(|e| err(&path, e))?
     else {
@@ -172,11 +171,9 @@ pub fn skin_mesh(
             if query.joint_order().is_empty() && query.blend_shape_order().is_empty() {
                 return Err(format!("skel animation source has no joints: {anim_path}"));
             }
-            // shortcut: openusd has no default-time sentinel, so a `None`
-            // time reads the animation at time 0, when a real stage-level
-            // default-time query is needed.
+            // A `None` time is the default time, as the schema reads it.
             let Some(anim_locals) = query
-                .joint_local_transforms(TimeCode::new(time.unwrap_or(0.0)))
+                .joint_local_transforms(time_code)
                 .map_err(|e| err(&path, e))?
             else {
                 return Err(format!(
@@ -236,12 +233,12 @@ pub fn skin_mesh(
         return Err(format!("skel binding without joint influences: {path}"));
     };
 
-    if skinning_resolver.is_rigidly_deformed() {
-        return Ok(false);
-    }
     if !skinning_resolver.has_joint_influences() {
         return Err(format!("skel binding without joint influences: {path}"));
     }
+    // A rigidly deformed prim shares one influence run across every point,
+    // and skins through a single 4×4 instead of per-point blending.
+    let rigid = skinning_resolver.is_rigidly_deformed();
 
     // Every guard below mirrors an assert the crate would panic on.
     let indices = binding
@@ -269,9 +266,13 @@ pub fn skin_mesh(
             weights.len()
         ));
     }
-    if indices.len() != points.len() * influences {
+    let expected_indices = match rigid {
+        true => influences,
+        false => points.len() * influences,
+    };
+    if indices.len() != expected_indices {
         return Err(format!(
-            "skel jointIndices length {} on {path} does not match {} points x {influences} influences",
+            "skel jointIndices length {} on {path} does not match {expected_indices} for {} points",
             indices.len(),
             points.len()
         ));
@@ -313,19 +314,50 @@ pub fn skin_mesh(
     }
 
     let pose = Pose::from(skinning_xforms);
-    // Points out of the crate are in skel space; the mesh renders in its
-    // own local space, so map back through the local-to-SkelRoot chain L.
-    let Some(skinned_points) = skinning_resolver
-        .skinned_points(&pose, points, None)
-        .map_err(|e| err(&path, e))?
-    else {
-        return Err(format!("skel joint influences do not resolve on {path}"));
-    };
+    // The mesh renders in its own local space, not skel space, so results map
+    // back through the local-to-SkelRoot chain L: points through L⁻¹,
+    // directions through its transpose, the inverse-transpose of L⁻¹.
     let local_to_skel = local_to_skel_root(prim, time)?;
     let Some(skel_to_local) = local_to_skel.inverse() else {
         return Err(format!(
             "skel local-to-SkelRoot transform is not invertible on {path}"
         ));
+    };
+    let dir_to_local = local_to_skel.transpose();
+    if rigid {
+        let Some(skinned) = skinning_resolver
+            .skinned_transform(&pose, time_code)
+            .map_err(|e| err(&path, e))?
+        else {
+            return Err(format!("skel joint influences do not resolve on {path}"));
+        };
+        let skinned_normals_to_local = skinned.inverse_or_max().transpose() * dir_to_local;
+        *points = points
+            .iter()
+            .map(|point| {
+                skel_to_local
+                    .transform(skinned.transform_affine((*point).into()))
+                    .to_f32()
+            })
+            .collect();
+        if let Some(normals) = normals {
+            *normals = normals
+                .iter()
+                .map(|normal| {
+                    skinned_normals_to_local
+                        .transform_dir((*normal).into())
+                        .normalize()
+                        .to_f32()
+                })
+                .collect();
+        }
+        return Ok(true);
+    }
+    let Some(skinned_points) = skinning_resolver
+        .skinned_points(&pose, points, time_code)
+        .map_err(|e| err(&path, e))?
+    else {
+        return Err(format!("skel joint influences do not resolve on {path}"));
     };
     *points = skinned_points
         .iter()
@@ -333,19 +365,18 @@ pub fn skin_mesh(
         .collect();
     if let Some(normals) = normals {
         let Some(skinned_normals) = skinning_resolver
-            .skinned_normals(&pose, normals, None)
+            .skinned_normals(&pose, normals, time_code)
             .map_err(|e| err(&path, e))?
         else {
             return Err(format!("skel joint influences do not resolve on {path}"));
         };
-        // Normals are directions: no translation, renormalize after the
-        // mapping (non-uniform scale in the chain would need the
-        // inverse-transpose; shortcut: the rotation part suffices for the
-        // rigid-bone transforms real rigs use).
+        // The crate already carried each normal through the inverse-transpose
+        // of its skinning transform and normalized it; only the mapping back
+        // into the mesh's local space is ours to do.
         *normals = skinned_normals
             .iter()
             .map(|normal| {
-                skel_to_local
+                dir_to_local
                     .transform_dir((*normal).into())
                     .normalize()
                     .to_f32()

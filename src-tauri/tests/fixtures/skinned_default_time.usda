@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    defaultPrim = "Rig"
+    startTimeCode = 0
+    endTimeCode = 10
+)
+
+def SkelRoot "Rig"
+{
+    def Skeleton "Skel" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token[] joints = ["J"]
+        uniform matrix4d[] bindTransforms = [
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+        ]
+        uniform matrix4d[] restTransforms = [
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+        ]
+        prepend rel skel:animationSource = </Rig/Anims/Pose>
+    }
+
+    def Scope "Anims"
+    {
+        def SkelAnimation "Pose"
+        {
+            uniform token[] joints = ["J"]
+            float3[] translations = [(0, 1, 0)]
+            float3[] translations.timeSamples = {
+                0: [(0, 0, 0)],
+                10: [(0, 0, 0)]
+            }
+            quatf[] rotations = [(1, 0, 0, 0)]
+            half3[] scales = [(1, 1, 1)]
+        }
+    }
+
+    def Mesh "Tip" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        int[] primvars:skel:jointIndices = [0, 0, 0] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights = [1, 1, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        prepend rel skel:skeleton = </Rig/Skel>
+    }
+}

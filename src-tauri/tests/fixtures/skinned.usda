@@ -212,6 +212,10 @@ def SkelRoot "Rig"
         int[] faceVertexCounts = [3]
         int[] faceVertexIndices = [0, 1, 2]
         point3f[] points = [(1, 0, 0), (2, 0, 0), (1, 1, 0)]
+        normal3f[] normals = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
         int[] primvars:skel:jointIndices = [2] (
             elementSize = 1
             interpolation = "constant"

@@ -1,0 +1,87 @@
+#usda 1.0
+(
+    defaultPrim = "Rig"
+    startTimeCode = 0
+    endTimeCode = 10
+)
+
+def SkelRoot "Rig"
+{
+    def Skeleton "Skel" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token[] joints = ["J"]
+        uniform matrix4d[] bindTransforms = [
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+        ]
+        uniform matrix4d[] restTransforms = [
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+        ]
+        prepend rel skel:animationSource = </Rig/Anims/Stretch>
+    }
+
+    def Scope "Anims"
+    {
+        def SkelAnimation "Stretch"
+        {
+            uniform token[] joints = ["J"]
+            float3[] translations = [(0, 0, 0)]
+            quatf[] rotations = [(1, 0, 0, 0)]
+            half3[] scales.timeSamples = {
+                0: [(1, 1, 1)],
+                10: [(2, 1, 1)]
+            }
+        }
+    }
+
+    def Mesh "Sheet" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 1, 0), (-1, 1, 0)]
+        normal3f[] normals = [(0.7071068, 0.7071068, 0), (0.7071068, 0.7071068, 0), (0.7071068, 0.7071068, 0)] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        int[] primvars:skel:jointIndices = [0, 0, 0] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights = [1, 1, 1] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        prepend rel skel:skeleton = </Rig/Skel>
+    }
+
+    def Xform "Scaled"
+    {
+        double3 xformOp:scale = (1, 2, 1)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+
+        def Mesh "Sheet_scaled" (
+            prepend apiSchemas = ["SkelBindingAPI"]
+        )
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 1, 0), (-1, 1, 0)]
+            normal3f[] normals = [(0.7071068, 0.7071068, 0), (0.7071068, 0.7071068, 0), (0.7071068, 0.7071068, 0)] (
+                elementSize = 1
+                interpolation = "vertex"
+            )
+            int[] primvars:skel:jointIndices = [0, 0, 0] (
+                elementSize = 1
+                interpolation = "vertex"
+            )
+            float[] primvars:skel:jointWeights = [1, 1, 1] (
+                elementSize = 1
+                interpolation = "vertex"
+            )
+            prepend rel skel:skeleton = </Rig/Skel>
+        }
+    }
+}

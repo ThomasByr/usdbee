@@ -226,17 +226,103 @@ fn non_vertex_authored_normals_are_replaced_by_generated_on_skinned_prims() {
 }
 
 #[test]
-fn rigid_binding_renders_unskinned_without_panic() {
+fn rigid_binding_follows_its_single_skin_transform() {
     let (stage, _info) = open_stage(&fixture("skinned.usda")).expect("skinned stage should open");
 
     // Hose_rigid is constant-interpolation (one influence for the whole
-    // prim): by scope decision it renders with its authored points, at
-    // every time code, instead of being rigid-skinned.
+    // prim): its single skinned 4x4 rotates the prim a quarter turn about
+    // joint C's bind origin (4,0,0) while C moves to (4,0,1). BakeSkinning
+    // constants: at t=0 that transform is the identity (C sits at its bind
+    // pose), at t=10 the prim turns and translates with C.
     const AUTHORED: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [1.0, 1.0, 0.0]];
-    for time in [0.0, 10.0] {
-        let mesh = tessellate(&stage, "/Rig/Hose_rigid", time);
-        assert_points_close(&mesh.positions, &AUTHORED);
+    const EXPECTED_T10: [[f32; 3]; 3] = [[4.0, -3.0, 1.0], [4.0, -2.0, 1.0], [3.0, -3.0, 1.0]];
+    // Normals take that same 4x4's inverse-transpose (a quarter turn): the x
+    // normal becomes +y, the y normal -x, the z normal stays.
+    const EXPECTED_NORMALS: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    const EXPECTED_NORMALS_T10: [[f32; 3]; 3] =
+        [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let mesh = tessellate(&stage, "/Rig/Hose_rigid", 0.0);
+    assert_points_close(&mesh.positions, &AUTHORED);
+    assert_points_close(
+        &mesh.normals.expect("authored vertex normals survive"),
+        &EXPECTED_NORMALS,
+    );
+    let mesh = tessellate(&stage, "/Rig/Hose_rigid", 10.0);
+    assert_points_close(&mesh.positions, &EXPECTED_T10);
+    assert_points_close(
+        &mesh.normals.expect("authored vertex normals survive"),
+        &EXPECTED_NORMALS_T10,
+    );
+}
+
+#[test]
+fn skinned_normals_take_the_inverse_transpose() {
+    let (stage, _info) =
+        open_stage(&fixture("skinned_scale.usda")).expect("scale fixture stage should open");
+
+    // The bone scales 2x along x: the 45-degree normal's plane x + y = 0
+    // becomes x/2 + y = 0, whose normal is (1,2,0) normalized (BakeSkinning
+    // constants). A rotation-only mapping would leave (0.7071,0.7071,0).
+    const EXPECTED_T10_POINTS: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [2.0, 1.0, 0.0], [-2.0, 1.0, 0.0]];
+    const INVERSE_TRANSPOSE: [[f32; 3]; 3] = [
+        [0.4472136, 0.8944272, 0.0],
+        [0.4472136, 0.8944272, 0.0],
+        [0.4472136, 0.8944272, 0.0],
+    ];
+    let mesh = tessellate(&stage, "/Rig/Sheet", 10.0);
+    assert_points_close(&mesh.positions, &EXPECTED_T10_POINTS);
+    let normals = mesh.normals.expect("authored vertex normals survive");
+    assert_points_close(&normals, &INVERSE_TRANSPOSE);
+    for normal in &normals {
+        assert!(
+            (normal[0] - 0.7071068).abs() > 0.2,
+            "rotation-only skinning would answer 0.7071 on x, got {normal:?}"
+        );
     }
+
+    // The same sheet under a 2x-scaled ancestor: the back-mapping into the
+    // mesh's local space is the inverse-transpose of L^-1, which is L's own
+    // transpose. BakeSkinning answers (0.447214, 1.788854, 0) before the
+    // renderer's renormalization; the rotation part of L^-1 would leave the
+    // normal at (0.7071,0.7071,0).
+    const EXPECTED_SCALED_T10_POINTS: [[f32; 3]; 3] =
+        [[0.0, 0.0, 0.0], [2.0, 0.5, 0.0], [-2.0, 0.5, 0.0]];
+    const SCALED_INVERSE_TRANSPOSE: [[f32; 3]; 3] = [
+        [0.2425356, 0.9701425, 0.0],
+        [0.2425356, 0.9701425, 0.0],
+        [0.2425356, 0.9701425, 0.0],
+    ];
+    let mesh = tessellate(&stage, "/Rig/Scaled/Sheet_scaled", 10.0);
+    assert_points_close(&mesh.positions, &EXPECTED_SCALED_T10_POINTS);
+    let normals = mesh.normals.expect("authored vertex normals survive");
+    assert_points_close(&normals, &SCALED_INVERSE_TRANSPOSE);
+    for normal in &normals {
+        assert!(
+            (normal[0] - 0.7071068).abs() > 0.2,
+            "the rotation part of L^-1 would answer 0.7071 on x, got {normal:?}"
+        );
+    }
+}
+
+#[test]
+fn default_time_poses_with_the_authored_default() {
+    let (stage, _info) = open_stage(&fixture("skinned_default_time.usda"))
+        .expect("default-time fixture stage should open");
+
+    // The animation's translations default to (0,1,0) while every time
+    // sample is (0,0,0): a `None` time reads the authored default (the
+    // crate's default-time walk skips time samples), so the points move.
+    const EXPECTED_DEFAULT: [[f32; 3]; 3] = [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 2.0, 0.0]];
+    const AUTHORED: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+
+    let tip = prim(&stage, "/Rig/Tip").expect("test prim should resolve");
+    let mesh = tessellate_prim(&tip, None)
+        .expect("tessellation should not fail for the tested prim")
+        .expect("the tested prim is a Mesh");
+    assert_points_close(&mesh.positions, &EXPECTED_DEFAULT);
+
+    let mesh = tessellate(&stage, "/Rig/Tip", 0.0);
+    assert_points_close(&mesh.positions, &AUTHORED);
 }
 
 #[test]
@@ -309,13 +395,12 @@ fn skel_animated_mesh_is_geometry_animated() {
         assert!(node.animated, "{path} carries a motion signal");
     }
 
-    // The rigid binding renders authored (unskinned) but is still
-    // flagged: the over-flag is conservative, and a future rigid fix
-    // must flip this assert.
+    // The rigid binding now skins through its single 4x4, and its
+    // animation still varies, so the flag stays.
     let rigid = expect(&nodes, "/Rig/Hose_rigid");
     assert!(
         rigid.geometry_animated,
-        "rigid binding is over-flagged until rigid skinning is supported"
+        "rigid binding follows its animated joint"
     );
 
     // A plain static mesh in the same rig stays unflagged.
