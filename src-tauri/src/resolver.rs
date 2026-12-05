@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use openusd::ar::{self, DefaultResolver};
 
-use crate::fetcher::cached_path_for;
+use crate::fetcher::{cached_path_for, get_usdbee_cache_dir};
 use crate::parser::remote_url;
 
 /// Resolves local assets through the download cache and its `extracted/`
@@ -74,6 +74,13 @@ impl ar::Resolver for CacheResolver {
     fn identity(&self) -> String {
         format!("usdbee-cache:{}", self.cache_dir.display())
     }
+}
+
+/// The resolver a stage reads its assets through: the download cache and its
+/// `extracted/` tree, so an authored asset and the asset discovery beside it
+/// see the same files.
+pub fn stage_resolver() -> CacheResolver {
+    CacheResolver::new(get_usdbee_cache_dir())
 }
 
 #[cfg(test)]

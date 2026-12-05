@@ -56,8 +56,9 @@ pub fn dependency_scan_from_stage(stage: &Stage, root: &Path) -> Result<Dependen
     let deps = match all_dependencies(stage, Root::Path(&root_str)) {
         Ok(deps) => deps,
         // The stage opened this far, so the walk only failed on an asset
-        // openusd cannot read: a layer format, or a path it cannot expand
-        // (a UDIM pattern or a clip template). Answer from the layer stack.
+        // openusd cannot read: a layer format its registry leaves unregistered
+        // (`.mtlx`), or a path it cannot expand (a clip template, a variable
+        // expression). Answer from the layer stack.
         Err(
             openusd::Error::UnsupportedFormat(_)
             | openusd::Error::Dependency(openusd::usd_utils::DependencyError::Unsupported { .. }),
@@ -118,10 +119,11 @@ pub fn dependency_scan_from_stage(stage: &Stage, root: &Path) -> Result<Dependen
 /// layer stack, without the root layer (the full walk leaves it out too) and
 /// without the session layers (bookkeeping, not scene content).
 /// shortcut: assets of healthy layers (e.g. a root-layer PNG) are not
-/// rediscovered, and an asset expansion openusd cannot compute (UDIM pattern,
-/// clip template) hides the assets it would have found; upgrade when
-/// openusd's format registry reads MaterialX and its walk expands these paths
-/// (openusd issues #214/#215) and the full walk succeeds again.
+/// rediscovered, and an asset expansion openusd cannot compute (a clip
+/// template, a variable expression) hides the assets it would have found;
+/// upgrade when openusd's format registry reads MaterialX and its walk
+/// expands these paths (openusd issues #214/#215) and the full walk succeeds
+/// again.
 fn layer_stack_scan(stage: &Stage, root: &Path) -> DependencyScan {
     let root_dir = root.parent().unwrap_or(Path::new(""));
     let root_id = clean(&root.to_string_lossy());

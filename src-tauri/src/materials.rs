@@ -7,6 +7,7 @@
 //! texture files degrade to absent data, never errors. Only a broken path
 //! or a composition failure is an `Err`.
 
+use openusd::ar::UdimPath;
 use openusd::gf;
 use openusd::sdf;
 use openusd::usd::{Prim, SchemaBase, Stage};
@@ -19,6 +20,7 @@ use openusd_schemas::shade::{
 use serde::{Deserialize, Serialize};
 
 use crate::parser::display_path;
+use crate::resolver::stage_resolver;
 use crate::values::{serialize_payload, ValuePayload};
 
 /// One serialized material: the material prim's name and its
@@ -456,93 +458,80 @@ fn texture_file(input: &Input) -> Result<Option<String>, String> {
 /// The authored placeholder for a UDIM tile number.
 const UDIM_TOKEN: &str = "<UDIM>";
 
-/// The 4-digit tile numbers a UDIM set spans: the 10x10 grid, 1001 to 1100.
-const UDIM_TILES: std::ops::RangeInclusive<u32> = 1001..=1100;
-
-/// A tile number: a whole 4-digit segment in range. Anything else (a plain
-/// name, a longer or shorter run, a non-numeric segment) is no tile.
-fn tile_number(segment: &str) -> Option<u32> {
+/// A tile number spelled out: a whole 4-digit segment in the 10x10 grid, 1001
+/// to 1100.
+fn tile_number(segment: &str) -> Option<u16> {
     if segment.len() != 4 {
         return None;
     }
-    let tile = segment.parse::<u32>().ok()?;
-    UDIM_TILES.contains(&tile).then_some(tile)
+    segment
+        .parse::<u16>()
+        .ok()
+        .filter(|tile| (1001..=1100).contains(tile))
 }
 
-/// The tile pattern `name` spells, as the text before and after the tile
-/// number: the `<UDIM>` token when present (it wins wherever it sits), else a
-/// dot-separated 4-digit run in tile range. None when the name is no pattern.
-fn udim_pattern(name: &str) -> Option<(&str, &str)> {
-    if let Some(at) = name.find(UDIM_TOKEN) {
-        return Some((&name[..at], &name[at + UDIM_TOKEN.len()..]));
-    }
+/// The `<UDIM>` path a concrete tile spelling stands for: `.1001.` becomes
+/// `.<UDIM>.`, so both spellings enumerate the same sibling set. None when no
+/// dot-separated tile segment is there.
+fn literal_pattern(path: &str) -> Option<String> {
     let mut start = 0;
-    for segment in name.split('.') {
+    for segment in path.split('.') {
         let end = start + segment.len();
         if tile_number(segment).is_some() {
-            return Some((&name[..start], &name[end..]));
+            return Some(format!("{}{UDIM_TOKEN}{}", &path[..start], &path[end..]));
         }
         start = end + 1;
     }
     None
 }
 
-/// The sibling tiles of a UDIM texture input, sorted by tile. The authored
-/// path's own directory is listed when it is already absolute (the resolved
-/// spelling); a relative one is anchored at the authoring layer's directory,
-/// as value resolution would anchor it.
-/// shortcut: a pattern with no readable siblings answers None, which leaves the
+/// The sibling tiles of a UDIM texture input, sorted by tile: the authored
+/// spelling read as a UDIM path, else a concrete tile spelling read as the set
+/// it belongs to. Tiles are read through the stage's resolver, so a set inside
+/// a package or in the download cache enumerates like a loose one, anchored the
+/// way the authoring layer anchors the asset paths it authors.
+/// shortcut: a pattern with no resolvable tiles answers None, which leaves the
 /// frontend on the authored spelling exactly as a missing file does today;
-/// upgrade if an asset keeps its tiles outside the pattern's own directory
+/// upgrade if an asset needs a tile set that no resolver can read. Each read
+/// probes the grid through the resolver (the crate's own perf TODO), so a
+/// material batch that shows it is the place to cache the resolver.
 fn udim_tiles(input: &Input, file_path: &str) -> Option<Vec<UdimTile>> {
-    let path = std::path::Path::new(file_path);
-    let (prefix, suffix) = udim_pattern(path.file_name()?.to_str()?)?;
-    let directory = udim_directory(input, path)?;
-    let mut tiles: Vec<UdimTile> = std::fs::read_dir(directory)
+    let udim =
+        UdimPath::parse(file_path).or_else(|| UdimPath::parse(&literal_pattern(file_path)?))?;
+    // An anonymous authoring layer anchors nothing, as it does for the asset
+    // path itself: no anchor, no tiles.
+    let layer = input
+        .attribute()
+        .resolve_info()
         .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let middle = name.to_str()?.strip_prefix(prefix)?.strip_suffix(suffix)?;
-            let tile = tile_number(middle)?;
-            let path = entry.path();
-            // metadata follows a symlink, so a linked tile still counts while a
-            // directory named like a tile (or a dangling or looping link) does not
-            if !std::fs::metadata(&path).ok()?.is_file() {
-                return None;
-            }
-            let file_path = std::fs::canonicalize(&path).unwrap_or(path);
-            Some(UdimTile {
-                tile,
-                file_path: crate::parser::clean(&file_path.to_string_lossy()),
-            })
+        .spec_site()?
+        .layer
+        .clone();
+    // A busy layer (an edit in flight) leaves the tile resolved as it is spelled.
+    let anchored = |tile: &str| {
+        layer
+            .absolute_path(tile)
+            .unwrap_or_else(|_| tile.to_string())
+    };
+    let resolver = stage_resolver();
+    let tiles: Vec<UdimTile> = udim
+        .resolve_tiles(&resolver, Some(&anchored))
+        .into_iter()
+        // A directory named like a tile has no pixels to decode; a packaged
+        // tile is an entry, not a path on disk.
+        .filter(|tile| {
+            openusd::ar::is_package_relative_path(&tile.path.to_string_lossy())
+                || tile.path.is_file()
+        })
+        .map(|tile| UdimTile {
+            tile: u32::from(tile.number),
+            file_path: crate::parser::clean(&tile.path.to_string_lossy()),
         })
         .collect();
     if tiles.is_empty() {
         return None;
     }
-    tiles.sort_by_key(|tile| tile.tile);
     Some(tiles)
-}
-
-/// The directory a UDIM pattern's tiles live in: the file's own parent when it
-/// is absolute, else the directory of the layer that authored the asset path
-/// joined with the authored relative parent. None when that layer has no
-/// resolved location (an in-memory stage) — a fail-soft answer, never an error.
-fn udim_directory(input: &Input, path: &std::path::Path) -> Option<std::path::PathBuf> {
-    let parent = path.parent().unwrap_or_else(|| std::path::Path::new(""));
-    if parent.is_absolute() {
-        return Some(parent.to_path_buf());
-    }
-    let attribute = input.attribute();
-    let layer = attribute.resolve_info().ok()?.spec_site()?.layer.clone();
-    let resolved = attribute
-        .stage()
-        .layer(layer.identifier())
-        .ok()??
-        .resolved_path()
-        .map(std::path::PathBuf::from)?;
-    Some(resolved.parent()?.join(parent))
 }
 
 /// The primvar the texture's `inputs:st` chain reads (the primvar reader's
@@ -713,29 +702,28 @@ mod tests {
     use super::*;
     use openusd_schemas::shade::NodeGraph;
 
-    /// Spec R7: the `<UDIM>` token wins wherever it sits, a dot-separated
-    /// 4-digit run in range is a pattern, and a plain name is none.
+    /// The concrete spelling a UDIM set can also be authored as: a
+    /// dot-separated 4-digit run in range becomes the token, and anything else
+    /// stays no pattern.
     #[test]
-    fn udim_pattern_detection() {
-        assert_eq!(udim_pattern("tex.<UDIM>.png"), Some(("tex.", ".png")));
-        assert_eq!(udim_pattern("<UDIM>.png"), Some(("", ".png")));
+    fn literal_tile_spellings_become_the_token_pattern() {
         assert_eq!(
-            udim_pattern("tex.1002.png"),
-            Some(("tex.", ".png")),
+            literal_pattern("tex.1002.png").as_deref(),
+            Some("tex.<UDIM>.png"),
             "a numbered literal is the same pattern"
         );
         assert_eq!(
-            udim_pattern("tex.<UDIM>.1001.png"),
-            Some(("tex.", ".1001.png"))
-        );
-        assert_eq!(
-            udim_pattern("tex.1100.png"),
-            Some(("tex.", ".png")),
+            literal_pattern("/a/tex.1100.png").as_deref(),
+            Some("/a/tex.<UDIM>.png"),
             "1100 closes the 10x10 grid"
         );
-        assert_eq!(udim_pattern("tex.1101.png"), None, "out of tile range");
-        assert_eq!(udim_pattern("checker.png"), None);
-        assert_eq!(udim_pattern("tex.10011.png"), None, "not a 4-digit run");
+        assert_eq!(
+            literal_pattern("tex.1001.png").as_deref(),
+            Some("tex.<UDIM>.png")
+        );
+        assert_eq!(literal_pattern("tex.1101.png"), None, "out of tile range");
+        assert_eq!(literal_pattern("checker.png"), None);
+        assert_eq!(literal_pattern("tex.10011.png"), None, "not a 4-digit run");
         assert_eq!(tile_number("1001"), Some(1001));
         assert_eq!(tile_number("1001.png"), None);
         assert_eq!(tile_number(""), None);

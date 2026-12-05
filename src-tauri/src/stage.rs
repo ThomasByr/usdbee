@@ -29,7 +29,7 @@ use crate::fetcher::get_usdbee_cache_dir;
 use crate::lights::{stage_lights, LightInfo};
 use crate::materials::{material_info, MaterialInfo};
 use crate::parser::{dependency_scan_from_stage, display_path, DependencyScan};
-use crate::resolver::CacheResolver;
+use crate::resolver::stage_resolver;
 use crate::skinning::{skel_joint_transforms_vary, SkelAnimMemo};
 use crate::tessellation::{pack_geometry, tessellate_prim};
 use crate::values::{
@@ -1787,7 +1787,7 @@ pub fn open_stage(path: &Path) -> Result<(Stage, StageInfo), String> {
     let path_str = path
         .to_str()
         .ok_or_else(|| format!("USD stage path is not valid UTF-8: {}", path.display()))?;
-    let resolver = CacheResolver::new(get_usdbee_cache_dir());
+    let resolver = stage_resolver();
     let mut builder = Stage::builder()
         // Registers every enabled openusd-schemas family so `is_a`/
         // `from_prim` detection and schema-declared fallbacks resolve
@@ -3011,7 +3011,7 @@ fn export_stage_as_usdz(
             .export(&package_root_path)
             .map_err(|e| format!("failed to prepare the stage for '{}': {}", path, e))?;
 
-        let resolver = CacheResolver::new(get_usdbee_cache_dir());
+        let resolver = stage_resolver();
         let package_stage = Stage::builder()
             .schema_registry(openusd_schemas::schema_registry())
             .resolver(resolver)

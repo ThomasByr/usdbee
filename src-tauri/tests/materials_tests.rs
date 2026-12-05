@@ -966,7 +966,11 @@ fn plain_texture_answers_no_udim_tiles() {
 // A UDIM stage in a scratch directory, so a test controls every entry beside
 // the pattern: a real tile file, a directory that only looks like one, a tile
 // at the edge of the grid.
-const SCRATCH_UDIM_STAGE: &str = r#"#usda 1.0
+fn udim_stage(asset: &str) -> String {
+    UDIM_STAGE.replace("%ASSET%", asset)
+}
+
+const UDIM_STAGE: &str = r#"#usda 1.0
 
 def Xform "World" {
     def Mesh "Plane" {
@@ -980,7 +984,7 @@ def Xform "World" {
             token outputs:surface.connect = </World/Looks/Udim/PreviewSurface.outputs:surface>
             def Shader "Albedo" {
                 uniform token info:id = "UsdUVTexture"
-                asset inputs:file = @./tex.<UDIM>.png@
+                asset inputs:file = @%ASSET%@
                 float3 outputs:rgb
             }
             def Shader "PreviewSurface" {
@@ -994,8 +998,62 @@ def Xform "World" {
 "#;
 
 fn scratch_udim_stage(root: &Path) {
-    std::fs::write(root.join("udim.usda"), SCRATCH_UDIM_STAGE).expect("scratch stage");
+    std::fs::write(root.join("udim.usda"), udim_stage("./tex.<UDIM>.png")).expect("scratch stage");
     std::fs::copy(fixture("checker.png"), root.join("tex.1001.png")).expect("tile file");
+}
+
+/// A stage whose UDIM set lives inside a package, where no directory read can
+/// see the tiles.
+fn packaged_udim_stage(root: &Path) {
+    std::fs::write(
+        root.join("udim.usda"),
+        udim_stage("./package.usdz[tex.<UDIM>.png]"),
+    )
+    .expect("scratch stage");
+    let mut package =
+        openusd::usdz::ArchiveWriter::create(root.join("package.usdz")).expect("package file");
+    package
+        .add_layer("package.usda", b"#usda 1.0\n")
+        .expect("package root layer");
+    let pixels = std::fs::read(fixture("checker.png")).expect("tile pixels");
+    for number in [1001, 1002] {
+        package
+            .add_layer(&format!("tex.{number}.png"), &pixels)
+            .expect("packaged tile");
+    }
+    package.finish().expect("package written");
+}
+
+#[test]
+fn tiles_inside_a_package_resolve_through_the_stage_resolver() {
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let root = scratch.path();
+    packaged_udim_stage(root);
+
+    let state = spawn_stage_owner();
+    state.open(&root.join("udim.usda"));
+    let texture = only_texture(&state, "/World/Plane");
+    let tiles = texture
+        .udim_tiles
+        .as_ref()
+        .expect("a packaged UDIM set enumerates its tiles");
+    assert_eq!(
+        tiles.iter().map(|tile| tile.tile).collect::<Vec<_>>(),
+        vec![1001, 1002],
+        "both tiles of the package, sorted"
+    );
+    assert_eq!(
+        tiles[0].file_path,
+        format!(
+            "{}[tex.1001.png]",
+            Path::new(&tiles[1].file_path)
+                .parent()
+                .expect("tile parent")
+                .join("package.usdz")
+                .to_string_lossy()
+        ),
+        "each tile names its place inside the package"
+    );
 }
 
 fn scratch_tiles(state: &common::TestOwner, root: &Path) -> Option<Vec<u32>> {
