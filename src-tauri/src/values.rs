@@ -694,7 +694,9 @@ fn attribute_info(attribute: &Attribute, time: Option<f64>) -> Result<AttributeI
 fn variant_sets(prim: &Prim) -> Result<Vec<VariantSetInfo>, String> {
     // The composed variant API answers what pxr's `UsdVariantSets`
     // answers: set names in composed order, each set's options and the
-    // selection composition made for it.
+    // selection composition made for it. A set whose layer authors only
+    // variant specs and no `variantSetNames` entry is invisible here, as it
+    // is to pxr.
     let sets = prim.variant_sets();
     sets.names()
         .map_err(err)?

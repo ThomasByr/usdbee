@@ -215,6 +215,9 @@ pub fn skin_mesh(
     // The crate builds skinning queries through its cache, over the SkelRoot the
     // binding lives under: that walk is what resolves the skeleton the query's
     // joint order comes from.
+    // shortcut: the cache is rebuilt per call, so a rig that skins N meshes
+    // walks its SkelRoot N times per time code; hold one cache per SkelRoot
+    // beside the stage's other caches when a large animated rig shows it.
     let mut current = prim.clone();
     let root = loop {
         if let Some(root) = Root::from_prim(current.clone()).map_err(|e| err(&path, e))? {
