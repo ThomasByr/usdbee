@@ -663,7 +663,7 @@ fn spawn_stage_owner_for(
         let mut redo_stack: Vec<MutationEntry> = Vec::new();
         // Edit-target layers with unsaved edits, as per-layer applied/saved
         // counts so undo/redo restore the dirty set coherently; cleared on
-        // Open. The crate's `Layer::is_dirty` is `unsaved || !overlay
+        // Open. The crate's `Layer::is_dirty` is `unsaved || !data
         // .is_empty()`, and `unsaved` sticks from a commit until the next
         // `save` (sdf/layer.rs 449, 1566, 674 in 0.9.0): it cannot see an undo
         // that lands back on the saved content, and `export` never clears it,
@@ -2468,12 +2468,7 @@ fn author_prim_texture(stage: &Stage, path: &str, texture: Option<&str>) -> Resu
     }
 }
 
-/// One undo step for the whole network: the crate seals one undo entry per
-/// committed layer transaction and `Stage::edit` batches property specs
-/// only (it cannot create prim specs), so the network is authored on a
-/// throwaway stage with the crate's shade API, its forward diffs merge into
-/// one Diff, and a single `apply_diff` replays it onto the current edit
-/// target — the same commit seam the redo arm uses.
+/// The material prim path a texture bind authors for `path`.
 fn texture_material_path(path: &str) -> String {
     let mut name = path
         .trim_matches('/')
@@ -2499,6 +2494,12 @@ fn texture_material_path(path: &str) -> String {
     format!("/Looks/{}_Mat", name)
 }
 
+/// One undo step for the whole network: the crate seals one undo entry per
+/// committed layer transaction, and the shade API needs several specs
+/// (material, shaders, connections), so the network is authored on a
+/// throwaway stage with the crate's shade API, its forward diffs merge into
+/// one Diff, and a single `apply_diff` replays it onto the current edit
+/// target — the same commit seam the redo arm uses.
 fn bind_prim_texture(
     stage: &Stage,
     prim: &openusd::usd::Prim,

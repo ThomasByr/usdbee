@@ -243,7 +243,8 @@ pub fn skin_mesh(
     // and skins through a single 4×4 instead of per-point blending.
     let rigid = skinning_resolver.is_rigidly_deformed();
 
-    // Every guard below mirrors an assert the crate would panic on.
+    // Every guard below keeps user data away from a crate call that would
+    // answer an error: a broken binding surfaces as a readable message here.
     let indices = binding
         .joint_indices()
         .map_err(|e| err(&path, e))?
