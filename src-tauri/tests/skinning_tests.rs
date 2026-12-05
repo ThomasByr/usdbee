@@ -141,6 +141,23 @@ fn skeleton_authored_animation_source_wins_over_mesh_inherited() {
 }
 
 #[test]
+fn skeleton_ancestor_animation_source_wins_over_mesh_ancestor() {
+    let (stage, _info) = open_stage(&fixture("skinned_inherited_anim.usda"))
+        .expect("inherited-anim stage should open");
+
+    // Neither the mesh nor its skeleton authors a source: SkelGroup (above
+    // the Skeleton) points at Swing, MeshGroup (above the mesh) at Other.
+    // Only the skeleton's own chain counts, so the baked points equal
+    // Swing's motion (same constants as Hose_direct), and joint B never
+    // reaches Other's y=5.
+    let mesh = tessellate(&stage, "/Scene/MeshGroup/Hose", 0.0);
+    assert_points_close(&mesh.positions, &EXPECTED_DIRECT_T0);
+
+    let mesh = tessellate(&stage, "/Scene/MeshGroup/Hose", 10.0);
+    assert_points_close(&mesh.positions, &EXPECTED_DIRECT_T10);
+}
+
+#[test]
 fn corrupt_weights_error_before_geometry_distorts() {
     let (stage, _info) = open_stage(&fixture("skinned.usda")).expect("skinned stage should open");
 

@@ -22,7 +22,6 @@
 use std::collections::HashMap;
 
 use openusd::gf::{Mat4d, Vec3f};
-use openusd::sdf;
 use openusd::usd::{Prim, PrimPredicate, SchemaBase, TimeCode};
 use openusd::vt;
 use openusd_schemas::skel::{
@@ -35,43 +34,32 @@ fn err(context: &str, error: impl std::fmt::Display) -> String {
     format!("skinning {context}: {error}")
 }
 
-/// The nearest authored target of the `skel:` relationship `name` on
-/// `prim` or one of its ancestors (pxr `GetInheritedSkeleton` /
-/// `GetInheritedAnimationSource`). Replaces the crate's
-/// `BindingAPI::inherited_*`, which in openusd-schemas 0.8.0 answers an
-/// `Err` ("the pseudo-root cannot own properties") instead of `None`
-/// when the walk reaches the root without a hit.
-fn inherited_rel(prim: &Prim, name: &str) -> Result<Option<sdf::Path>, String> {
+/// The skeleton bound into `prim`'s skinning binding: the nearest of the
+/// prim and its ancestors that authors `skel:skeleton`
+/// (pxr `GetInheritedSkeleton`). `None` when nothing in the chain binds a
+/// valid `Skeleton`.
+fn inherited_skeleton(prim: &Prim) -> Result<Option<Skeleton>, String> {
     let path = prim.path().to_string();
-    let stage = prim.stage();
-    let mut current = prim.path().clone();
-    loop {
-        if current.is_abs_root() {
-            return Ok(None);
-        }
-        let rel = current.append_property(name).map_err(|e| err(&path, e))?;
-        let targets = stage
-            .relationship(rel)
-            .map_err(|e| err(&path, e))?
-            .targets()
-            .map_err(|e| err(&path, e))?;
-        if let Some(target) = targets.into_iter().next() {
-            return Ok(Some(target));
-        }
-        let Some(parent) = current.parent() else {
-            return Ok(None);
-        };
-        current = parent;
-    }
+    BindingAPI::from_prim_unchecked(prim.clone())
+        .inherited_skeleton()
+        .map_err(|e| err(&path, e))
 }
 
-/// The animation source bound to `prim`'s skinning binding, with pxr
-/// precedence: a source authored on the SKELETON's chain wins over one
-/// inherited from the mesh's own ancestors (OpenUSD#3532). `None` when
-/// neither chain authors one (rest-pose fallback).
-fn bound_animation_source(prim: &Prim, skeleton: &Skeleton) -> Result<Option<sdf::Path>, String> {
-    Ok(inherited_rel(skeleton.prim(), "skel:animationSource")?
-        .or(inherited_rel(prim, "skel:animationSource")?))
+/// The animation source that poses `skeleton`'s joints, with pxr
+/// precedence: a source on the SKELETON's chain wins over one on the
+/// mesh's own chain (OpenUSD#3532). `None` when neither chain binds one
+/// (rest-pose fallback).
+fn bound_animation_source(prim: &Prim, skeleton: &Skeleton) -> Result<Option<Animation>, String> {
+    let path = prim.path().to_string();
+    let on_skeleton = BindingAPI::from_prim_unchecked(skeleton.prim().clone())
+        .inherited_animation_source()
+        .map_err(|e| err(&path, e))?;
+    if on_skeleton.is_some() {
+        return Ok(on_skeleton);
+    }
+    BindingAPI::from_prim_unchecked(prim.clone())
+        .inherited_animation_source()
+        .map_err(|e| err(&path, e))
 }
 
 /// Per-walk cache for the manifest's skel motion scan: the
@@ -94,29 +82,22 @@ pub(crate) fn skel_joint_transforms_vary(
     memo: &mut SkelAnimMemo,
 ) -> Result<bool, String> {
     let path = prim.path().to_string();
-    let stage = prim.stage();
-    let Some(skeleton_path) = inherited_rel(prim, "skel:skeleton")? else {
-        return Ok(false);
-    };
-    let Some(skeleton) = Skeleton::get(stage, skeleton_path.clone()).map_err(|e| err(&path, e))?
-    else {
+    let Some(skeleton) = inherited_skeleton(prim)? else {
         return Ok(false);
     };
     let anim_source = bound_animation_source(prim, &skeleton)?;
     let key = (
-        skeleton_path.to_string(),
-        anim_source.as_ref().map(|path| path.to_string()),
+        skeleton.path().to_string(),
+        anim_source
+            .as_ref()
+            .map(|animation| animation.path().to_string()),
     );
     if let Some(varying) = memo.get(&key) {
         return Ok(*varying);
     }
     let varying = match anim_source {
         None => false,
-        Some(anim_path) => {
-            let Some(animation) = Animation::get(stage, anim_path).map_err(|e| err(&path, e))?
-            else {
-                return Ok(false);
-            };
+        Some(animation) => {
             let query = AnimQuery::new(animation).map_err(|e| err(&path, e))?;
             // 0.8 answered no query for an animation with neither joints nor
             // blend shapes; 0.9 answers one with empty orders.
@@ -157,16 +138,10 @@ pub fn skin_mesh(
         return Ok(false);
     };
 
-    let Some(skeleton_path) = inherited_rel(prim, "skel:skeleton")? else {
+    let Some(skeleton) = inherited_skeleton(prim)? else {
         return Err(format!("skel binding without skeleton: {path}"));
     };
-    let Some(skeleton) = Skeleton::get(stage, skeleton_path.clone()).map_err(|e| err(&path, e))?
-    else {
-        return Err(format!(
-            "skel skeleton target is not a Skeleton: {}",
-            skeleton_path
-        ));
-    };
+    let skeleton_path = skeleton.path();
     let Some(skeleton_resolver) = SkeletonQuery::new(&skeleton).map_err(|e| err(&path, e))? else {
         return Err(format!(
             "skel skeleton {skeleton_path} has no bindTransforms matching its joints"
@@ -186,21 +161,11 @@ pub fn skin_mesh(
     // Joint-local transforms at `time`, in the skeleton's joint order:
     // the bound animation's, remapped by name (pxr RemapTransforms gives
     // unmapped joints identity); or the skeleton's restTransforms when no
-    // animation source is bound (the spec's fallback pose). The animation
-    // source authored on the SKELETON's chain wins over the one inherited
-    // from the mesh's ancestors (pxr precedence, OpenUSD#3532); both reads
-    // are readable errors — a broken source relationship never silently
-    // degrades to a rest-pose render.
+    // animation source is bound (the spec's fallback pose).
     let anim_source = bound_animation_source(prim, &skeleton)?;
     let local_xforms = match anim_source {
-        Some(anim_path) => {
-            let Some(animation) =
-                Animation::get(stage, anim_path.clone()).map_err(|e| err(&path, e))?
-            else {
-                return Err(format!(
-                    "skel animation source is not a SkelAnimation: {anim_path}"
-                ));
-            };
+        Some(animation) => {
+            let anim_path = animation.path().to_string();
             let query = AnimQuery::new(animation).map_err(|e| err(&path, e))?;
             // 0.8 answered no query for an animation with neither joints nor
             // blend shapes; 0.9 answers one with empty orders.
