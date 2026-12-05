@@ -605,3 +605,87 @@ fn save_layers_is_all_or_nothing_when_a_later_request_is_invalid() {
     let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers list");
     assert!(dirty.is_empty(), "both layers are clean: {:?}", dirty);
 }
+
+/// Spike (openusd 0.9 upgrade, spec item 8): what the crate's own
+/// `Layer::is_dirty` reports for the states the owner's dirty ledger tracks.
+/// 0.9 answers `unsaved || !overlay.is_empty()`, and `unsaved` is only set by
+/// a commit and cleared by a save (`sdf/layer.rs` 449, 1566, 674), so the
+/// flag cannot see an undo that lands back on the saved content, and a
+/// session layer saved through `export` (which never clears `unsaved`) stays
+/// dirty forever.
+#[test]
+fn crate_dirty_flag_against_the_ledger_states() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("dirty_states.usda");
+    std::fs::copy(fixture("basic.usda"), &path).expect("fixture copies");
+    let mut layer =
+        openusd::sdf::Layer::open(path.to_str().expect("UTF-8 path")).expect("layer opens");
+    let radius = openusd::sdf::Path::new("/World/Ball.radius").expect("path parses");
+    // An undo/redo is another commit at the layer level: these writes stand in
+    // for the ReplayStage diffs the owner's journal replays.
+    let author = |layer: &mut openusd::sdf::Layer, value: f32| {
+        layer
+            .edit(|edit| {
+                edit.data_mut()
+                    .set_field(&radius, "default", openusd::vt::Value::Float(value));
+                Ok(())
+            })
+            .expect("the edit commits");
+    };
+
+    let mut observed = vec![("freshly opened", layer.is_dirty())];
+    author(&mut layer, 2.5);
+    observed.push(("edited (committed)", layer.is_dirty()));
+    layer.save().expect("the layer saves");
+    observed.push(("edited then saved", layer.is_dirty()));
+    author(&mut layer, 3.5);
+    observed.push(("edited again after the save", layer.is_dirty()));
+    author(&mut layer, 2.5);
+    observed.push(("undone, back at the saved content", layer.is_dirty()));
+    author(&mut layer, 1.0);
+    observed.push(("undone past the save point", layer.is_dirty()));
+
+    for (state, dirty) in &observed {
+        eprintln!("spike item 8: {} -> is_dirty={}", state, dirty);
+    }
+    assert!(!observed[0].1, "a freshly opened layer is not dirty");
+    assert!(observed[1].1, "a committed edit dirties the layer");
+    assert!(!observed[2].1, "a save clears the dirty flag");
+    assert!(observed[3].1, "an edit after the save dirties it again");
+    assert!(
+        observed[4].1,
+        "the crate keeps reporting dirty for an undo back to the saved \
+         content: `unsaved` is sticky until the next save, which is the one \
+         state the owner's applied/saved ledger still gets right"
+    );
+    assert!(
+        observed[5].1,
+        "an undo past the save point is dirty on both sides"
+    );
+
+    // A session layer has no file to save: the owner writes it with `export`,
+    // which leaves `unsaved` set, so the crate reports it dirty for good.
+    let mut session = openusd::sdf::Layer::new_anonymous("usdbee-spike-session");
+    session
+        .edit(|edit| {
+            edit.data_mut().set_field(
+                &openusd::sdf::Path::abs_root(),
+                "defaultPrim",
+                openusd::vt::Value::Token("World".into()),
+            );
+            Ok(())
+        })
+        .expect("the session edit commits");
+    let saved_as = dir.path().join("session_snapshot.usda");
+    session
+        .export(saved_as.to_str().expect("UTF-8 path"))
+        .expect("the session layer exports");
+    eprintln!(
+        "spike item 8: session layer after export -> is_dirty={}",
+        session.is_dirty()
+    );
+    assert!(
+        session.is_dirty(),
+        "export is not a save: the crate cannot clean a session layer"
+    );
+}

@@ -631,10 +631,9 @@ fn spawn_stage_owner_for(
         // The stage lives wrapped in openusd's capture recorders: the
         // UndoStage (inverse diffs, bounded UNDO_DEPTH) and the ReplayStage
         // (forward diffs) both install their sinks on the one underlying
-        // stage — the sinks compose (verified against the 0.8.0 source:
-        // CaptureStage installs per-wrapper sinks via add_sink on the
-        // shared Rc stage, pinned by the undo/redo tests). Every read and
-        // mutation goes through their `Deref<Target = Stage>`.
+        // stage — the wrappers compose (each installs its own observer on the
+        // shared stage through `add_observer`, pinned by the undo/redo tests).
+        // Every read and mutation goes through their `Deref<Target = Stage>`.
         let mut current_stage: Option<UndoStage> = None;
         let mut current_replay: Option<ReplayStage> = None;
         let mut mesh_cache = MeshCache::with_counter(owner_counter.clone());
@@ -664,9 +663,12 @@ fn spawn_stage_owner_for(
         let mut redo_stack: Vec<MutationEntry> = Vec::new();
         // Edit-target layers with unsaved edits, as per-layer applied/saved
         // counts so undo/redo restore the dirty set coherently; cleared on
-        // Open. openusd's `Layer::is_dirty` only reports in-flight overlay
-        // edits (it drains at every commit), so "unsaved on disk" is
-        // owner-side bookkeeping.
+        // Open. The crate's `Layer::is_dirty` is `unsaved || !overlay
+        // .is_empty()`, and `unsaved` sticks from a commit until the next
+        // `save` (sdf/layer.rs 449, 1566, 674 in 0.9.0): it cannot see an undo
+        // that lands back on the saved content, and `export` never clears it,
+        // so a session layer would stay dirty for good. Dirty tracking stays
+        // owner-side (pinned by `crate_dirty_flag_against_the_ledger_states`).
         let mut dirty_ledger = LayerLedger::new();
         // Stamped at Open from the request's usdz-origin flag OR the opened
         // path's suffix; a usdz-opened stage cannot save layers (Task 7
@@ -2349,8 +2351,11 @@ fn push_bounded(journal: &mut VecDeque<MutationEntry>, entry: MutationEntry) {
 }
 
 /// Author (or clear, with `None`) one variant-set selection on the current
-/// edit target. openusd 0.8 has no `VariantSets::set_selection` (a crate
-/// TODO), so this writes the `variantSelection` field the way C++
+/// edit target. The crate has `VariantSet::set_selection` and
+/// `clear_selection` (usd/prim.rs 1774, 1785 in 0.9.0), but this path keeps
+/// its own write: it preserves a hand-authored layer's dictionary spelling of
+/// the field and clears the field when the dict empties, which the crate's
+/// calls do not. It writes the `variantSelection` field the way C++
 /// `UsdPrimData::SetVariantSelection` does: read the target layer's own
 /// opinion, set or remove the set's entry, erase the field when the dict
 /// empties.

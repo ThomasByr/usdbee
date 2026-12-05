@@ -13,7 +13,9 @@ use crate::parser::remote_url;
 /// `DefaultResolver` normalizes `http://host/p` to the relative path
 /// `http:/host/p`, so serving a download through the search paths would need a
 /// file whose name carries a colon — illegal on Windows. Answering the cache
-/// file for the identifier keeps one spelling on every platform.
+/// file for the identifier keeps one spelling on every platform. openusd 0.9
+/// added `Resolver::uri_schemes`, which `DefaultResolver` leaves empty, so the
+/// normalization stands.
 pub struct CacheResolver {
     inner: DefaultResolver,
     cache_dir: PathBuf,

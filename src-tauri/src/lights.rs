@@ -116,9 +116,9 @@ fn light_info(
         .map_err(err)?
         .unwrap_or(gf::vec3f(1.0, 1.0, 1.0));
 
-    // shortcut: this crate's UsdLux (openusd-schemas 0.8.0) declares no
-    // per-light `inputs:enable`, so the computed visibility is the switch;
-    // upgrade if the schema gains an enable input
+    // shortcut: this crate's UsdLux declares no per-light `inputs:enable`, so
+    // the computed visibility is the switch; upgrade if the schema gains an
+    // enable input
     let enabled = match Imageable::from_prim(prim.clone()).map_err(err)? {
         Some(imageable) => {
             imageable

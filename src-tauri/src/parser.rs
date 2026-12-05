@@ -208,8 +208,10 @@ pub fn resolve_remote_dependencies(
 }
 
 /// The `http(s)`/omniverse URL an unresolved identifier names, if any.
-/// openusd's resolver reads `http://a/b` as the relative path `http:/a/b`,
-/// so both spellings restore to the URL as authored.
+/// openusd's resolver reads `http://a/b` as the relative path `http:/a/b`:
+/// `Resolver::uri_schemes` is empty for `DefaultResolver` and for
+/// `CacheResolver` (ar.rs 470 in 0.9.0), so `ar::is_uri` never spares these
+/// paths the normalization. Both spellings restore to the URL as authored.
 pub(crate) fn remote_url(identifier: &str) -> Option<String> {
     for (single, double) in [
         ("http:/", "http://"),

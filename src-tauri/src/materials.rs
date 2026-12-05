@@ -171,9 +171,11 @@ pub fn material_info(stage: &Stage, path: &str) -> Result<MaterialInfo, String> 
     // Spec R1: the viewport renders the preview purpose, so that query comes
     // first; `full` then rescues a mesh bound only at full purpose.
     // shortcut: every purpose query folds the all-purpose fallback in, so an
-    // all-purpose binding shadows a full-only one; upgrade if an asset shows it
+    // all-purpose binding shadows a full-only one, and one query cannot span
+    // both purposes (`purpose_passes` stops at the all-purpose pass); upgrade
+    // if an asset shows it
     // `legacy` keeps a binding on a prim that does not apply MaterialBindingAPI
-    // counted, the way 0.8 resolved bindings.
+    // counted, as C++ `supportLegacyBindings` does.
     let binding = MaterialBindingAPI::from_prim_unchecked(prim.clone());
     let bound = match binding.bound_material("preview", true).map_err(err)? {
         Some(material) => Some(material),
