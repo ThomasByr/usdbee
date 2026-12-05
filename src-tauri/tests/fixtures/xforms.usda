@@ -84,4 +84,38 @@ def Xform "World"
         float xformOp:rotateY = 90
         uniform token[] xformOpOrder = ["xformOp:rotateY"]
     }
+
+    def Xform "NoOps"
+    {
+    }
+
+    def Xform "Matrix"
+    {
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2, 3, 4, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Xform "SingleAxis"
+    {
+        double xformOp:translateX = 3
+        double xformOp:scaleY = 2
+        uniform token[] xformOpOrder = ["xformOp:translateX", "xformOp:scaleY"]
+    }
+
+    def Xform "SingularInverse"
+    {
+        matrix4d xformOp:transform = ( (0, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform", "!invert!xformOp:transform"]
+    }
+
+    def Xform "Dangling"
+    {
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "SampledTranslate"
+    {
+        double3 xformOp:translate.timeSamples = { 1: (0, 0, 0), 3: (10, 0, 0) }
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
 }

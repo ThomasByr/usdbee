@@ -2,8 +2,10 @@ use std::fmt;
 
 use openusd::gf;
 use openusd::sdf::{self, AssetPath, ListOp, ValueTypeName};
+use openusd::tf::Token;
 use openusd::usd::{Attribute, AttributeQuery, Prim, Stage, TimeCode};
 use openusd::vt::Value;
+use openusd_schemas::geom::XformOp;
 use serde::{Deserialize, Serialize};
 
 /// One resolved USD value as a tagged union: `type` names the value family
@@ -749,50 +751,34 @@ fn composition_arcs(stage: &Stage, prim: &Prim) -> Vec<String> {
 /// (`None` = default time). The identity when the prim authors no
 /// xformOpOrder (a plain prim is at the origin, so it stays editable);
 /// `None` when an op cannot be evaluated (no data beats wrong data).
-/// openusd 0.8 core ships no xform cache (that is openusd-schemas
-/// territory), so the ops are evaluated here: matrices are row-major and
-/// row-vector (`v' = v * M`), so each op in xformOpOrder pre-multiplies the
-/// accumulator, giving the USD contract that the first listed op applies
-/// last.
+///
+/// The op matrices are openusd-schemas' (`XformOpKind::matrix`, every kind and
+/// both precisions); only what that call folds into the identity silently
+/// stays here: the order's `!inverted!` spelling, an op naming no attribute,
+/// an op with no value at `time` and a singular inverted `transform`.
 pub fn local_transform(prim: &Prim, time: Option<f64>) -> Result<Option<gf::Mat4d>, String> {
     XformQuery::new(prim).local_transform(time)
 }
 
-/// The outcome of composing a prim's `xformOpOrder`.
-enum ComposedXform {
-    /// No `xformOpOrder` authored: the prim contributes the identity.
-    NoOps,
-    Matrix(gf::Mat4d),
-    /// Ops are authored but at least one cannot be evaluated.
-    Unsupported,
-}
-
-/// The outcome of evaluating a single xform op.
-#[derive(Debug)]
-enum OpOutcome {
-    Matrix(gf::Mat4d),
-    /// The op names a real attribute that has no value at the requested
-    /// time (e.g. a time-sampled op queried at default time).
-    NoValue,
-    /// The op name or its value type is outside the evaluator's coverage.
-    Unrecognized,
-}
-
-/// One prim's `xformOpOrder` and op sources as cached composition queries.
-///
-/// `AttributeQuery` resolves an attribute's winning opinion once and stamps
-/// the memo with the prim's revision, so every later time code is an
-/// interpolation instead of another opinion walk — the difference between
+/// One prim's `xformOpOrder` as crate ops, so later time codes reuse each
+/// op's resolved value source (`AttributeQuery`) — the difference between
 /// ~116 ms and a few ms for the first pass over a long clip in dev. The memo
 /// self-invalidates: an edit to the prim rebuilds it, an edit elsewhere
 /// leaves it standing, so this needs no clear of its own.
-///
-/// The op list is rebuilt lazily (`xformOpOrder` is almost never sampled, so
-/// normally one read fills it and the rest are reused).
 pub(crate) struct XformQuery {
     prim: Prim,
     order: AttributeQuery,
-    ops: Vec<(String, AttributeQuery)>,
+    stack: Option<Stack>,
+}
+
+/// The order resolved into crate ops.
+struct Stack {
+    /// The `xformOpOrder` the ops were built from, so an edit is seen.
+    order: Vec<Token>,
+    ops: Vec<XformOp>,
+    resets: bool,
+    /// An order entry naming no attribute on the prim.
+    dangling: Option<String>,
 }
 
 impl XformQuery {
@@ -800,88 +786,135 @@ impl XformQuery {
         Self {
             prim: prim.clone(),
             order: prim.attribute("xformOpOrder").query(),
-            ops: Vec::new(),
+            stack: None,
         }
     }
 
-    /// The local transform through the cached queries; same contract as
+    /// The local transform through the cached ops; same contract as
     /// [`local_transform`].
     pub(crate) fn local_transform(
         &mut self,
         time: Option<f64>,
     ) -> Result<Option<gf::Mat4d>, String> {
-        Ok(match self.compose_xform(time)? {
-            ComposedXform::NoOps => Some(gf::Mat4d::IDENTITY),
-            ComposedXform::Unsupported => None,
-            ComposedXform::Matrix(matrix) => Some(matrix),
-        })
+        let path = self.prim.path().to_string();
+        let at = time.map(TimeCode::new);
+        let stack = self.stack(time)?;
+        if let Some(name) = &stack.dangling {
+            eprintln!("{}", xform_warning(name, &path, "names no attribute"));
+            return Ok(None);
+        }
+        let mut acc = gf::Mat4d::IDENTITY;
+        for op in &stack.ops {
+            let Some(kind) = op.kind() else {
+                eprintln!("{}", xform_warning(op.name(), &path, "is not supported"));
+                return Ok(None);
+            };
+            // The crate answers a value of a type its kind does not take with
+            // the identity (C++ errors instead); this module reports no
+            // transform, so the declaration is checked before the read.
+            let holds = match (
+                op.attribute().type_name().map_err(err)?,
+                op.precision().map_err(err)?,
+            ) {
+                (Some(declared), Some(precision)) => kind.value_type(precision) == declared,
+                _ => false,
+            };
+            if !holds {
+                eprintln!("{}", xform_warning(op.name(), &path, "is not supported"));
+                return Ok(None);
+            }
+            let Some(value) = op.query().get_at::<Value>(at).map_err(err)? else {
+                eprintln!(
+                    "{}",
+                    xform_warning(op.name(), &path, "has no value at the requested time")
+                );
+                return Ok(None);
+            };
+            // Row-vector convention: each op in xformOpOrder pre-multiplies the
+            // accumulator, so the first listed op applies last.
+            let Some(matrix) = kind.matrix(value, op.is_inverse()) else {
+                eprintln!(
+                    "{}",
+                    xform_warning(op.name(), &path, "is singular and cannot be inverted")
+                );
+                return Ok(None);
+            };
+            acc = matrix * acc;
+        }
+        Ok(Some(acc))
     }
 
-    fn compose_xform(&mut self, time: Option<f64>) -> Result<ComposedXform, String> {
-        let order = self
+    /// Whether the prim's `xformOpOrder` contains `!resetXformStack!`.
+    pub(crate) fn resets_xform_stack(&mut self, time: Option<f64>) -> Result<bool, String> {
+        Ok(self.stack(time)?.resets)
+    }
+
+    /// The order read at `time` and resolved into crate ops. The order is read
+    /// every call (its query memoizes the composition walk) and the ops are
+    /// rebuilt only where it changed, so an ordered edit is still seen.
+    fn stack(&mut self, time: Option<f64>) -> Result<&Stack, String> {
+        let order = match self
             .order
             .get_at::<Value>(time.map(TimeCode::new))
-            .map_err(err)?;
-        let Some(Value::TokenVec(ops)) = order else {
-            return Ok(ComposedXform::NoOps);
-        };
-        let mut acc = gf::Mat4d::IDENTITY;
-        for op in ops {
-            let op = op.as_str();
-            if op == "!resetXformStack!" {
-                acc = gf::Mat4d::IDENTITY;
-                continue;
-            }
-            let outcome = self.op_transform(op, time)?;
-            match outcome {
-                OpOutcome::Matrix(matrix) => acc = matrix * acc,
-                ref other => {
-                    eprintln!(
-                        "{}",
-                        xform_warning(op, &self.prim.path().to_string(), other)
-                    );
-                    return Ok(ComposedXform::Unsupported);
-                }
-            }
-        }
-        Ok(ComposedXform::Matrix(acc))
-    }
-
-    /// The cached query for one op, built on first sight. The op list can be
-    /// sampled, so a name may only appear at some times; querying whatever was
-    /// already built keeps that case as cheap as the static one.
-    fn op(&mut self, name: &str) -> &AttributeQuery {
-        let index = match self.ops.iter().position(|(op, _)| op == name) {
-            Some(index) => index,
-            None => {
-                self.ops
-                    .push((name.to_string(), self.prim.attribute(name).query()));
-                self.ops.len() - 1
-            }
-        };
-        &self.ops[index].1
-    }
-
-    /// One op of the order evaluated through its cached query.
-    fn op_transform(&mut self, op: &str, time: Option<f64>) -> Result<OpOutcome, String> {
-        let (op, invert) = strip_inversion(op);
-        let Some(name) = op.strip_prefix("xformOp:") else {
-            return Ok(OpOutcome::Unrecognized);
-        };
-        let Some(value) = self
-            .op(op)
-            .get_at::<Value>(time.map(TimeCode::new))
             .map_err(err)?
-        else {
-            return Ok(OpOutcome::NoValue);
+        {
+            Some(Value::TokenVec(order)) => order,
+            _ => Vec::new(),
         };
-        let base = name.split(':').next().unwrap_or(name);
-        Ok(decode_op(base, invert, &value))
+        let stale = match self.stack.as_ref() {
+            Some(stack) => stack.order != order || self.gained_attribute(stack)?,
+            None => true,
+        };
+        if stale {
+            self.stack = Some(build_stack(&self.prim, order)?);
+        }
+        Ok(self.stack.as_ref().expect("built above"))
+    }
+
+    /// Whether an order entry that named no attribute now names one, so the
+    /// ops cached from that order are stale. Only the broken case pays for it.
+    fn gained_attribute(&self, stack: &Stack) -> Result<bool, String> {
+        match &stack.dangling {
+            Some(name) => self.prim.attribute(name).is_defined().map_err(err),
+            None => Ok(false),
+        }
     }
 }
 
+/// One `xformOpOrder` resolved into crate ops. `!resetXformStack!` discards the
+/// entries before it, and an entry naming no attribute is remembered rather
+/// than skipped: this module reports no transform instead of a partial one.
+fn build_stack(prim: &Prim, order: Vec<Token>) -> Result<Stack, String> {
+    let mut ops = Vec::new();
+    let mut resets = false;
+    let mut dangling = None;
+    for entry in &order {
+        let entry = entry.as_str();
+        if entry == "!resetXformStack!" {
+            resets = true;
+            ops.clear();
+            dangling = None;
+            continue;
+        }
+        let (name, inverse) = strip_inversion(entry);
+        let attribute = prim.attribute(name);
+        if !attribute.is_defined().map_err(err)? {
+            dangling.get_or_insert_with(|| name.to_string());
+            continue;
+        }
+        ops.push(XformOp::new(&attribute, inverse));
+    }
+    Ok(Stack {
+        order,
+        ops,
+        resets,
+        dangling,
+    })
+}
+
 /// The op name split from the `!inverted!`/`!invert!` prefix the Maya pivot
-/// pattern pairs around an op.
+/// pattern pairs around an op. The crate knows only `!invert!`, and assets
+/// author both spellings, as `src/lib/render/xformOps.ts` also accepts.
 fn strip_inversion(op: &str) -> (&str, bool) {
     match op
         .strip_prefix("!inverted!")
@@ -892,128 +925,37 @@ fn strip_inversion(op: &str) -> (&str, bool) {
     }
 }
 
-/// `compose_xform` on a throwaway query: the one-shot callers (details,
-/// world transform) that read a prim once.
-fn compose_xform(prim: &Prim, time: Option<f64>) -> Result<ComposedXform, String> {
-    XformQuery::new(prim).compose_xform(time)
-}
-
-fn xform_warning(op: &str, path: &str, outcome: &OpOutcome) -> String {
-    let reason = match outcome {
-        OpOutcome::NoValue => "has no value at the requested time",
-        OpOutcome::Unrecognized | OpOutcome::Matrix(_) => "is not supported",
-    };
+fn xform_warning(op: &str, path: &str, reason: &str) -> String {
     format!("xform op {op} on {path} {reason}; reporting no transform")
 }
 
 /// Whether the prim's `xformOpOrder` contains `!resetXformStack!`.
 pub(crate) fn resets_xform_stack(prim: &Prim, time: Option<f64>) -> Result<bool, String> {
-    Ok(matches!(
-        prim.attribute("xformOpOrder")
-            .get_at::<Value>(time.map(TimeCode::new))
-            .map_err(err)?,
-        Some(Value::TokenVec(ops))
-            if ops.iter().any(|op| op.as_str() == "!resetXformStack!")
-    ))
-}
-
-/// Suffixed ops (`xformOp:translate:pivot`) evaluate as their base op, and
-/// `!inverted!` entries evaluate as the inverse of their op's matrix (the
-/// Maya pivot pattern pairs the two around the in-between ops).
-///
-/// One op value decoded to its matrix: the evaluator's coverage, independent of
-/// how the value was composed.
-fn decode_op(base: &str, invert: bool, value: &Value) -> OpOutcome {
-    let vec3 = |value: &Value| -> Option<[f64; 3]> {
-        match value {
-            Value::Vec3d(v) => Some([v.x, v.y, v.z]),
-            Value::Vec3f(v) => Some([v.x as f64, v.y as f64, v.z as f64]),
-            _ => None,
-        }
-    };
-    let rotate = |axis: u8, degrees: f64| match axis {
-        b'X' => gf::Mat4d::rotation_x(degrees.to_radians()),
-        b'Y' => gf::Mat4d::rotation_y(degrees.to_radians()),
-        _ => gf::Mat4d::rotation_z(degrees.to_radians()),
-    };
-    let degrees = |value: &Value| -> Option<f64> {
-        match value {
-            Value::Double(d) => Some(*d),
-            Value::Float(f) => Some(*f as f64),
-            _ => None,
-        }
-    };
-    // Suffixes (`xformOp:translate:pivot`) evaluate as the base op; the
-    // decoded value and the matrix come from the base name alone.
-    let matrix = match (base, value) {
-        ("translate", v) => vec3(v).map(gf::Mat4d::translation),
-        ("scale", v) => vec3(v).map(gf::Mat4d::scale),
-        ("rotateX", v) => degrees(v).map(|d| rotate(b'X', d)),
-        ("rotateY", v) => degrees(v).map(|d| rotate(b'Y', d)),
-        ("rotateZ", v) => degrees(v).map(|d| rotate(b'Z', d)),
-        // rotateZYX & friends: the first axis named is the most local (USD
-        // xformOp.h), so in the row-vector convention its matrix is
-        // leftmost and each axis uses its own vec3 component, in degrees.
-        (name, v) if name.starts_with("rotate") && name.len() == "rotate".len() + 3 => {
-            let order = &name.as_bytes()["rotate".len()..];
-            if !order.iter().all(|axis| matches!(axis, b'X' | b'Y' | b'Z')) {
-                return OpOutcome::Unrecognized;
-            }
-            let Some([x, y, z]) = vec3(v) else {
-                return OpOutcome::Unrecognized;
-            };
-            let angle = |axis: u8| match axis {
-                b'X' => x,
-                b'Y' => y,
-                _ => z,
-            };
-            let mut matrix = rotate(order[0], angle(order[0]));
-            matrix = matrix * rotate(order[1], angle(order[1]));
-            Some(matrix * rotate(order[2], angle(order[2])))
-        }
-        ("orient", Value::Quatf(q)) => Some(gf::Mat4d::from_quat([
-            q.w as f64, q.x as f64, q.y as f64, q.z as f64,
-        ])),
-        ("orient", Value::Quatd(q)) => Some(gf::Mat4d::from_quat([q.w, q.x, q.y, q.z])),
-        ("transform", Value::Matrix4d(matrix)) => Some(*matrix),
-        _ => None,
-    };
-    match (matrix, invert) {
-        (Some(matrix), false) => OpOutcome::Matrix(matrix),
-        // A singular op matrix has no inverse; treat it as unrecognized
-        // rather than dropping the inversion.
-        (Some(matrix), true) => matrix
-            .inverse()
-            .map_or(OpOutcome::Unrecognized, OpOutcome::Matrix),
-        (None, _) => OpOutcome::Unrecognized,
-    }
+    XformQuery::new(prim).resets_xform_stack(time)
 }
 
 /// The prim's world transform: its local transform composed with every
-/// ancestor's (identity for ancestors without xformOpOrder), stopping at a
-/// prim that resets the xform stack (it does not inherit ancestor
-/// transforms). The identity when no prim in the chain authors an
-/// xformOpOrder (a plain prim is still somewhere trustworthy in the world);
-/// `None` when an op in the chain cannot be evaluated — the gizmo gate
-/// reads that as a genuinely unsupported stack.
+/// ancestor's, stopping at a prim that resets the xform stack (it does not
+/// inherit ancestor transforms). The identity when no prim in the chain authors
+/// an xformOpOrder (a plain prim is still somewhere trustworthy in the world);
+/// `None` when an op in the chain cannot be evaluated — the gizmo gate reads
+/// that as a genuinely unsupported stack.
 pub(crate) fn world_transform(prim: &Prim, time: Option<f64>) -> Result<Option<[f64; 16]>, String> {
-    let mut chain = Vec::new();
+    let mut acc = gf::Mat4d::IDENTITY;
     let mut current = Some(prim.clone());
     while let Some(ancestor) = current {
         current = ancestor.parent();
-        let resets = resets_xform_stack(&ancestor, time)?;
-        chain.push(ancestor);
+        let mut query = XformQuery::new(&ancestor);
+        // Read the reset flag before the matrix: both come from the one order
+        // read the query memoizes.
+        let resets = query.resets_xform_stack(time)?;
+        let Some(matrix) = query.local_transform(time)? else {
+            // An unevaluable ancestor would make the composed world wrong.
+            return Ok(None);
+        };
+        acc = matrix * acc;
         if resets {
             break;
-        }
-    }
-    let mut acc = gf::Mat4d::IDENTITY;
-    for ancestor in chain.iter().rev() {
-        match compose_xform(ancestor, time)? {
-            ComposedXform::NoOps => {}
-            ComposedXform::Matrix(matrix) => acc = matrix * acc,
-            // An unevaluable ancestor would make the composed world wrong.
-            ComposedXform::Unsupported => return Ok(None),
         }
     }
     Ok(Some(acc.0))
@@ -1230,43 +1172,184 @@ mod tests {
     }
 
     #[test]
-    fn op_transform_distinguishes_no_value_from_unsupported_ops() {
+    fn no_op_order_is_the_identity_local_and_the_parent_world() {
         let stage = xforms_stage();
-        let time_orient = stage
-            .prim("/World/TimeOrient")
-            .unwrap_or_else(|e| panic!("/World/TimeOrient resolvable: {e}"));
-        // Samples are authored at 1s+ only, so default time has no value: a
-        // distinct outcome from an op the evaluator cannot decode.
-        assert!(matches!(
-            XformQuery::new(&time_orient)
-                .op_transform("xformOp:orient", None)
-                .unwrap(),
-            OpOutcome::NoValue
-        ));
-        assert!(
-            xform_warning("xformOp:orient", "/World/TimeOrient", &OpOutcome::NoValue)
-                .contains("no value at the requested time")
+        let prim = stage
+            .prim("/World/NoOps")
+            .unwrap_or_else(|e| panic!("/World/NoOps resolvable: {e}"));
+        assert_eq!(
+            local_transform(&prim, None).unwrap(),
+            Some(gf::Mat4d::IDENTITY)
         );
-
-        let unsupported = stage
-            .prim("/World/Unsupported")
-            .unwrap_or_else(|e| panic!("/World/Unsupported resolvable: {e}"));
-        assert!(matches!(
-            XformQuery::new(&unsupported)
-                .op_transform("xformOp:flip", None)
-                .unwrap(),
-            OpOutcome::Unrecognized
-        ));
-        assert!(xform_warning(
-            "xformOp:flip",
-            "/World/Unsupported",
-            &OpOutcome::Unrecognized
-        )
-        .contains("not supported"));
+        assert_eq!(
+            world_transform(&prim, None).unwrap(),
+            Some(gf::Mat4d::translation([10.0, 0.0, 0.0]).0),
+            "the world still composes the parent translate"
+        );
     }
 
     #[test]
-    fn op_transform_evaluates_the_orient_at_its_authored_time_only() {
+    fn reset_xform_stack_discards_earlier_ops_and_inheritance() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/Reset")
+            .unwrap_or_else(|e| panic!("/World/Reset resolvable: {e}"));
+        let local = local_transform(&prim, None)
+            .unwrap()
+            .expect("ops after the reset compose");
+        assert_close(&gf::Mat4d::rotation_z(90.0_f64.to_radians()).0, &local.0);
+        assert_eq!(
+            world_transform(&prim, None).unwrap(),
+            Some(local.0),
+            "the reset stops the parent translate from composing"
+        );
+    }
+
+    #[test]
+    fn inverted_ops_match_both_marker_spellings() {
+        let stage = xforms_stage();
+        let expected = [
+            0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 5.0, -5.0, 1.0, 1.0,
+        ];
+        let matrix = |path: &str| {
+            let prim = stage
+                .prim(path)
+                .unwrap_or_else(|e| panic!("{path} resolvable: {e}"));
+            local_transform(&prim, None)
+                .unwrap_or_else(|e| panic!("{path} evaluates: {e}"))
+                .unwrap_or_else(|| panic!("{path} reports a transform"))
+        };
+        for path in ["/World/MayaPivot", "/World/MayaPivotInvert"] {
+            assert_close(&expected, &matrix(path).0);
+        }
+        assert_eq!(matrix("/World/MayaPivot"), matrix("/World/MayaPivotInvert"));
+    }
+
+    #[test]
+    fn time_sampled_op_interpolates_and_has_no_value_at_default_time() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/SampledTranslate")
+            .unwrap_or_else(|e| panic!("/World/SampledTranslate resolvable: {e}"));
+        // Only samples are authored, so the default time has no value.
+        assert!(local_transform(&prim, None).unwrap().is_none());
+        assert_eq!(
+            local_transform(&prim, Some(2.0)).unwrap(),
+            Some(gf::Mat4d::translation([5.0, 0.0, 0.0]))
+        );
+        assert_eq!(
+            local_transform(&prim, Some(3.0)).unwrap(),
+            Some(gf::Mat4d::translation([10.0, 0.0, 0.0]))
+        );
+    }
+
+    #[test]
+    fn matrix_op_family_evaluates_the_authored_matrix() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/Matrix")
+            .unwrap_or_else(|e| panic!("/World/Matrix resolvable: {e}"));
+        assert_eq!(
+            local_transform(&prim, None).unwrap(),
+            Some(gf::Mat4d::translation([2.0, 3.0, 4.0]))
+        );
+    }
+
+    #[test]
+    fn single_axis_ops_evaluate_on_their_own_axis() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/SingleAxis")
+            .unwrap_or_else(|e| panic!("/World/SingleAxis resolvable: {e}"));
+        // Listed [translateX, scaleY]: the last listed op applies to a point
+        // first, so the matrix is scale·translate in the row-vector order.
+        let matrix = local_transform(&prim, None)
+            .unwrap()
+            .expect("single-axis ops evaluate");
+        assert_close(
+            &[
+                1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 3.0, 0.0, 0.0, 1.0,
+            ],
+            &matrix.0,
+        );
+    }
+
+    #[test]
+    fn singular_inverted_transform_reports_no_transform() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/SingularInverse")
+            .unwrap_or_else(|e| panic!("/World/SingularInverse resolvable: {e}"));
+        assert!(local_transform(&prim, None).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_order_entry_that_gains_its_attribute_is_seen() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/Dangling")
+            .unwrap_or_else(|e| panic!("/World/Dangling resolvable: {e}"));
+        // The long-lived query stage.rs keeps per prim must not stay stuck on
+        // an order entry whose attribute is authored later.
+        let mut query = XformQuery::new(&prim);
+        assert!(query.local_transform(None).unwrap().is_none());
+        stage
+            .attribute_builder(
+                prim.path().append_property("xformOp:translate").unwrap(),
+                ValueTypeName::DOUBLE3,
+            )
+            .set_at(gf::vec3d(1.0, 2.0, 3.0), None)
+            .build()
+            .expect("authoring the op attribute should succeed");
+        assert_eq!(
+            query.local_transform(None).unwrap(),
+            Some(gf::Mat4d::translation([1.0, 2.0, 3.0]))
+        );
+    }
+
+    #[test]
+    fn order_entry_without_an_attribute_reports_no_transform() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/Dangling")
+            .unwrap_or_else(|e| panic!("/World/Dangling resolvable: {e}"));
+        assert!(local_transform(&prim, None).unwrap().is_none());
+        assert!(
+            xform_warning("xformOp:translate", "/World/Dangling", "names no attribute")
+                .contains("names no attribute")
+        );
+    }
+
+    #[test]
+    fn warnings_distinguish_a_missing_value_from_an_unknown_op() {
+        let stage = xforms_stage();
+        let prim = |path: &str| {
+            stage
+                .prim(path)
+                .unwrap_or_else(|e| panic!("{path} resolvable: {e}"))
+        };
+        // Samples are authored at 1s+ only, so default time has no value: a
+        // distinct outcome from an op the evaluator cannot decode.
+        assert!(local_transform(&prim("/World/TimeOrient"), None)
+            .unwrap()
+            .is_none());
+        assert!(xform_warning(
+            "xformOp:orient",
+            "/World/TimeOrient",
+            "has no value at the requested time"
+        )
+        .contains("no value at the requested time"));
+        assert!(local_transform(&prim("/World/Unsupported"), None)
+            .unwrap()
+            .is_none());
+        assert!(
+            xform_warning("xformOp:flip", "/World/Unsupported", "is not supported")
+                .contains("not supported")
+        );
+    }
+
+    #[test]
+    fn local_transform_evaluates_the_orient_at_its_authored_time_only() {
         let stage = xforms_stage();
         let prim = stage
             .prim("/World/TimeOrient")
@@ -1285,7 +1368,7 @@ mod tests {
     }
 
     #[test]
-    fn op_transform_pairs_rotate_abc_components_by_axis_name() {
+    fn local_transform_pairs_rotate_abc_components_by_axis_name() {
         let stage = xforms_stage();
         let prim = stage
             .prim("/World/TripletZYXAngles")
@@ -1311,17 +1394,14 @@ mod tests {
     }
 
     #[test]
-    fn op_transform_decodes_float_valued_rotation_degrees() {
+    fn local_transform_decodes_float_valued_rotation_degrees() {
         let stage = xforms_stage();
         let prim = stage
             .prim("/World/FloatRotate")
             .unwrap_or_else(|e| panic!("/World/FloatRotate resolvable: {e}"));
-        let matrix = XformQuery::new(&prim)
-            .op_transform("xformOp:rotateY", None)
-            .unwrap();
-        let OpOutcome::Matrix(matrix) = matrix else {
-            panic!("float rotateY evaluates: {matrix:?}")
-        };
+        let matrix = local_transform(&prim, None)
+            .unwrap()
+            .expect("float rotateY evaluates");
         assert_close(&gf::Mat4d::rotation_y(90.0_f64.to_radians()).0, &matrix.0);
     }
 
@@ -1344,6 +1424,12 @@ mod tests {
             "/World/Unsupported",
             "/World/TimeOrient",
             "/World/FloatRotate",
+            "/World/NoOps",
+            "/World/Matrix",
+            "/World/SingleAxis",
+            "/World/SingularInverse",
+            "/World/Dangling",
+            "/World/SampledTranslate",
         ];
         for path in paths {
             let prim = stage
