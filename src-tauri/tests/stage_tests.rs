@@ -550,6 +550,27 @@ fn details_variant_sets_list_options_and_authored_selection() {
 }
 
 #[test]
+fn details_variant_sets_follow_the_composed_variant_selection() {
+    let state = spawn_stage_owner();
+    open_via_owner(&state, "variants_reference.usda");
+    let details = details_via_owner(&state, "/Ref", None);
+
+    // The set, its options and the selection all come from the referenced
+    // prim: /Ref authors none of them, and must still report the authored
+    // `color = "red"` that composition selected.
+    assert_eq!(details.variant_sets.len(), 2);
+    let color = details
+        .variant_sets
+        .iter()
+        .find(|s| s.name == "color")
+        .expect("color variant set composes from the reference");
+    assert_eq!(color.authored_selection.as_deref(), Some("red"));
+    // Options come from the composed variant API, sorted (C++
+    // GetVariantNames): layer order is not preserved.
+    assert_eq!(color.options, vec!["blue", "green", "red"]);
+}
+
+#[test]
 fn details_variant_sets_are_stable_across_calls() {
     let state = spawn_stage_owner();
     open_via_owner(&state, "variants.usda");

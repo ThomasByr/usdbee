@@ -1,0 +1,13 @@
+#usda 1.0
+(
+    defaultPrim = "Ref"
+)
+
+# The view prim authors neither variant sets nor a selection: both compose
+# from the referenced prim, so the inspector's variant read has to follow
+# the composition rather than this layer's specs.
+def Xform "Ref" (
+    prepend references = @variants.usda@</Prop>
+)
+{
+}

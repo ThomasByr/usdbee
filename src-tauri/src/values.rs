@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fmt;
 
 use openusd::gf;
@@ -9,16 +8,16 @@ use serde::{Deserialize, Serialize};
 
 /// One resolved USD value as a tagged union: `type` names the value family
 /// (bool, int, uint, int64, uint64, float, double, half, string, token,
-/// assetpath, matrix4d, vec2f/2d, vec3i/f/d, vec4f/d, quatf, quatd, color3f,
-/// color3d, path_array, plus `<family>_array` for every array), `data` holds
-/// the JSON encoding: numbers, strings, arrays (row-major 16 numbers for
-/// matrix4d), `null` when unauthored.
+/// assetpath, path, matrix4d, vec2f/2d, vec3i/f/d, vec4f/d, quatf, quatd,
+/// color3f, color3d, path_array, plus `<family>_array` for every array),
+/// `data` holds the JSON encoding: numbers, strings, arrays (row-major 16
+/// numbers for matrix4d), `null` when unauthored.
 ///
 /// Extensions beyond the brief's families (uchar, timecode, quath, half
 /// vectors, matrix2d/3d, color4f/d) use their USD spelling so no known value
 /// degrades to `unsupported`. `unsupported` carries a string representation.
-/// A scalar `path` never occurs: openusd 0.8 registers no scalar path value
-/// type, only `path_array` (a `path[]`-valued attribute).
+/// A scalar `path` serializes as `path` and a `path[]` as `path_array`; both
+/// carry their USD path spelling.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ValuePayload {
     pub r#type: String,
@@ -321,6 +320,7 @@ pub fn serialize_payload(declared: Option<&ValueTypeName>, value: &Value) -> Val
             "matrix4d_array".into(),
             serde_json::json!(v.iter().map(|m| m.0).collect::<Vec<_>>()),
         )),
+        Value::Path(v) => Some(("path".into(), serde_json::json!(v.to_string()))),
         Value::PathVec(v) => Some((
             "path_array".into(),
             serde_json::json!(v.iter().map(|p| p.to_string()).collect::<Vec<_>>()),
@@ -642,7 +642,7 @@ pub fn serialize_details(
         metadata,
         variant_sets: {
             let start = std::time::Instant::now();
-            let sets = variant_sets(stage, &prim)?;
+            let sets = variant_sets(&prim)?;
             perf_mark("details.variant_sets", start);
             sets
         },
@@ -689,88 +689,23 @@ fn attribute_info(attribute: &Attribute, time: Option<f64>) -> Result<AttributeI
     })
 }
 
-fn variant_sets(stage: &Stage, prim: &Prim) -> Result<Vec<VariantSetInfo>, String> {
-    // Set names come from two sources: the composed `variantSetNames`
-    // metadata (which openusd resolves strongest-statement-first, so a layer
-    // authoring two statements keeps only the last) and the contributing
-    // layers' `variantSetChildren` specs — the same field the composition
-    // engine walks — which is complete for every set with authored variants.
-    let mut names: Vec<String> = Vec::new();
-    let mark = std::time::Instant::now();
-    if let Ok(Some(Value::StringListOp(op))) =
-        stage.field::<Value>(prim.path().clone(), "variantSetNames")
-    {
-        for name in list_op_items(&op) {
-            push_unique(&mut names, name);
-        }
-    }
-    perf_mark("variantset.names_field", mark);
-    let mark = std::time::Instant::now();
-    for name in layer_token_children(prim, "variantSetChildren", "") {
-        push_unique(&mut names, name);
-    }
-    perf_mark("variantset.set_children", mark);
-    let mark = std::time::Instant::now();
-    let authored: HashMap<String, String> =
-        match stage.field::<Value>(prim.path().clone(), "variantSelection") {
-            Ok(Some(Value::VariantSelectionMap(map))) => map,
-            _ => HashMap::new(),
-        };
-    perf_mark("variantset.selection_field", mark);
-    let mark = std::time::Instant::now();
-    let result = names
+fn variant_sets(prim: &Prim) -> Result<Vec<VariantSetInfo>, String> {
+    // The composed variant API answers what pxr's `UsdVariantSets`
+    // answers: set names in composed order, each set's options and the
+    // selection composition made for it.
+    let sets = prim.variant_sets();
+    sets.names()
+        .map_err(err)?
         .into_iter()
-        .map(|name| VariantSetInfo {
-            authored_selection: authored.get(&name).cloned(),
-            options: layer_token_children(prim, "variantChildren", &name),
-            name,
+        .map(|name| {
+            let set = sets.get(name.clone());
+            Ok(VariantSetInfo {
+                authored_selection: set.selection().map_err(err)?,
+                options: set.names().map_err(err)?,
+                name,
+            })
         })
-        .collect();
-    perf_mark("variantset.options", mark);
-    Ok(result)
-}
-
-/// Token-children fields of the prim's contributing layer specs, unioned in
-/// strength order. `children_field` is a `ChildrenKey` spelling read at
-/// `site.path` (plus `{set=}` for `variantChildren` when `set` is non-empty).
-/// The stage's own copy of each layer is read through the site's own
-/// handle, never re-opened: parsing the file again costs ~192 ms on a 27 MB
-/// layer.
-/// shortcut: a layer that is busy or no longer in the stage is skipped, so
-/// children may be incomplete for exotic layer sources; upgrade if the crate
-/// grows a composed variant-options API.
-fn layer_token_children(prim: &Prim, children_field: &str, set: &str) -> Vec<String> {
-    let mut children: Vec<String> = Vec::new();
-    let mark = std::time::Instant::now();
-    let Ok(sites) = prim.prim_stack() else {
-        return children;
-    };
-    perf_mark("layer_children.prim_stack", mark);
-    for site in sites {
-        let Ok(layer) = site.layer.try_borrow() else {
-            continue;
-        };
-        let spec_path = if set.is_empty() {
-            site.path.clone()
-        } else {
-            match site.path.append_variant_selection(set, "") {
-                Ok(path) => path,
-                Err(_) => continue,
-            }
-        };
-        let Ok(Some(value)) = layer.data().try_field(&spec_path, children_field) else {
-            continue;
-        };
-        if let Value::TokenVec(tokens) = value.as_ref() {
-            for token in tokens {
-                let child = token.as_str().to_string();
-                if !children.contains(&child) {
-                    children.push(child);
-                }
-            }
-        }
-    }
-    children
+        .collect()
 }
 
 /// Human-readable composition arc summaries, read from the composed list-op
@@ -1242,6 +1177,11 @@ mod tests {
         let paths = Value::PathVec(vec!["/World/Ball".parse().unwrap()]);
         assert_eq!(payload(None, &paths).r#type, "path_array");
         assert_eq!(payload(None, &paths).data, json!(["/World/Ball"]));
+        // A scalar path attribute (openusd 0.9 registers the value type)
+        // carries its spelling as a plain string, like the array's elements.
+        let path = Value::Path("/World/Ball".parse().unwrap());
+        assert_eq!(payload(None, &path).r#type, "path");
+        assert_eq!(payload(None, &path).data, json!("/World/Ball"));
     }
 
     #[test]
