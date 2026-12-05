@@ -70,10 +70,11 @@ fn main() {
         let mut zip = zip::ZipArchive::new(archive).unwrap();
         for index in 0..zip.len() {
             let mut entry = zip.by_index(index).unwrap();
-            if entry.name().ends_with('/') {
+            let name = entry.name().unwrap().to_string();
+            if name.ends_with('/') {
                 continue;
             }
-            let out = dir.join(entry.name());
+            let out = dir.join(&name);
             if let Some(parent) = out.parent() {
                 std::fs::create_dir_all(parent).unwrap();
             }

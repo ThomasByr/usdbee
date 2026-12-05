@@ -38,9 +38,9 @@ fn world_transform(prim: &Prim, time: Option<f64>) -> Option<[f64; 16]> {
         let reset = matches!(
             ancestor
                 .attribute("xformOpOrder")
-                .get_at::<openusd::sdf::Value>(time.map(openusd::usd::TimeCode::new))
+                .get_at::<openusd::vt::Value>(time.map(openusd::usd::TimeCode::new))
                 .unwrap(),
-            Some(openusd::sdf::Value::TokenVec(ops))
+            Some(openusd::vt::Value::TokenVec(ops))
                 if ops.iter().any(|op| op.as_str() == "!resetXformStack!")
         );
         chain.push(ancestor);
@@ -48,7 +48,7 @@ fn world_transform(prim: &Prim, time: Option<f64>) -> Option<[f64; 16]> {
             break;
         }
     }
-    let mut acc = openusd::gf::Matrix4d::IDENTITY;
+    let mut acc = openusd::gf::Mat4d::IDENTITY;
     for ancestor in chain.iter().rev() {
         acc = local_transform(ancestor, time).ok()?? * acc;
     }

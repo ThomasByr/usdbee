@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::fmt;
 
 use openusd::gf;
-use openusd::sdf::{self, AssetPath, ListOp, Value, ValueTypeName};
+use openusd::sdf::{self, AssetPath, ListOp, ValueTypeName};
 use openusd::usd::{Attribute, AttributeQuery, Prim, Stage, TimeCode};
+use openusd::vt::Value;
 use serde::{Deserialize, Serialize};
 
 /// One resolved USD value as a tagged union: `type` names the value family
@@ -399,7 +400,7 @@ fn as_bool(payload: &ValuePayload) -> Result<bool, String> {
         .ok_or_else(|| format!("{} value is not a boolean", payload.r#type))
 }
 
-/// Reverse of `serialize_payload`: a ValuePayload back into an `sdf::Value`.
+/// Reverse of `serialize_payload`: a ValuePayload back into a `vt::Value`.
 /// Only the scalar families the inspector can edit convert — bool, the
 /// integer and floating scalars (incl. half and timecode), string, token,
 /// assetpath — plus the vec3 and token-array families the transform
@@ -536,11 +537,11 @@ fn string_repr(value: &Value) -> String {
     }
 }
 
-fn list_op_items<T: Default + Clone + PartialEq>(op: &ListOp<T>) -> Vec<T> {
-    op.explicit_items
+fn list_op_items<T: Default + Clone + PartialEq + std::hash::Hash>(op: &ListOp<T>) -> Vec<T> {
+    op.explicit_items()
         .iter()
-        .chain(&op.prepended_items)
-        .chain(&op.appended_items)
+        .chain(op.prepended_items())
+        .chain(op.appended_items())
         .cloned()
         .collect()
 }
@@ -608,7 +609,7 @@ pub fn serialize_details(
     let metadata = PRIM_METADATA_FIELDS
         .iter()
         .filter_map(|key| {
-            prim.get_metadata::<Value>(key)
+            prim.metadata::<Value>(key)
                 .ok()
                 .flatten()
                 .map(|value| (key.to_string(), serialize_payload(None, &value)))
@@ -705,7 +706,7 @@ fn variant_sets(stage: &Stage, prim: &Prim) -> Result<Vec<VariantSetInfo>, Strin
     }
     perf_mark("variantset.names_field", mark);
     let mark = std::time::Instant::now();
-    for name in layer_token_children(stage, prim, "variantSetChildren", "") {
+    for name in layer_token_children(prim, "variantSetChildren", "") {
         push_unique(&mut names, name);
     }
     perf_mark("variantset.set_children", mark);
@@ -721,7 +722,7 @@ fn variant_sets(stage: &Stage, prim: &Prim) -> Result<Vec<VariantSetInfo>, Strin
         .into_iter()
         .map(|name| VariantSetInfo {
             authored_selection: authored.get(&name).cloned(),
-            options: layer_token_children(stage, prim, "variantChildren", &name),
+            options: layer_token_children(prim, "variantChildren", &name),
             name,
         })
         .collect();
@@ -732,17 +733,13 @@ fn variant_sets(stage: &Stage, prim: &Prim) -> Result<Vec<VariantSetInfo>, Strin
 /// Token-children fields of the prim's contributing layer specs, unioned in
 /// strength order. `children_field` is a `ChildrenKey` spelling read at
 /// `site.path` (plus `{set=}` for `variantChildren` when `set` is non-empty).
-/// The stage's own copy of each layer is borrowed, never re-opened: parsing
-/// the file again costs ~192 ms on a 27 MB layer.
-/// shortcut: a layer missing from the stage is skipped, so children may be
-/// incomplete for exotic layer sources; upgrade if the crate grows a
-/// composed variant-options API.
-fn layer_token_children(
-    stage: &Stage,
-    prim: &Prim,
-    children_field: &str,
-    set: &str,
-) -> Vec<String> {
+/// The stage's own copy of each layer is read through the site's own
+/// handle, never re-opened: parsing the file again costs ~192 ms on a 27 MB
+/// layer.
+/// shortcut: a layer that is busy or no longer in the stage is skipped, so
+/// children may be incomplete for exotic layer sources; upgrade if the crate
+/// grows a composed variant-options API.
+fn layer_token_children(prim: &Prim, children_field: &str, set: &str) -> Vec<String> {
     let mut children: Vec<String> = Vec::new();
     let mark = std::time::Instant::now();
     let Ok(sites) = prim.prim_stack() else {
@@ -750,7 +747,7 @@ fn layer_token_children(
     };
     perf_mark("layer_children.prim_stack", mark);
     for site in sites {
-        let Some(layer) = stage.layer(&site.layer) else {
+        let Ok(layer) = site.layer.try_borrow() else {
             continue;
         };
         let spec_path = if set.is_empty() {
@@ -822,7 +819,7 @@ fn composition_arcs(stage: &Stage, prim: &Prim) -> Vec<String> {
 /// row-vector (`v' = v * M`), so each op in xformOpOrder pre-multiplies the
 /// accumulator, giving the USD contract that the first listed op applies
 /// last.
-pub fn local_transform(prim: &Prim, time: Option<f64>) -> Result<Option<gf::Matrix4d>, String> {
+pub fn local_transform(prim: &Prim, time: Option<f64>) -> Result<Option<gf::Mat4d>, String> {
     XformQuery::new(prim).local_transform(time)
 }
 
@@ -830,7 +827,7 @@ pub fn local_transform(prim: &Prim, time: Option<f64>) -> Result<Option<gf::Matr
 enum ComposedXform {
     /// No `xformOpOrder` authored: the prim contributes the identity.
     NoOps,
-    Matrix(gf::Matrix4d),
+    Matrix(gf::Mat4d),
     /// Ops are authored but at least one cannot be evaluated.
     Unsupported,
 }
@@ -838,7 +835,7 @@ enum ComposedXform {
 /// The outcome of evaluating a single xform op.
 #[derive(Debug)]
 enum OpOutcome {
-    Matrix(gf::Matrix4d),
+    Matrix(gf::Mat4d),
     /// The op names a real attribute that has no value at the requested
     /// time (e.g. a time-sampled op queried at default time).
     NoValue,
@@ -877,9 +874,9 @@ impl XformQuery {
     pub(crate) fn local_transform(
         &mut self,
         time: Option<f64>,
-    ) -> Result<Option<gf::Matrix4d>, String> {
+    ) -> Result<Option<gf::Mat4d>, String> {
         Ok(match self.compose_xform(time)? {
-            ComposedXform::NoOps => Some(gf::Matrix4d::IDENTITY),
+            ComposedXform::NoOps => Some(gf::Mat4d::IDENTITY),
             ComposedXform::Unsupported => None,
             ComposedXform::Matrix(matrix) => Some(matrix),
         })
@@ -893,11 +890,11 @@ impl XformQuery {
         let Some(Value::TokenVec(ops)) = order else {
             return Ok(ComposedXform::NoOps);
         };
-        let mut acc = gf::Matrix4d::IDENTITY;
+        let mut acc = gf::Mat4d::IDENTITY;
         for op in ops {
             let op = op.as_str();
             if op == "!resetXformStack!" {
-                acc = gf::Matrix4d::IDENTITY;
+                acc = gf::Mat4d::IDENTITY;
                 continue;
             }
             let outcome = self.op_transform(op, time)?;
@@ -1000,9 +997,9 @@ fn decode_op(base: &str, invert: bool, value: &Value) -> OpOutcome {
         }
     };
     let rotate = |axis: u8, degrees: f64| match axis {
-        b'X' => gf::Matrix4d::rotation_x(degrees.to_radians()),
-        b'Y' => gf::Matrix4d::rotation_y(degrees.to_radians()),
-        _ => gf::Matrix4d::rotation_z(degrees.to_radians()),
+        b'X' => gf::Mat4d::rotation_x(degrees.to_radians()),
+        b'Y' => gf::Mat4d::rotation_y(degrees.to_radians()),
+        _ => gf::Mat4d::rotation_z(degrees.to_radians()),
     };
     let degrees = |value: &Value| -> Option<f64> {
         match value {
@@ -1014,8 +1011,8 @@ fn decode_op(base: &str, invert: bool, value: &Value) -> OpOutcome {
     // Suffixes (`xformOp:translate:pivot`) evaluate as the base op; the
     // decoded value and the matrix come from the base name alone.
     let matrix = match (base, value) {
-        ("translate", v) => vec3(v).map(gf::Matrix4d::translation),
-        ("scale", v) => vec3(v).map(gf::Matrix4d::scale),
+        ("translate", v) => vec3(v).map(gf::Mat4d::translation),
+        ("scale", v) => vec3(v).map(gf::Mat4d::scale),
         ("rotateX", v) => degrees(v).map(|d| rotate(b'X', d)),
         ("rotateY", v) => degrees(v).map(|d| rotate(b'Y', d)),
         ("rotateZ", v) => degrees(v).map(|d| rotate(b'Z', d)),
@@ -1039,10 +1036,10 @@ fn decode_op(base: &str, invert: bool, value: &Value) -> OpOutcome {
             matrix = matrix * rotate(order[1], angle(order[1]));
             Some(matrix * rotate(order[2], angle(order[2])))
         }
-        ("orient", Value::Quatf(q)) => Some(gf::Matrix4d::from_quat([
+        ("orient", Value::Quatf(q)) => Some(gf::Mat4d::from_quat([
             q.w as f64, q.x as f64, q.y as f64, q.z as f64,
         ])),
-        ("orient", Value::Quatd(q)) => Some(gf::Matrix4d::from_quat([q.w, q.x, q.y, q.z])),
+        ("orient", Value::Quatd(q)) => Some(gf::Mat4d::from_quat([q.w, q.x, q.y, q.z])),
         ("transform", Value::Matrix4d(matrix)) => Some(*matrix),
         _ => None,
     };
@@ -1075,7 +1072,7 @@ pub(crate) fn world_transform(prim: &Prim, time: Option<f64>) -> Result<Option<[
             break;
         }
     }
-    let mut acc = gf::Matrix4d::IDENTITY;
+    let mut acc = gf::Mat4d::IDENTITY;
     for ancestor in chain.iter().rev() {
         match compose_xform(ancestor, time)? {
             ComposedXform::NoOps => {}
@@ -1091,7 +1088,7 @@ pub(crate) fn world_transform(prim: &Prim, time: Option<f64>) -> Result<Option<[
 mod tests {
     use super::*;
     use openusd::gf;
-    use openusd::sdf::{AssetPath, Value, ValueTypeName};
+    use openusd::sdf::{AssetPath, ValueTypeName};
     use serde_json::json;
 
     fn payload(declared: Option<&ValueTypeName>, value: &Value) -> ValuePayload {
@@ -1206,13 +1203,13 @@ mod tests {
 
     #[test]
     fn matrices_are_row_major() {
-        let matrix = Value::Matrix4d(gf::Matrix4d::translation([1.0, 2.0, 3.0]));
+        let matrix = Value::Matrix4d(gf::Mat4d::translation([1.0, 2.0, 3.0]));
         let matrix_payload = payload(None, &matrix);
         assert_eq!(matrix_payload.r#type, "matrix4d");
         assert_eq!(matrix_payload.data.as_array().map(Vec::len), Some(16));
         assert_eq!(
             matrix_payload.data,
-            json!(gf::Matrix4d::translation([1.0, 2.0, 3.0]).0)
+            json!(gf::Mat4d::translation([1.0, 2.0, 3.0]).0)
         );
     }
 
@@ -1385,10 +1382,7 @@ mod tests {
         let OpOutcome::Matrix(matrix) = matrix else {
             panic!("float rotateY evaluates: {matrix:?}")
         };
-        assert_close(
-            &gf::Matrix4d::rotation_y(90.0_f64.to_radians()).0,
-            &matrix.0,
-        );
+        assert_close(&gf::Mat4d::rotation_y(90.0_f64.to_radians()).0, &matrix.0);
     }
 
     #[test]

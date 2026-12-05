@@ -4,8 +4,7 @@
 )
 
 def Xform "Prop" (
-    prepend variantSets = "color"
-    prepend variantSets = "size"
+    prepend variantSets = ["color", "size"]
     variants = {
         string color = "red"
         string size = "big"

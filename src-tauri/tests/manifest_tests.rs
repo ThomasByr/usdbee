@@ -232,7 +232,7 @@ fn manifest_point_instancer_serializes_prototype_children() {
     assert!(
         cube.transform
             .iter()
-            .zip(gf::Matrix4d::IDENTITY.0.iter())
+            .zip(gf::Mat4d::IDENTITY.0.iter())
             .all(|(a, b)| (a - b).abs() < 1e-9),
         "prototype children carry identity transforms"
     );
@@ -753,7 +753,7 @@ fn memoized_sample_transforms_match_an_uncached_walk() {
                 .expect("render path should resolve");
             let expected = local_transform(&prim, Some(time))
                 .expect("local transform should compose")
-                .unwrap_or(gf::Matrix4d::IDENTITY);
+                .unwrap_or(gf::Mat4d::IDENTITY);
             assert_matrix_close(&expected.0, &node.transform);
         }
     }

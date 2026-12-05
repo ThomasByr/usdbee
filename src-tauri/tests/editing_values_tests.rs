@@ -244,7 +244,7 @@ fn set_value_on_instance_prim_is_a_readable_error() {
     )
     .expect_err("editing an instance prim must fail");
     assert!(
-        error.contains("/__Prototype_0"),
+        error.contains("/__Prototype_1"),
         "the error must name the prototype, got: {}",
         error
     );
@@ -265,7 +265,7 @@ fn set_value_on_instance_prim_is_a_readable_error() {
     )
     .expect_err("editing inside an instance must fail");
     assert!(
-        error.contains("/__Prototype_0/Wheel"),
+        error.contains("/__Prototype_1/Wheel"),
         "the error must name the prototype-side prim, got: {}",
         error
     );
@@ -287,7 +287,7 @@ fn set_value_on_a_prototype_prim_is_refused_before_any_emission() {
     // and that no usd-stage-changed fires for it.
     let error = request_set_value(
         &state,
-        "/__Prototype_0/Wheel",
+        "/__Prototype_1/Wheel",
         "radius",
         payload("double", serde_json::json!(1.5)),
         None,

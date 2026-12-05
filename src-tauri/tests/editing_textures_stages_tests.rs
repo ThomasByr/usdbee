@@ -233,7 +233,7 @@ fn set_prim_texture_guards_instances_and_inactive_prims() {
     let error = request_set_texture(&state, "/Scene/WheelA", Some(&checker_texture()))
         .expect_err("binding a texture on an instance prim must fail");
     assert!(
-        error.contains("/__Prototype_0"),
+        error.contains("/__Prototype_1"),
         "the error must name the prototype, got: {}",
         error
     );

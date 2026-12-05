@@ -595,7 +595,7 @@ fn details_instance_points_at_prototype() {
         .instance_of
         .as_deref()
         .expect("instance must point at its prototype");
-    assert_eq!(prototype, "/__Prototype_0");
+    assert_eq!(prototype, "/__Prototype_1");
 
     assert!(details
         .metadata

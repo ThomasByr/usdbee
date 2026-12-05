@@ -286,20 +286,29 @@ fn owner_scan_of_mtlx_scene_is_degraded() {
 }
 
 #[test]
-fn udim_pattern_degrades_the_scan() {
-    // The walk cannot expand a UDIM pattern (it lists the filesystem), so a
-    // scene authoring one must open with a degraded scan, not a failed one.
+fn udim_pattern_expands_into_tiles() {
+    // openusd 0.9 expands a <UDIM> pattern by probing tiles, so the walk
+    // reaches every texture instead of degrading at the layer stack.
     let scan = scan_dependencies(&fixture("udim_scene.usda"))
-        .expect("an unsupported asset expansion must not fail the scan");
+        .expect("a UDIM scene must not fail the scan");
 
-    assert!(scan.degraded, "the scan could not reach every asset");
-    // Accepted loss (R1): the degraded scan stops at the layer stack, and this
-    // scene is a single layer, so no texture is rediscovered.
-    assert!(
-        !scan.entries.iter().any(|e| e.key.contains(".png")),
-        "entries: {:?}",
-        scan.entries
-    );
+    assert!(!scan.degraded, "entries: {:?}", scan.entries);
+    for tile in ["tex.1001.png", "tex.1002.png", "checker.png"] {
+        let entry = scan
+            .entries
+            .iter()
+            .find(|e| e.key.contains(tile))
+            .unwrap_or_else(|| panic!("{tile} is missing from {:?}", scan.entries));
+        assert!(entry.node.error_msg.is_none(), "{tile}: {:?}", entry.node);
+    }
+    // A pattern whose tiles are all absent stays one resolved-but-missing
+    // entry: the miss is reported, it does not degrade the whole scan.
+    let absent = scan
+        .entries
+        .iter()
+        .find(|e| e.key.contains("absent"))
+        .unwrap_or_else(|| panic!("the absent pattern is missing from {:?}", scan.entries));
+    assert!(absent.node.error_msg.is_some(), "{:?}", absent.node);
 }
 
 #[test]
@@ -313,10 +322,13 @@ fn owner_opens_udim_scene_and_keeps_its_materials() {
         .state
         .get_dependencies(info.stage_id)
         .expect("an open stage must still report its dependencies");
-    assert!(scan.degraded);
+    assert!(!scan.degraded, "entries: {:?}", scan.entries);
     for entry in &scan.entries {
-        assert!(
+        // Only the all-absent pattern reports a miss; every real file resolves.
+        let is_absent_pattern = entry.key.contains("absent");
+        assert_eq!(
             entry.node.error_msg.is_none(),
+            !is_absent_pattern,
             "{}: {:?}",
             entry.key,
             entry.node

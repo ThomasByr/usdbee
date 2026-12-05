@@ -8,8 +8,9 @@
 //! or a composition failure is an `Err`.
 
 use openusd::gf;
-use openusd::sdf::{self, Value};
+use openusd::sdf;
 use openusd::usd::{Prim, SchemaBase, Stage};
+use openusd::vt::Value;
 use openusd_schemas::shade::nodes::{PreviewSurface as UsdPreviewSurface, Transform2d, UVTexture};
 use openusd_schemas::shade::{
     AttributeType, Connectable, Input, Material, MaterialBindingAPI, ProducerFilter, Shader,
@@ -169,23 +170,19 @@ pub fn material_info(stage: &Stage, path: &str) -> Result<MaterialInfo, String> 
     // first; `full` then rescues a mesh bound only at full purpose.
     // shortcut: every purpose query folds the all-purpose fallback in, so an
     // all-purpose binding shadows a full-only one; upgrade if an asset shows it
+    // `legacy` keeps a binding on a prim that does not apply MaterialBindingAPI
+    // counted, the way 0.8 resolved bindings.
     let binding = MaterialBindingAPI::from_prim_unchecked(prim.clone());
-    let bound = match binding.compute_bound_material("preview").map_err(err)? {
+    let bound = match binding.bound_material("preview", true).map_err(err)? {
         Some(material) => Some(material),
-        None => binding.compute_bound_material("full").map_err(err)?,
+        None => binding.bound_material("full", true).map_err(err)?,
     };
-    let Some(material_path) = bound else {
+    // A binding to something that is not a Material fails soft (bound_material
+    // answers None for it, so only a full-purpose binding could still land).
+    let Some(material) = bound else {
         return Ok(unbound(&prim));
     };
-    let material_prim = stage.prim(material_path).map_err(err)?;
-    if !material_prim.is_valid().map_err(err)? {
-        return Ok(unbound(&prim));
-    }
-    match Material::from_prim(material_prim).map_err(err)? {
-        Some(material) => serialize_material(&material),
-        // A binding to something that is not a Material fails soft
-        None => Ok(unbound(&prim)),
-    }
+    serialize_material(&material)
 }
 
 fn unbound(prim: &Prim) -> MaterialInfo {
@@ -207,7 +204,7 @@ fn serialize_material(material: &Material) -> Result<MaterialInfo, String> {
             .to_string(),
         surface: surface(material)?,
         displacement: displacement(material)?,
-        has_volume: material.compute_volume_source(&[]).map_err(err)?.is_some(),
+        has_volume: material.volume_source(&[]).map_err(err)?.is_some(),
     })
 }
 
@@ -218,7 +215,7 @@ fn serialize_material(material: &Material) -> Result<MaterialInfo, String> {
 /// to `file_path`; upgrade if an asset authors a vector displacement or a map
 /// whose file resolves nowhere
 fn displacement(material: &Material) -> Result<Option<Displacement>, String> {
-    let Some(terminal) = material.compute_displacement_source(&[]).map_err(err)? else {
+    let Some(terminal) = material.displacement_source(&[]).map_err(err)? else {
         return Ok(None);
     };
     // Root the walk at the terminal itself: the terminal's attribute carries the
@@ -255,7 +252,7 @@ fn displacement(material: &Material) -> Result<Option<Displacement>, String> {
 /// to the first of those that reaches a UsdPreviewSurface. Unknown shader ids
 /// fail soft to `None`; displacement and volume terminals are ignored.
 fn surface(material: &Material) -> Result<Option<PreviewSurface>, String> {
-    if let Some(terminal) = material.compute_surface_source(&[]).map_err(err)? {
+    if let Some(terminal) = material.surface_source(&[]).map_err(err)? {
         if let Some(shader) = terminal
             .sources()
             .first()
@@ -541,7 +538,8 @@ fn udim_directory(input: &Input, path: &std::path::Path) -> Option<std::path::Pa
     let layer = attribute.resolve_info().ok()?.spec_site()?.layer.clone();
     let resolved = attribute
         .stage()
-        .layer(&layer)?
+        .layer(layer.identifier())
+        .ok()??
         .resolved_path()
         .map(std::path::PathBuf::from)?;
     Some(resolved.parent()?.join(parent))
@@ -599,9 +597,7 @@ fn st_source(texture: &UVTexture) -> Result<Option<Shader>, String> {
     else {
         return Ok(None);
     };
-    Ok(Some(Shader::from_prim_unchecked(
-        source.source_prim().clone(),
-    )))
+    Ok(Some(Shader::from_prim_unchecked(source.prim().clone())))
 }
 
 /// The UsdTransform2d in the texture's `st` chain: its scale/translation/
@@ -799,11 +795,12 @@ mod tests {
         // A Multiply-style producer authors no value of its own.
         let material = Material::define(&stage, "/Unsupported")?;
         let multiply = Shader::define(&stage, "/Unsupported/Multiply")?;
-        multiply
-            .create_id_attr()?
-            .set(Value::token("UsdMultiply"))?;
+        multiply.node_def().set_shader_id("UsdMultiply")?;
         let result = multiply.create_output("result", "float")?;
-        material.create_displacement_output()?.connect_to(&result)?;
+        material
+            .create_displacement_output()?
+            .connect_to(&result)
+            .expect("terminal connects");
         assert_eq!(
             material_info(&stage, "/Unsupported")
                 .expect("material serializes")
@@ -818,7 +815,10 @@ mod tests {
         let output = shader
             .create_output("displacement", "float3")?
             .set(gf::vec3f(0.0, 0.0, 0.05))?;
-        material.create_displacement_output()?.connect_to(&output)?;
+        material
+            .create_displacement_output()?
+            .connect_to(&output)
+            .expect("terminal connects");
         assert_eq!(
             material_info(&stage, "/Vector")
                 .expect("material serializes")
@@ -843,9 +843,7 @@ mod tests {
             .create_input("file", "asset")?
             .set(Value::AssetPath(sdf::AssetPath::new("./checker.png")))?;
         let reader = Shader::define(&stage, "/TexDisp/st")?;
-        reader
-            .create_id_attr()?
-            .set(Value::token("UsdPrimvarReader_float2"))?;
+        reader.node_def().set_shader_id("UsdPrimvarReader_float2")?;
         reader
             .create_input("varname", "string")?
             .set(Value::String("uv".to_string()))?;
@@ -853,9 +851,13 @@ mod tests {
         texture
             .shader()
             .create_input("st", "float2")?
-            .connect_to(&st)?;
+            .connect_to(&st)
+            .expect("terminal connects");
         let height = texture.shader().create_output("r", "float")?;
-        material.create_displacement_output()?.connect_to(&height)?;
+        material
+            .create_displacement_output()?
+            .connect_to(&height)
+            .expect("terminal connects");
 
         let displacement = material_info(&stage, "/TexDisp")
             .expect("material serializes")
@@ -885,7 +887,10 @@ mod tests {
         let material = Material::define(&stage, "/Mat")?;
         let surface = UsdPreviewSurface::define(&stage, "/Mat/Surface")?;
         let terminal = surface.shader().create_output("surface", "token")?;
-        material.create_surface_output()?.connect_to(&terminal)?;
+        material
+            .create_surface_output()?
+            .connect_to(&terminal)
+            .expect("terminal connects");
 
         let graph = NodeGraph::define(&stage, "/Mat/Graph")?;
         let authored = graph
@@ -893,11 +898,13 @@ mod tests {
             .set(gf::vec3f(0.2, 0.3, 0.4))?;
         let output = graph
             .create_output("specular", "color3f")?
-            .connect_to(&authored)?;
+            .connect_to(&authored)
+            .expect("terminal connects");
         surface
             .shader()
             .create_input("specularColor", "color3f")?
-            .connect_to(&output)?;
+            .connect_to(&output)
+            .expect("terminal connects");
 
         let info = material_info(&stage, "/Mat").expect("material serializes");
         let surface = info.surface.expect("the surface terminal resolves");
@@ -923,15 +930,16 @@ mod tests {
         let surface = UsdPreviewSurface::define(&stage, "/Mat/Surface")?;
         let terminal = surface.shader().create_output("surface", "token")?;
         let multiply = Shader::define(&stage, "/Mat/Multiply")?;
-        multiply
-            .create_id_attr()?
-            .set(Value::token("UsdMultiply"))?;
+        multiply.node_def().set_shader_id("UsdMultiply")?;
         multiply.create_output("result", "float")?.set(3.0_f32)?;
         surface
             .shader()
             .create_input("roughness", "float")?
             .set_connections([sdf::path("/Mat/Multiply.outputs:result")?])?;
-        material.create_surface_output()?.connect_to(&terminal)?;
+        material
+            .create_surface_output()?
+            .connect_to(&terminal)
+            .expect("terminal connects");
 
         let info = material_info(&stage, "/Mat").expect("material serializes");
         let surface = info.surface.expect("the surface terminal resolves");

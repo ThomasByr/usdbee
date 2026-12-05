@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use openusd::gf;
-use openusd::sdf::{self, Value};
+use openusd::sdf;
 use openusd::usd::TimeCode;
+use openusd::vt::Value;
 use usdbee_lib::stage::{
     open_stage, serialize_render_manifest, serialize_tree, PrimNode, RenderNode,
 };
@@ -89,7 +90,7 @@ fn world_transform(
             break;
         }
     }
-    let mut accumulated = gf::Matrix4d::IDENTITY;
+    let mut accumulated = gf::Mat4d::IDENTITY;
     for prim in chain.iter().rev() {
         accumulated = local_transform(prim, time).ok()?? * accumulated;
     }

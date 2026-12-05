@@ -15,6 +15,7 @@ use openusd::usd::{
     ApplyMode, Attribute, Diff, EditTarget, EditTargetArc, InitialLoadSet, PrimPredicate,
     ReplayStage, SchemaBase, Stage, StageAuthoringError, TimeCode, UndoStage,
 };
+use openusd::vt;
 use openusd_schemas::geom::{
     Gprim, GprimSchema, Imageable, ImageableExt, PointInstancer, PointInstancerSchema, Purpose,
     Visibility,
@@ -1740,8 +1741,8 @@ fn normalized_up_axis(token: &str) -> String {
 // authors) or `Value::String` (binary/programmatic authors).
 fn stage_up_axis(stage: &Stage) -> String {
     match stage.stage_metadata("upAxis") {
-        Ok(Some(sdf::Value::Token(token))) => normalized_up_axis(token.as_str()),
-        Ok(Some(sdf::Value::String(value))) => normalized_up_axis(&value),
+        Ok(Some(vt::Value::Token(token))) => normalized_up_axis(token.as_str()),
+        Ok(Some(vt::Value::String(value))) => normalized_up_axis(&value),
         Ok(Some(other)) => {
             eprintln!(
                 "unexpected upAxis value type ({:?}) — treating as USD default \"Y\"",
@@ -2040,7 +2041,7 @@ fn author_prim_metadata(
     match key {
         "active" => {
             let active = match value {
-                sdf::Value::Bool(active) => active,
+                vt::Value::Bool(active) => active,
                 _ => return Err(format!("active metadata needs a bool value on {}", path)),
             };
             prim.set_active(active)
@@ -2048,8 +2049,8 @@ fn author_prim_metadata(
         }
         "kind" => {
             let kind = match value {
-                sdf::Value::Token(token) => token.as_str().to_owned(),
-                sdf::Value::String(text) => text,
+                vt::Value::Token(token) => token.as_str().to_owned(),
+                vt::Value::String(text) => text,
                 _ => return Err(format!("kind metadata needs a token value on {}", path)),
             };
             prim.set_kind(kind)
@@ -2405,14 +2406,14 @@ fn apply_variant_selection(
     prim.clone()
         .update_metadata("variantSelection", |local| {
             let mut selections = match local {
-                Some(sdf::Value::VariantSelectionMap(map)) => map,
+                Some(vt::Value::VariantSelectionMap(map)) => map,
                 // Hand-authored layers may spell the field as a plain
                 // dictionary; keep those sibling selections.
-                Some(sdf::Value::Dictionary(dict)) => dict
+                Some(vt::Value::Dictionary(dict)) => dict
                     .into_iter()
                     .filter_map(|(set, value)| match value {
-                        sdf::Value::Token(token) => Some((set, token.as_str().to_owned())),
-                        sdf::Value::String(value) => Some((set, value)),
+                        vt::Value::Token(token) => Some((set, token.as_str().to_owned())),
+                        vt::Value::String(value) => Some((set, value)),
                         _ => None,
                     })
                     .collect(),
@@ -2421,7 +2422,7 @@ fn apply_variant_selection(
             match selection {
                 Some(selection) => {
                     selections.insert(variant_set.to_owned(), selection.to_owned());
-                    Some(sdf::Value::VariantSelectionMap(selections))
+                    Some(vt::Value::VariantSelectionMap(selections))
                 }
                 None => {
                     selections.remove(variant_set);
@@ -2430,7 +2431,7 @@ fn apply_variant_selection(
                     if selections.is_empty() {
                         None
                     } else {
-                        Some(sdf::Value::VariantSelectionMap(selections))
+                        Some(vt::Value::VariantSelectionMap(selections))
                     }
                 }
             }
@@ -2506,7 +2507,7 @@ fn bind_prim_texture(
             .map_err(|e| texture_err(path, e))?,
     );
     let material_path = texture_material_path(path);
-    let author = || -> openusd::Result<()> {
+    let author = || -> Result<(), openusd_schemas::SchemaError> {
         scratch.define_typed_prim("/Looks", "Scope")?;
         let material = Material::define(&scratch, material_path.clone())?;
         let surface =
@@ -2515,7 +2516,7 @@ fn bind_prim_texture(
         albedo
             .shader()
             .create_input("file", "asset")?
-            .set(sdf::Value::AssetPath(sdf::AssetPath::new(texture)))?;
+            .set(vt::Value::AssetPath(sdf::AssetPath::new(texture)))?;
         let rgb = albedo.shader().create_output("rgb", "float3")?;
         surface
             .shader()
@@ -2582,7 +2583,7 @@ fn texture_err(path: &str, error: impl std::fmt::Display) -> String {
 /// spellings can differ (anchored, search-path, or symlinked forms of one
 /// file), so both resolve through the stage's layer registry first.
 fn same_layer(stage: &Stage, a: &str, b: &str) -> bool {
-    match (stage.layer(a), stage.layer(b)) {
+    match (stage.layer(a).ok().flatten(), stage.layer(b).ok().flatten()) {
         (Some(a), Some(b)) => a.identifier() == b.identifier(),
         _ => false,
     }
@@ -2670,7 +2671,7 @@ fn dirty_layers_info(stage: &Stage, dirty: &[String]) -> Result<Vec<LayerInfo>, 
     Ok(ordered
         .into_iter()
         .filter_map(|id| {
-            let layer = stage.layer(id);
+            let layer = stage.layer(id).ok().flatten();
             if layer.is_none() {
                 eprintln!("usdbee: dirty layer {} is no longer in the stage", id);
             }
@@ -2699,6 +2700,8 @@ fn stage_layers_info(stage: &Stage) -> Result<Vec<LayerInfo>, String> {
             is_session: Some(identifier.as_str()) == session.as_deref(),
             original_path: stage
                 .layer(&identifier)
+                .ok()
+                .flatten()
                 .and_then(|layer| layer.resolved_path().map(display_path)),
             identifier: display_path(&identifier),
         })
@@ -2711,6 +2714,8 @@ fn stage_layers_info(stage: &Stage) -> Result<Vec<LayerInfo>, String> {
 fn export_layer_text_impl(stage: &Stage, identifier: &str) -> Result<String, String> {
     let layer = stage
         .layer(&canonical_layer_id(stage, identifier).unwrap_or_else(|| identifier.to_string()))
+        .ok()
+        .flatten()
         .ok_or_else(|| format!("layer not found in the stage: {}", identifier))?;
     layer
         .export_to_string()
@@ -2729,6 +2734,8 @@ fn export_layer_text_impl(stage: &Stage, identifier: &str) -> Result<String, Str
 fn import_layer_text_impl(stage: &Stage, identifier: &str, text: &str) -> Result<String, String> {
     let canonical = stage
         .layer(&canonical_layer_id(stage, identifier).unwrap_or_else(|| identifier.to_string()))
+        .ok()
+        .flatten()
         .map(|layer| layer.identifier().to_string())
         .ok_or_else(|| format!("layer not found in the stage: {}", identifier))?;
     let parsed = sdf::Layer::from_bytes("usdbee-import", text.as_bytes().to_vec())
@@ -2767,7 +2774,7 @@ fn replace_layer_content(
             .ok_or_else(|| sdf::DataError::MissingSpec { path: path.clone() })?;
         dst.create_spec(path.clone(), spec_type);
         for field in src.list_fields(&path).unwrap_or_default() {
-            let value = src.get_field(&path, &field)?;
+            let value = src.field(&path, &field)?;
             dst.set_field(&path, &field, value.into_owned());
         }
     }
@@ -2839,6 +2846,8 @@ fn save_requested_layers(
     for identifier in stage.layer_identifiers() {
         if let Some(path) = stage
             .layer(&identifier)
+            .ok()
+            .flatten()
             .and_then(|layer| layer.resolved_path().map(str::to_string))
         {
             composed_files.push((identifier, file_identity(Path::new(&path))?));
@@ -2852,6 +2861,8 @@ fn save_requested_layers(
     for request in requests {
         let layer = stage
             .layer(&request.identifier)
+            .ok()
+            .flatten()
             .ok_or_else(|| format!("layer not found in the stage: {}", request.identifier))?;
         let extension = Path::new(&request.path)
             .extension()
@@ -2908,9 +2919,9 @@ fn save_requested_layers(
 }
 
 fn write_usdz_package(stage: &Stage, asset_path: &str, destination: &str) -> Result<(), String> {
-    let skipped = openusd::usd_utils::create_new_usdz_package(
+    let skipped = openusd::usd_utils::create_usdz_package(
         stage,
-        asset_path,
+        openusd::usd_utils::Root::Path(asset_path),
         destination,
         Some("scene.usda"),
     )
@@ -2988,7 +2999,7 @@ fn export_stage_as_usdz(
                 layer.data_mut().set_field(
                     &sdf::Path::abs_root(),
                     "subLayers",
-                    sdf::Value::StringVec(vec![
+                    vt::Value::StringVec(vec![
                         session_snapshot.clone(),
                         format!("{}[scene.usda]", intermediate),
                     ]),
@@ -3170,7 +3181,7 @@ struct SkeletonFacts {
     /// the whole stage. Only a static transform is cached — `None` also
     /// covers "not cacheable" (a moving prim) and `Unsupported`, so the
     /// walks fall back to a per-call `local_transform`.
-    static_transform: Option<gf::Matrix4d>,
+    static_transform: Option<gf::Mat4d>,
     /// The prim's computed visibility when nothing on its render path
     /// samples `visibility`: neither the prim nor any ancestor the walk
     /// threads down is visibility-animated, so one evaluation (at default
@@ -3468,14 +3479,15 @@ fn gprim_double_sided(prim: &openusd::usd::Prim) -> bool {
 /// informational; the frontend passes the mesh path to get_material_data).
 fn direct_material(stage: &Stage, prim: &openusd::usd::Prim) -> Option<String> {
     let resolved: Result<Option<String>, String> = (|| {
-        let Some(path) = MaterialBindingAPI::from_prim_unchecked(prim.clone())
+        let Some(binding) = MaterialBindingAPI::from_prim_unchecked(prim.clone())
             .direct_binding("")
             .map_err(stage_err)?
         else {
             return Ok(None);
         };
+        let path = binding.material_path();
         let material = stage
-            .prim(path.clone())
+            .prim(path)
             .map_err(|error| format!("invalid material path '{}': {}", path, error))?;
         if !material.is_valid().map_err(stage_err)?
             || Material::from_prim(material).map_err(stage_err)?.is_none()
@@ -3834,16 +3846,16 @@ fn prototype_children(
             }
             let scale = scales
                 .get(i)
-                .map(|s| gf::Matrix4d::scale([s.x as f64, s.y as f64, s.z as f64]))
-                .unwrap_or(gf::Matrix4d::IDENTITY);
+                .map(|s| gf::Mat4d::scale([s.x as f64, s.y as f64, s.z as f64]))
+                .unwrap_or(gf::Mat4d::IDENTITY);
             let rotation = orientations
                 .get(i)
-                .map(|q| gf::Matrix4d::from_quat([q.w as f64, q.x as f64, q.y as f64, q.z as f64]))
-                .unwrap_or(gf::Matrix4d::IDENTITY);
+                .map(|q| gf::Mat4d::from_quat([q.w as f64, q.x as f64, q.y as f64, q.z as f64]))
+                .unwrap_or(gf::Mat4d::IDENTITY);
             let translation = positions
                 .get(i)
-                .map(|p| gf::Matrix4d::translation([p.x as f64, p.y as f64, p.z as f64]))
-                .unwrap_or(gf::Matrix4d::IDENTITY);
+                .map(|p| gf::Mat4d::translation([p.x as f64, p.y as f64, p.z as f64]))
+                .unwrap_or(gf::Mat4d::IDENTITY);
             instances.push((proto_xform * scale * rotation * translation).0);
         }
         if instances.is_empty() && !emit_empty {
@@ -3880,7 +3892,7 @@ fn prototype_children(
             instances,
             // The instance matrices are already in instancer-local
             // space; the prototype's own xform is folded into them.
-            transform: gf::Matrix4d::IDENTITY.0,
+            transform: gf::Mat4d::IDENTITY.0,
             visible,
             has_geometry: renders_geometry(&type_name) && !excluded,
             type_name,
@@ -4059,7 +4071,7 @@ fn render_children(
             // composed in — but they still need this call's sampling.
             let mut descendants = render_node_children(skeleton, facts, time, moves, ctx)?;
             for descendant in &mut descendants {
-                descendant.transform = (transform * gf::Matrix4d(descendant.transform)).0;
+                descendant.transform = (transform * gf::Mat4d(descendant.transform)).0;
             }
             nodes.extend(descendants);
             continue;
@@ -4147,7 +4159,7 @@ fn delta_children(
                 vis,
             )?;
             for descendant in &mut descendants {
-                descendant.transform = (transform * gf::Matrix4d(descendant.transform)).0;
+                descendant.transform = (transform * gf::Mat4d(descendant.transform)).0;
             }
             nodes.extend(descendants);
             continue;
@@ -4318,7 +4330,7 @@ fn node_transform(
     time: Option<f64>,
     transforms: &mut TransformMemo,
     queries: &mut XformQueries,
-) -> Result<gf::Matrix4d, String> {
+) -> Result<gf::Mat4d, String> {
     if let Some(matrix) = facts.static_transform {
         return Ok(matrix);
     }
@@ -4332,14 +4344,12 @@ fn node_transform(
     let query = queries
         .get_mut(path.as_str())
         .ok_or_else(|| format!("xform query missing for {}", path))?;
-    let matrix = query
-        .local_transform(time)?
-        .unwrap_or(gf::Matrix4d::IDENTITY);
+    let matrix = query.local_transform(time)?.unwrap_or(gf::Mat4d::IDENTITY);
     transforms.insert(
         path.to_string(),
         time,
         matrix,
-        std::mem::size_of::<gf::Matrix4d>(),
+        std::mem::size_of::<gf::Mat4d>(),
     );
     Ok(matrix)
 }
@@ -4670,7 +4680,7 @@ const POSE_FRAME_PATH: &str = "";
 /// release). Same lifecycle as the MeshCache: cleared on `Open` and by every
 /// mutation — `warm_xform_keep` included, since a default-time xform write
 /// is exactly what can falsify an entry.
-type TransformMemo = KeyedCache<gf::Matrix4d>;
+type TransformMemo = KeyedCache<gf::Mat4d>;
 
 fn new_transform_memo() -> TransformMemo {
     // A bike loop is 174 animated prims x 281 codes = 48,894 entries, ~10 MiB
@@ -6005,8 +6015,8 @@ mod edit_emission_tests {
     #[test]
     fn prototype_subtree_edits_announce_the_root_path() {
         let (stage, _) = open_stage(&fixture("instanced.usda")).expect("stage should open");
-        assert_eq!(edit_emission_path(&stage, "/__Prototype_0"), "/");
-        assert_eq!(edit_emission_path(&stage, "/__Prototype_0/Wheel"), "/");
+        assert_eq!(edit_emission_path(&stage, "/__Prototype_1"), "/");
+        assert_eq!(edit_emission_path(&stage, "/__Prototype_1/Wheel"), "/");
         // Everything outside the prototype namespace keeps its own path:
         // instance prims and proxies (whose writes other guards refuse)
         // and plain prims alike.

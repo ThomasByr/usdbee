@@ -43,12 +43,12 @@ fn export_layer_text_serializes_the_root_layer_content() {
         text
     );
     assert!(
-        text.contains("points = [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]"),
+        text.contains("points = [(-1, 0, 0), (1, 0, 0), (0, 1, 0)]"),
         "the authored points are in:\n{}",
         text
     );
     assert!(
-        text.contains("radius = 1.0"),
+        text.contains("radius = 1"),
         "the authored radius is in:\n{}",
         text
     );
@@ -61,10 +61,10 @@ fn import_layer_text_updates_composed_values_and_marks_the_layer_dirty() {
 
     let text = request_export_layer_text(&state, &info.root_layer).expect("export works");
     assert!(
-        text.contains("radius = 1.0"),
+        text.contains("radius = 1"),
         "the exported text has the value to edit"
     );
-    let edited = text.replace("radius = 1.0", "radius = 9.5");
+    let edited = text.replace("radius = 1", "radius = 9.5");
     request_import_layer_text(&state, &info.root_layer, &edited)
         .expect("importing valid text should succeed");
 
@@ -174,7 +174,7 @@ fn import_never_writes_the_layer_file() {
     let file_before = std::fs::read(fixture("basic.usda")).expect("fixture reads");
 
     let text = request_export_layer_text(&state, &info.root_layer).expect("export works");
-    let edited = text.replace("radius = 1.0", "radius = 9.5");
+    let edited = text.replace("radius = 1", "radius = 9.5");
     request_import_layer_text(&state, &info.root_layer, &edited)
         .expect("importing into a file-backed layer should succeed");
 
@@ -243,7 +243,7 @@ fn import_is_undoable_and_redoable() {
     let info = open_path_via_owner(&state, &fixture("basic.usda"));
 
     let text = request_export_layer_text(&state, &info.root_layer).expect("export works");
-    let edited = text.replace("radius = 1.0", "radius = 9.5");
+    let edited = text.replace("radius = 1", "radius = 9.5");
     request_import_layer_text(&state, &info.root_layer, &edited).expect("import should succeed");
     let details = details_via_owner(&state, "/World/Ball", None);
     assert_eq!(

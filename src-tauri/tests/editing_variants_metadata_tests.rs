@@ -90,7 +90,7 @@ fn variant_selection_on_an_instance_prim_is_a_readable_error() {
     let error = request_set_variant_selection(&state, "/Scene/WheelA", "color", Some("blue"))
         .expect_err("variant edits on an instance prim must fail");
     assert!(
-        error.contains("/__Prototype_0"),
+        error.contains("/__Prototype_1"),
         "the error must name the prototype, got: {}",
         error
     );
@@ -100,7 +100,7 @@ fn variant_selection_on_an_instance_prim_is_a_readable_error() {
     let error = request_set_variant_selection(&state, "/Scene/WheelA/Wheel", "color", Some("blue"))
         .expect_err("variant edits inside an instance must fail");
     assert!(
-        error.contains("/__Prototype_0/Wheel"),
+        error.contains("/__Prototype_1/Wheel"),
         "the error must name the prototype-side prim, got: {}",
         error
     );

@@ -105,7 +105,7 @@ fn main() {
         let mut zip = zip::ZipArchive::new(archive).unwrap();
         for index in 0..zip.len() {
             let mut entry = zip.by_index(index).unwrap();
-            let name = entry.name().to_string();
+            let name = entry.name().unwrap().to_string();
             if name.ends_with('/') {
                 continue;
             }
@@ -448,7 +448,7 @@ fn main() {
         let start = Instant::now();
         for attribute in &attributes {
             let _ = attribute
-                .value_at::<sdf::Value>(Some(TimeCode::new(time)))
+                .value_at::<openusd::vt::Value>(Some(TimeCode::new(time)))
                 .unwrap();
         }
         let value_ms = ms(start.elapsed());
@@ -476,7 +476,7 @@ fn main() {
     // Root layer reopen cost: what a prim-stack layer read pays per call.
     let stack = bench_stage.layer_stack();
     let start = Instant::now();
-    let reopened = sdf::Layer::open(&stack[0]);
+    let reopened = sdf::Layer::open(stack[0].as_str());
     println!(
         "READ sdf::Layer::open(root) {:.1} ms (ok={})",
         ms(start.elapsed()),
@@ -489,11 +489,11 @@ fn main() {
         let sites = prim.prim_stack().unwrap();
         for site in &sites {
             let start = Instant::now();
-            let opened = sdf::Layer::open(&site.layer);
+            let opened = sdf::Layer::open(site.layer.identifier());
             println!(
                 "READ site.layer open {:.1} ms  id={}  (stage stack[0]={})",
                 ms(start.elapsed()),
-                site.layer,
+                site.layer.identifier(),
                 stack.first().cloned().unwrap_or_default()
             );
             let start = Instant::now();

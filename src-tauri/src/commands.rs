@@ -147,7 +147,10 @@ fn extract_archive_inner<R: std::io::Read + std::io::Seek>(
         let mut file = archive
             .by_index(i)
             .map_err(|e| format!("Failed to read archive entry {}: {}", i, e))?;
-        let name = file.name().to_string();
+        let name = file
+            .name()
+            .map_err(|e| format!("Failed to read archive entry {}: {}", i, e))?
+            .to_string();
         let outpath = sanitize_entry_name(&name, out_dir)
             .ok_or_else(|| format!("Refusing unsafe archive entry: {}", name))?;
 

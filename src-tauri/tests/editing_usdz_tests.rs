@@ -211,11 +211,11 @@ fn save_stage_as_usdz_repacks_session_edits_into_a_new_archive() {
     let value = reopened
         .attribute("/World/Ball.radius")
         .expect("radius attribute")
-        .get_at::<openusd::sdf::Value>(openusd::usd::TimeCode::new(0.0))
+        .get_at::<openusd::vt::Value>(openusd::usd::TimeCode::new(0.0))
         .expect("radius value reads");
     assert_eq!(
         value,
-        Some(openusd::sdf::Value::Float(9.5)),
+        Some(openusd::vt::Value::Float(9.5)),
         "the session edit must compose into the repacked archive"
     );
 }
@@ -242,7 +242,7 @@ fn save_stage_as_usdz_packages_textures_and_session_edits() {
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
         for index in 0..archive.len() {
             let mut entry = archive.by_index(index).ok()?;
-            let name = entry.name().to_string();
+            let name = entry.name().ok()?.to_string();
             let mut contents = Vec::new();
             entry.read_to_end(&mut contents).ok()?;
             if name.ends_with("checker.png") {
@@ -277,9 +277,9 @@ fn save_stage_as_usdz_packages_textures_and_session_edits() {
     let texture = reopened
         .attribute("/World/Looks/Textured/Albedo.inputs:file")
         .expect("texture attribute")
-        .get_at::<openusd::sdf::Value>(openusd::usd::TimeCode::new(0.0))
+        .get_at::<openusd::vt::Value>(openusd::usd::TimeCode::new(0.0))
         .expect("texture value reads");
-    let Some(openusd::sdf::Value::AssetPath(texture)) = texture else {
+    let Some(openusd::vt::Value::AssetPath(texture)) = texture else {
         panic!("expected an asset path, got {texture:?}");
     };
     assert!(
@@ -354,7 +354,9 @@ fn save_stage_as_usdz_survives_nested_usdz_dependencies() {
             let Ok(mut entry) = zip.by_index(index) else {
                 continue;
             };
-            let name = entry.name().to_string();
+            let Ok(name) = entry.name() else {
+                continue;
+            };
             if name.ends_with(suffix) {
                 return true;
             }

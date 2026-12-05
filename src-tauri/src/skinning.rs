@@ -21,11 +21,12 @@
 
 use std::collections::HashMap;
 
-use openusd::gf::{Matrix4d, Vec3f};
+use openusd::gf::{Mat4d, Vec3f};
 use openusd::sdf;
-use openusd::usd::{Prim, SchemaBase, TimeCode};
+use openusd::usd::{Prim, PrimPredicate, SchemaBase, TimeCode};
+use openusd::vt;
 use openusd_schemas::skel::{
-    skinning, Animation, BindingAPI, SkelAnimQuery, Skeleton, SkeletonResolver, SkinningResolver,
+    skinning, AnimQuery, Animation, BindingAPI, Cache, Pose, Root, Skeleton, SkeletonQuery,
 };
 
 use crate::values;
@@ -76,7 +77,7 @@ fn bound_animation_source(prim: &Prim, skeleton: &Skeleton) -> Result<Option<sdf
 /// Per-walk cache for the manifest's skel motion scan: the
 /// time-varying answer for one (skeleton, animation source) pair, shared
 /// by every mesh bound to the same pair during one skeleton build.
-pub(crate) type SkelAnimMemo = HashMap<(sdf::Path, Option<sdf::Path>), bool>;
+pub(crate) type SkelAnimMemo = HashMap<(String, Option<String>), bool>;
 
 /// Whether `prim`'s UsdSkel binding drives its points over time: the
 /// bound animation's joint transforms might be time-varying. Resolution
@@ -102,7 +103,10 @@ pub(crate) fn skel_joint_transforms_vary(
         return Ok(false);
     };
     let anim_source = bound_animation_source(prim, &skeleton)?;
-    let key = (skeleton_path, anim_source.clone());
+    let key = (
+        skeleton_path.to_string(),
+        anim_source.as_ref().map(|path| path.to_string()),
+    );
     if let Some(varying) = memo.get(&key) {
         return Ok(*varying);
     }
@@ -113,9 +117,12 @@ pub(crate) fn skel_joint_transforms_vary(
             else {
                 return Ok(false);
             };
-            let Some(query) = SkelAnimQuery::new(animation).map_err(|e| err(&path, e))? else {
+            let query = AnimQuery::new(animation).map_err(|e| err(&path, e))?;
+            // 0.8 answered no query for an animation with neither joints nor
+            // blend shapes; 0.9 answers one with empty orders.
+            if query.joint_order().is_empty() && query.blend_shape_order().is_empty() {
                 return Ok(false);
-            };
+            }
             query
                 .joint_transforms_might_be_time_varying()
                 .map_err(|e| err(&path, e))?
@@ -160,17 +167,21 @@ pub fn skin_mesh(
             skeleton_path
         ));
     };
-    let skeleton_resolver =
-        SkeletonResolver::from_skeleton(&skeleton).map_err(|e| err(&path, e))?;
-    let joint_count = skeleton_resolver.joint_order().len();
-    // The crate's compute_skinning_transforms panics on a length mismatch
-    // between joints and bind transforms; an unauthored or mismatched
-    // bindTransforms array is broken user data, not a panic.
-    if skeleton_resolver.inverse_bind_transforms().len() != joint_count {
+    let Some(skeleton_resolver) = SkeletonQuery::new(&skeleton).map_err(|e| err(&path, e))? else {
         return Err(format!(
             "skel skeleton {skeleton_path} has no bindTransforms matching its joints"
         ));
-    }
+    };
+    let joint_count = skeleton_resolver.joint_order().len();
+    // The crate's compute_skinning_transforms panics on a length mismatch
+    // between joints and bind transforms; an unauthored or mismatched
+    // bindTransforms array is broken user data, not a panic. The crate folds
+    // that mismatch into a missing bind pose.
+    let Some(inverse_bind) = skeleton_resolver.inverse_bind_transforms() else {
+        return Err(format!(
+            "skel skeleton {skeleton_path} has no bindTransforms matching its joints"
+        ));
+    };
 
     // Joint-local transforms at `time`, in the skeleton's joint order:
     // the bound animation's, remapped by name (pxr RemapTransforms gives
@@ -190,16 +201,24 @@ pub fn skin_mesh(
                     "skel animation source is not a SkelAnimation: {anim_path}"
                 ));
             };
-            let Some(query) = SkelAnimQuery::new(animation).map_err(|e| err(&path, e))? else {
+            let query = AnimQuery::new(animation).map_err(|e| err(&path, e))?;
+            // 0.8 answered no query for an animation with neither joints nor
+            // blend shapes; 0.9 answers one with empty orders.
+            if query.joint_order().is_empty() && query.blend_shape_order().is_empty() {
                 return Err(format!("skel animation source has no joints: {anim_path}"));
-            };
+            }
             // shortcut: openusd has no default-time sentinel, so a `None`
             // time reads the animation at time 0, when a real stage-level
             // default-time query is needed.
-            let anim_locals = query
-                .compute_joint_local_transforms(TimeCode::new(time.unwrap_or(0.0)))
-                .map_err(|e| err(&path, e))?;
-            let mut locals = vec![Matrix4d::IDENTITY; joint_count];
+            let Some(anim_locals) = query
+                .joint_local_transforms(TimeCode::new(time.unwrap_or(0.0)))
+                .map_err(|e| err(&path, e))?
+            else {
+                return Err(format!(
+                    "skel animation source cannot compute joint transforms: {anim_path}"
+                ));
+            };
+            let mut locals = vec![Mat4d::IDENTITY; joint_count];
             for (anim_index, target) in skeleton
                 .map_anim_joints(query.joint_order())
                 .map_err(|e| err(&path, e))?
@@ -213,26 +232,44 @@ pub fn skin_mesh(
             locals
         }
         None => {
-            let rest = skeleton_resolver.rest_pose_local().to_vec();
-            if rest.len() != joint_count {
+            let Some(rest) = skeleton_resolver.rest_local_transforms() else {
                 return Err(format!(
                     "skel skeleton {skeleton_path} has no restTransforms matching its joints (and no animation source)"
                 ));
-            }
-            rest
+            };
+            rest.to_vec()
         }
     };
 
-    let skel_xforms = skeleton_resolver.joint_local_to_skel_space(&local_xforms);
-    // Skinning transforms in skel space: inverse(bind) · joint.
-    let skinning_xforms = skinning::compute_skinning_transforms(
-        &skel_xforms,
-        skeleton_resolver.inverse_bind_transforms(),
-    );
+    let skel_xforms =
+        skinning::joint_local_to_skel_space(&local_xforms, skeleton_resolver.topology(), None)
+            .and_then(|skel| skinning::skinning_transforms(&skel, inverse_bind));
+    let Some(skinning_xforms) = skel_xforms else {
+        return Err(format!(
+            "skel skinning transforms do not match the joint count on {path}"
+        ));
+    };
 
-    let skinning_resolver =
-        SkinningResolver::from_binding(&binding, skeleton_resolver.joint_order())
-            .map_err(|e| err(&path, e))?;
+    // The crate builds skinning queries through its cache, over the SkelRoot the
+    // binding lives under: that walk is what resolves the skeleton the query's
+    // joint order comes from.
+    let mut current = prim.clone();
+    let root = loop {
+        if let Some(root) = Root::from_prim(current.clone()).map_err(|e| err(&path, e))? {
+            break root;
+        }
+        let Some(parent) = current.parent() else {
+            return Err(format!("skel binding without SkelRoot ancestor: {path}"));
+        };
+        current = parent;
+    };
+    let mut cache = Cache::new();
+    cache
+        .populate(&root, PrimPredicate::DEFAULT_PROXIES)
+        .map_err(|e| err(&path, e))?;
+    let Some(skinning_resolver) = cache.skinning_query(prim) else {
+        return Err(format!("skel binding without joint influences: {path}"));
+    };
 
     if skinning_resolver.is_rigidly_deformed() {
         return Ok(false);
@@ -246,16 +283,16 @@ pub fn skin_mesh(
         .joint_indices()
         .map_err(|e| err(&path, e))?
         .unwrap_or_default();
-    let influences = skinning_resolver.num_influences_per_component();
+    let influences = skinning_resolver.influences_per_component();
     let weights: Vec<f32> = match binding
         .joint_weights_attr()
-        .get::<sdf::Value>()
+        .get::<vt::Value>()
         .map_err(|e| err(&path, e))?
     {
         // The resolver widens double-authored weights, so decode the raw
         // value either way (mirrors the crate's own decode).
-        Some(sdf::Value::FloatVec(values)) => values,
-        Some(sdf::Value::DoubleVec(values)) => {
+        Some(vt::Value::FloatVec(values)) => values,
+        Some(vt::Value::DoubleVec(values)) => {
             values.into_iter().map(|weight| weight as f32).collect()
         }
         _ => Vec::new(),
@@ -274,9 +311,14 @@ pub fn skin_mesh(
             points.len()
         ));
     }
+    // The joint order the influences count against: the prim's authorial
+    // `skel:joints` where it has one, the skeleton's else.
+    let joint_order_len = skinning_resolver
+        .joint_order()
+        .map_or(joint_count, |order| order.len());
     if indices
         .iter()
-        .any(|&index| index < 0 || index as usize >= skinning_resolver.joint_order_len())
+        .any(|&index| index < 0 || index as usize >= joint_order_len)
     {
         return Err(format!("skel jointIndices out of range on {path}"));
     }
@@ -305,9 +347,15 @@ pub fn skin_mesh(
         }
     }
 
+    let pose = Pose::from(skinning_xforms);
     // Points out of the crate are in skel space; the mesh renders in its
     // own local space, so map back through the local-to-SkelRoot chain L.
-    let skinned_points = skinning_resolver.compute_skinned_points(points, &skinning_xforms);
+    let Some(skinned_points) = skinning_resolver
+        .skinned_points(&pose, points, None)
+        .map_err(|e| err(&path, e))?
+    else {
+        return Err(format!("skel joint influences do not resolve on {path}"));
+    };
     let local_to_skel = local_to_skel_root(prim, time)?;
     let Some(skel_to_local) = local_to_skel.inverse() else {
         return Err(format!(
@@ -316,17 +364,27 @@ pub fn skin_mesh(
     };
     *points = skinned_points
         .iter()
-        .map(|point| skel_to_local.transform_point(*point))
+        .map(|point| skel_to_local.transform((*point).into()).to_f32())
         .collect();
     if let Some(normals) = normals {
-        let skinned_normals = skinning_resolver.compute_skinned_normals(normals, &skinning_xforms);
+        let Some(skinned_normals) = skinning_resolver
+            .skinned_normals(&pose, normals, None)
+            .map_err(|e| err(&path, e))?
+        else {
+            return Err(format!("skel joint influences do not resolve on {path}"));
+        };
         // Normals are directions: no translation, renormalize after the
         // mapping (non-uniform scale in the chain would need the
         // inverse-transpose; shortcut: the rotation part suffices for the
         // rigid-bone transforms real rigs use).
         *normals = skinned_normals
             .iter()
-            .map(|normal| skel_to_local.transform_vec(*normal).normalize())
+            .map(|normal| {
+                skel_to_local
+                    .transform_dir((*normal).into())
+                    .normalize()
+                    .to_f32()
+            })
             .collect();
     }
     Ok(true)
@@ -340,7 +398,7 @@ pub fn skin_mesh(
 /// restarts at it (prims above it contribute nothing). An ancestor op
 /// that cannot be evaluated, or a binding with no SkelRoot ancestor at
 /// all (UsdSkel requires the enclosing scope), is an error.
-fn local_to_skel_root(prim: &Prim, time: Option<f64>) -> Result<Matrix4d, String> {
+fn local_to_skel_root(prim: &Prim, time: Option<f64>) -> Result<Mat4d, String> {
     let path = prim.path().to_string();
     // Namespace walk (type names only, no xforms) up to the SkelRoot.
     let mut ancestry = Vec::new();
@@ -360,10 +418,10 @@ fn local_to_skel_root(prim: &Prim, time: Option<f64>) -> Result<Matrix4d, String
         current = parent;
     }
     // The SkelRoot itself is excluded: skel space is SkelRoot-relative.
-    let mut acc = Matrix4d::IDENTITY;
+    let mut acc = Mat4d::IDENTITY;
     for ancestor in ancestry.iter().rev().skip(1) {
         if values::resets_xform_stack(ancestor, time)? {
-            acc = Matrix4d::IDENTITY;
+            acc = Mat4d::IDENTITY;
         }
         if let Some(matrix) = values::local_transform(ancestor, time)? {
             acc = matrix * acc;

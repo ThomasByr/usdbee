@@ -20,8 +20,8 @@
 //! as per-vertex area-weighted face-normal averages.
 
 use openusd::gf::{Vec2f, Vec3f};
-use openusd::sdf;
 use openusd::usd::{Prim, SchemaBase, TimeCode};
+use openusd::vt;
 use openusd_schemas::geom::{
     AttributeMetadata, Axis, Capsule, CapsuleSchema, Capsule_1, Capsule_1Schema, Cone, ConeSchema,
     Cube, CubeSchema, Curves, CurvesSchema, Cylinder, CylinderSchema, Cylinder_1, Cylinder_1Schema,
@@ -1468,7 +1468,7 @@ fn normals_attr_values(
 }
 
 /// Authored `primvars:*` value at `time`, with its `<name>:indices` already
-/// applied (`compute_flattened`), paired with the interpolation the values
+/// applied (`flattened`), paired with the interpolation the values
 /// must be scattered with.
 fn read_primvar<U>(
     prim: &Prim,
@@ -1477,15 +1477,15 @@ fn read_primvar<U>(
     path: &str,
 ) -> Result<Option<(Scope, Vec<U>)>, String>
 where
-    Vec<U>: sdf::FromValue + std::convert::TryFrom<sdf::Value>,
-    <Vec<U> as std::convert::TryFrom<sdf::Value>>::Error: Into<openusd::Error>,
+    Vec<U>: vt::FromValue + std::convert::TryFrom<vt::Value>,
+    <Vec<U> as std::convert::TryFrom<vt::Value>>::Error: Into<openusd::Error>,
 {
     let Some(variable) = Primvar::from_attribute(prim.attribute(name)) else {
         return Ok(None);
     };
     let scope = Scope::from(variable.interpolation().map_err(|e| context(path, e))?);
     let values = variable
-        .compute_flattened::<Vec<U>>(time_code)
+        .flattened::<Vec<U>>(time_code)
         .map_err(|e| context(path, e))?;
     Ok(values.map(|values| (scope, values)))
 }

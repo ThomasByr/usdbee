@@ -20,20 +20,20 @@ fn dump(prim: &Prim, depth: usize, filter: Option<&str>) {
         let instance_proxy = format!("{:?}", prim.is_instance_proxy());
         let purpose = prim
             .attribute("purpose")
-            .get::<openusd::sdf::Value>()
+            .get::<openusd::vt::Value>()
             .map(|v| format!("{v:?}"))
             .unwrap_or_else(|e| format!("err({e})"));
         let visibility = prim
             .attribute("visibility")
-            .get::<openusd::sdf::Value>()
+            .get::<openusd::vt::Value>()
             .map(|v| format!("{v:?}"))
             .unwrap_or_else(|e| format!("err({e})"));
         let instanceable = prim
             .attribute("instanceable")
-            .get::<openusd::sdf::Value>()
+            .get::<openusd::vt::Value>()
             .map(|v| format!("{v:?}"))
             .unwrap_or_else(|e| format!("err({e})"));
-        let refs: Option<openusd::sdf::Value> = prim.get_metadata("references").ok().flatten();
+        let refs: Option<openusd::vt::Value> = prim.metadata("references").ok().flatten();
         println!(
             "{:indent$}{path} [{}] active={active} spec={specifier} proto={proto} instproxy={instance_proxy} purpose={purpose} vis={visibility} inst={instanceable} refs={refs:?}",
             "",

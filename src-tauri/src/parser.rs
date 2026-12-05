@@ -3,7 +3,7 @@ use crate::models::UsdDependencyNode;
 use crate::omniverse::resolve_omniverse_uri;
 
 use openusd::usd::Stage;
-use openusd::usd_utils::compute_all_dependencies;
+use openusd::usd_utils::{all_dependencies, Root};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,7 @@ pub struct DependencyScan {
 }
 
 /// Scans every layer and asset `root` reaches, through openusd's
-/// `compute_all_dependencies`. Local paths are reported in full; remote
+/// `all_dependencies`. Local paths are reported in full; remote
 /// dependencies (http(s), omniverse) are reported as pending entries that
 /// [`resolve_remote_dependencies`] fetches.
 ///
@@ -46,14 +46,14 @@ pub fn scan_dependencies(root: &Path) -> Result<DependencyScan, String> {
 }
 
 /// [`scan_dependencies`] over a stage that is already open, which is what
-/// the stage owner calls: `compute_all_dependencies` walks the layers the
+/// the stage owner calls: `all_dependencies` walks the layers the
 /// open already parsed instead of re-reading the root layer. `root` must be
 /// the stage's root layer identifier (the resolver's canonical path), whose
 /// directory the entry keys are relative to.
 pub fn dependency_scan_from_stage(stage: &Stage, root: &Path) -> Result<DependencyScan, String> {
     let root = without_verbatim(root);
     let root_str = clean(&root.to_string_lossy());
-    let deps = match compute_all_dependencies(stage, &root_str) {
+    let deps = match all_dependencies(stage, Root::Path(&root_str)) {
         Ok(deps) => deps,
         // The stage opened this far, so the walk only failed on an asset
         // openusd cannot read: a layer format, or a path it cannot expand
