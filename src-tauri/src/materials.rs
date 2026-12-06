@@ -7,6 +7,8 @@
 //! texture files degrade to absent data, never errors. Only a broken path
 //! or a composition failure is an `Err`.
 
+use std::collections::HashMap;
+
 use openusd::ar::UdimPath;
 use openusd::gf;
 use openusd::sdf;
@@ -115,6 +117,48 @@ pub struct UdimTile {
     pub file_path: String,
 }
 
+/// A UDIM set: the layer whose anchoring places its tiles, and the pattern
+/// with the `<UDIM>` token in it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct UdimKey {
+    layer: String,
+    pattern: String,
+}
+
+/// Resolved UDIM tile lists per layer and pattern, for one stage-open: the
+/// same texture bound by many prims, or read on many details requests, costs
+/// one map hit instead of a hundred resolver probes.
+#[derive(Debug, Default)]
+pub struct UdimMemo {
+    by_pattern: HashMap<UdimKey, Option<Vec<UdimTile>>>,
+}
+
+impl UdimMemo {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.by_pattern.clear();
+    }
+
+    /// The tiles for `key`, resolved on first sight only. An unresolved pattern
+    /// keeps its `None` answer for the rest of the open, as a resolved one
+    /// keeps its tiles.
+    fn tiles_for(
+        &mut self,
+        key: UdimKey,
+        resolve: impl FnOnce() -> Option<Vec<UdimTile>>,
+    ) -> Option<Vec<UdimTile>> {
+        if let Some(cached) = self.by_pattern.get(&key) {
+            return cached.clone();
+        }
+        let tiles = resolve();
+        self.by_pattern.insert(key, tiles.clone());
+        tiles
+    }
+}
+
 /// One PreviewSurface input fed by a UsdUVTexture: the input name
 /// ("diffuseColor", "normal", ...), the frontend-fetchable file path (or
 /// the unresolved spelling when the file is missing — never an error), and
@@ -157,6 +201,16 @@ const MAX_ST_HOPS: usize = 4;
 /// binding with no / non-Material target) answers the prim's own name with
 /// `surface: None`.
 pub fn material_info(stage: &Stage, path: &str) -> Result<MaterialInfo, String> {
+    material_info_memoized(stage, path, &mut UdimMemo::new())
+}
+
+/// `material_info` through a stage-open's UDIM memo, so a texture shared by
+/// many prims resolves its tiles once.
+pub fn material_info_memoized(
+    stage: &Stage,
+    path: &str,
+    udim_memo: &mut UdimMemo,
+) -> Result<MaterialInfo, String> {
     let prim_path =
         sdf::try_into_path(path).map_err(|e| format!("invalid prim path '{}': {}", path, e))?;
     let prim = stage.prim(prim_path).map_err(err)?;
@@ -165,7 +219,7 @@ pub fn material_info(stage: &Stage, path: &str) -> Result<MaterialInfo, String> 
     }
 
     if let Some(material) = Material::from_prim(prim.clone()).map_err(err)? {
-        return serialize_material(&material);
+        return serialize_material(&material, udim_memo);
     }
 
     // Spec R1: the viewport renders the preview purpose, so that query comes
@@ -186,7 +240,7 @@ pub fn material_info(stage: &Stage, path: &str) -> Result<MaterialInfo, String> 
     let Some(material) = bound else {
         return Ok(unbound(&prim));
     };
-    serialize_material(&material)
+    serialize_material(&material, udim_memo)
 }
 
 fn unbound(prim: &Prim) -> MaterialInfo {
@@ -198,7 +252,10 @@ fn unbound(prim: &Prim) -> MaterialInfo {
     }
 }
 
-fn serialize_material(material: &Material) -> Result<MaterialInfo, String> {
+fn serialize_material(
+    material: &Material,
+    udim_memo: &mut UdimMemo,
+) -> Result<MaterialInfo, String> {
     Ok(MaterialInfo {
         name: material
             .prim()
@@ -206,7 +263,7 @@ fn serialize_material(material: &Material) -> Result<MaterialInfo, String> {
             .name()
             .unwrap_or_default()
             .to_string(),
-        surface: surface(material)?,
+        surface: surface(material, udim_memo)?,
         displacement: displacement(material)?,
         has_volume: material.volume_source(&[]).map_err(err)?.is_some(),
     })
@@ -255,7 +312,10 @@ fn displacement(material: &Material) -> Result<Option<Displacement>, String> {
 /// only authors render-context terminals (`outputs:<ctx>:surface`) falls back
 /// to the first of those that reaches a UsdPreviewSurface. Unknown shader ids
 /// fail soft to `None`; displacement and volume terminals are ignored.
-fn surface(material: &Material) -> Result<Option<PreviewSurface>, String> {
+fn surface(
+    material: &Material,
+    udim_memo: &mut UdimMemo,
+) -> Result<Option<PreviewSurface>, String> {
     if let Some(terminal) = material.surface_source(&[]).map_err(err)? {
         if let Some(shader) = terminal
             .sources()
@@ -263,7 +323,7 @@ fn surface(material: &Material) -> Result<Option<PreviewSurface>, String> {
             .and_then(|source| source.shader())
         {
             if let Some(preview) = UsdPreviewSurface::from_shader(shader.clone()).map_err(err)? {
-                return Ok(Some(preview_surface(&preview)?));
+                return Ok(Some(preview_surface(&preview, udim_memo)?));
             }
         }
     }
@@ -282,7 +342,7 @@ fn surface(material: &Material) -> Result<Option<PreviewSurface>, String> {
                 continue;
             };
             if let Some(preview) = UsdPreviewSurface::from_shader(shader.clone()).map_err(err)? {
-                return Ok(Some(preview_surface(&preview)?));
+                return Ok(Some(preview_surface(&preview, udim_memo)?));
             }
         }
     }
@@ -356,14 +416,17 @@ fn folds_definition_default(input: &Input) -> Result<bool, String> {
         && !attribute.has_authored_value().map_err(err)?)
 }
 
-fn preview_surface(surface: &UsdPreviewSurface) -> Result<PreviewSurface, String> {
+fn preview_surface(
+    surface: &UsdPreviewSurface,
+    udim_memo: &mut UdimMemo,
+) -> Result<PreviewSurface, String> {
     let mut textures = Vec::new();
     let mut normal = None;
     for input in surface.shader().inputs().map_err(err)? {
         let Some(Channel::Texture(texture)) = resolve_channel(&input)? else {
             continue;
         };
-        let Some(entry) = texture_input(&input, &texture)? else {
+        let Some(entry) = texture_input(&input, &texture, udim_memo)? else {
             continue;
         };
         if entry.input == "normal" {
@@ -422,12 +485,16 @@ fn preview_surface(surface: &UsdPreviewSurface) -> Result<PreviewSurface, String
     })
 }
 
-fn texture_input(input: &Input, texture: &UVTexture) -> Result<Option<TextureInput>, String> {
+fn texture_input(
+    input: &Input,
+    texture: &UVTexture,
+    udim_memo: &mut UdimMemo,
+) -> Result<Option<TextureInput>, String> {
     let file = texture.file_input();
     let Some(file_path) = texture_file(&file)? else {
         return Ok(None);
     };
-    let udim_tiles = udim_tiles(&file, &file_path);
+    let udim_tiles = udim_tiles(&file, &file_path, udim_memo);
     Ok(Some(TextureInput {
         input: input.base_name().to_string(),
         file_path,
@@ -492,14 +559,20 @@ fn literal_pattern(path: &str) -> Option<String> {
 /// it belongs to. Tiles are read through the stage's resolver, so a set inside
 /// a package or in the download cache enumerates like a loose one, anchored the
 /// way the authoring layer anchors the asset paths it authors.
-/// shortcut: a pattern with no resolvable tiles answers None, which leaves the
-/// frontend on the authored spelling exactly as a missing file does today;
-/// upgrade if an asset needs a tile set that no resolver can read. Each read
-/// probes the grid through the resolver (the crate's own perf TODO), so a
-/// material batch that shows it is the place to cache the resolver.
-fn udim_tiles(input: &Input, file_path: &str) -> Option<Vec<UdimTile>> {
-    let udim =
-        UdimPath::parse(file_path).or_else(|| UdimPath::parse(&literal_pattern(file_path)?))?;
+/// shortcut: the tile list is memoized per layer and pattern for the stage-open,
+/// so a tile set that gains or loses files on disk while the app runs reads
+/// stale until the next open or edit; upgrade if an asset rewrites one live. A
+/// pattern with no resolvable tiles answers None, which leaves the frontend on
+/// the authored spelling exactly as a missing file does today.
+fn udim_tiles(input: &Input, file_path: &str, memo: &mut UdimMemo) -> Option<Vec<UdimTile>> {
+    // Both spellings of one set key alike: a numbered literal becomes its token
+    // pattern before the memo is consulted, so it reads the set's tiles, not a
+    // set of its own.
+    let pattern = match file_path.split_once(UDIM_TOKEN) {
+        Some(_) => file_path.to_owned(),
+        None => literal_pattern(file_path)?,
+    };
+    let udim = UdimPath::parse(&pattern)?;
     // An anonymous authoring layer anchors nothing, as it does for the asset
     // path itself: no anchor, no tiles.
     let layer = input
@@ -509,31 +582,37 @@ fn udim_tiles(input: &Input, file_path: &str) -> Option<Vec<UdimTile>> {
         .spec_site()?
         .layer
         .clone();
-    // A busy layer (an edit in flight) leaves the tile resolved as it is spelled.
-    let anchored = |tile: &str| {
-        layer
-            .absolute_path(tile)
-            .unwrap_or_else(|_| tile.to_string())
+    let key = UdimKey {
+        layer: layer.identifier().to_owned(),
+        pattern,
     };
-    let resolver = stage_resolver();
-    let tiles: Vec<UdimTile> = udim
-        .resolve_tiles(&resolver, Some(&anchored))
-        .into_iter()
-        // A directory named like a tile has no pixels to decode; a packaged
-        // tile is an entry, not a path on disk.
-        .filter(|tile| {
-            openusd::ar::is_package_relative_path(&tile.path.to_string_lossy())
-                || tile.path.is_file()
-        })
-        .map(|tile| UdimTile {
-            tile: u32::from(tile.number),
-            file_path: crate::parser::clean(&tile.path.to_string_lossy()),
-        })
-        .collect();
-    if tiles.is_empty() {
-        return None;
-    }
-    Some(tiles)
+    memo.tiles_for(key, || {
+        // A busy layer (an edit in flight) leaves the tile resolved as it is spelled.
+        let anchored = |tile: &str| {
+            layer
+                .absolute_path(tile)
+                .unwrap_or_else(|_| tile.to_string())
+        };
+        let resolver = stage_resolver();
+        let tiles: Vec<UdimTile> = udim
+            .resolve_tiles(&resolver, Some(&anchored))
+            .into_iter()
+            // A directory named like a tile has no pixels to decode; a packaged
+            // tile is an entry, not a path on disk.
+            .filter(|tile| {
+                openusd::ar::is_package_relative_path(&tile.path.to_string_lossy())
+                    || tile.path.is_file()
+            })
+            .map(|tile| UdimTile {
+                tile: u32::from(tile.number),
+                file_path: crate::parser::clean(&tile.path.to_string_lossy()),
+            })
+            .collect();
+        if tiles.is_empty() {
+            return None;
+        }
+        Some(tiles)
+    })
 }
 
 /// The primvar the texture's `inputs:st` chain reads (the primvar reader's
@@ -729,6 +808,37 @@ mod tests {
         assert_eq!(tile_number("1001"), Some(1001));
         assert_eq!(tile_number("1001.png"), None);
         assert_eq!(tile_number(""), None);
+    }
+
+    /// The same layer and pattern resolve once: the second lookup answers the
+    /// cached tiles without running the resolver at all, which is the whole
+    /// point of the memo (a hundred probes per texture read otherwise).
+    #[test]
+    fn udim_memo_resolves_each_pattern_once() {
+        let mut memo = UdimMemo::new();
+        let key = UdimKey {
+            layer: "tex.usda".to_string(),
+            pattern: "./tex.<UDIM>.png".to_string(),
+        };
+        let tiles = vec![UdimTile {
+            tile: 1001,
+            file_path: "/tex/tex.1001.png".to_string(),
+        }];
+        let first = memo.tiles_for(key.clone(), || Some(tiles.clone()));
+        assert_eq!(first, Some(tiles.clone()));
+        let second = memo.tiles_for(key.clone(), || panic!("resolved the same pattern twice"));
+        assert_eq!(second, Some(tiles), "the cached list answers the repeat");
+        assert_eq!(
+            memo.tiles_for(
+                UdimKey {
+                    layer: "other.usda".to_string(),
+                    pattern: "./tex.<UDIM>.png".to_string(),
+                },
+                || None,
+            ),
+            None,
+            "a layer that anchors differently is a different entry"
+        );
     }
 
     /// A chain past the producer walk's depth budget is refused, and the

@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::cameras::{stage_cameras, CameraInfo};
 use crate::fetcher::get_usdbee_cache_dir;
 use crate::lights::{stage_lights, LightInfo};
-use crate::materials::{material_info, MaterialInfo};
+use crate::materials::{material_info_memoized, MaterialInfo};
 use crate::parser::{dependency_scan_from_stage, display_path, DependencyScan};
 use crate::resolver::stage_resolver;
 use crate::skinning::{skel_joint_transforms_vary, SkelAnimMemo};
@@ -4800,17 +4800,21 @@ fn synthetic_prototype(path: &sdf::Path) -> Result<Option<(usize, sdf::Path)>, S
 /// results only — a failed request keeps its readable error every time.
 struct ResolveMemo {
     by_path: HashMap<String, String>,
+    /// The material arms' resolved UDIM tile lists (see materials::UdimMemo).
+    udim: crate::materials::UdimMemo,
 }
 
 impl ResolveMemo {
     fn new() -> Self {
         Self {
             by_path: HashMap::new(),
+            udim: crate::materials::UdimMemo::new(),
         }
     }
 
     fn clear(&mut self) {
         self.by_path.clear();
+        self.udim.clear();
     }
 }
 
@@ -5131,14 +5135,15 @@ fn frame_poses(frames: Vec<Vec<u8>>) -> Vec<u8> {
 
 /// The material data one prim reads (GetMaterial and GetMaterialBatch):
 /// synthetic prototype children resolve their material through the real
-/// prototype prim (memoized per stage-open like the geometry arms).
+/// prototype prim (memoized per stage-open like the geometry arms, UDIM tiles
+/// included).
 fn resolved_material_info(
     stage: &Stage,
     memo: &mut ResolveMemo,
     path: &str,
 ) -> Result<MaterialInfo, String> {
     let resolved = resolved_render_path(stage, memo, path)?.to_string();
-    material_info(stage, &resolved)
+    material_info_memoized(stage, &resolved, &mut memo.udim)
 }
 
 /// Packed geometry bytes for one prim, tessellating on demand and caching the
