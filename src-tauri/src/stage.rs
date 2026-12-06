@@ -2600,11 +2600,14 @@ fn bind_prim_texture(
         .map_err(|e| texture_err(path, e))
 }
 
-/// shortcut: no verified prim-removal API — the material prims under
-/// /Looks stay once created (only the binding is cleared); remove the
-/// path-derived material when one lands. Rel targets list-compose, so a
-/// binding authored on a layer weaker than the current edit target can
-/// survive the clear; v1 clears what set_prim_texture itself authored.
+/// Clears the prim's `material:binding` targets and leaves the network under
+/// `/Looks` in place. Removing it is possible in openusd 0.9
+/// (`Stage::remove_prim`, or a `NamespaceEditor` batch), but a clear must not:
+/// another prim can bind the same material, and a namespace batch cannot join
+/// the network's single `apply_diff` transaction, so undo would need several
+/// presses to put back one click. Rel targets list-compose, so a binding
+/// authored on a layer weaker than the current edit target can survive the
+/// clear; v1 clears what set_prim_texture itself authored.
 fn clear_prim_texture(prim: &openusd::usd::Prim, path: &str) -> Result<(), String> {
     let bound = MaterialBindingAPI::from_prim_unchecked(prim.clone())
         .direct_binding("")
