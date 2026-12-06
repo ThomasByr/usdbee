@@ -30,8 +30,8 @@ use crate::lights::{stage_lights, LightInfo};
 use crate::materials::{material_info_memoized, MaterialInfo};
 use crate::parser::{dependency_scan_from_stage, display_path, DependencyScan};
 use crate::resolver::stage_resolver;
-use crate::skinning::{skel_joint_transforms_vary, SkelAnimMemo};
-use crate::tessellation::{pack_geometry, tessellate_prim};
+use crate::skinning::{skel_joint_transforms_vary, SkelAnimMemo, SkelCache};
+use crate::tessellation::{pack_geometry, tessellate_prim_with};
 use crate::values::{
     local_transform, serialize_details, value_payload_to_sdf, PrimDetails, ValuePayload, XformQuery,
 };
@@ -680,6 +680,10 @@ fn spawn_stage_owner_for(
         // measured 0.4 ms/call (Task 1 profile c): memoizing turns repeats
         // and batch dups into map lookups.
         let mut resolve_memo = ResolveMemo::new();
+        // Populated skel queries per SkelRoot, on the same lifecycle as the mesh
+        // cache whose tessellations consume them: a rig walks each SkelRoot once
+        // per time code instead of once per skinned mesh.
+        let mut skel_cache = SkelCache::new();
         // Cleanup paths this owner owns: the session layer file its open
         // wrote and the dialog flow's extraction dir. Deleted on Shutdown
         // (close_stage or a failed open's cleanup).
@@ -712,6 +716,7 @@ fn spawn_stage_owner_for(
                             &mut mesh_cache,
                             &mut pose_frames,
                             &mut resolve_memo,
+                            &mut skel_cache,
                             &mut transform_memo,
                             &mut xform_queries,
                             &mut manifest_skeleton,
@@ -788,6 +793,7 @@ fn spawn_stage_owner_for(
                         manifest_skeleton = None;
                         stage_tree = None;
                         resolve_memo.clear();
+                        skel_cache.clear();
                         dirty_ledger.clear();
                         undo_journal.clear();
                         redo_stack.clear();
@@ -924,8 +930,15 @@ fn spawn_stage_owner_for(
                 StageRequest::GetGeometry { path, time, reply } => {
                     let response = match current_stage {
                         Some(ref stage) => catch_unwind(AssertUnwindSafe(|| {
-                            geometry_bytes(stage, &mut mesh_cache, &mut resolve_memo, &path, time)
-                                .map(|packed| packed.to_vec())
+                            geometry_bytes(
+                                stage,
+                                &mut mesh_cache,
+                                &mut resolve_memo,
+                                &mut skel_cache,
+                                &path,
+                                time,
+                            )
+                            .map(|packed| packed.to_vec())
                         }))
                         .unwrap_or_else(panic_reply),
                         None => Err("no stage open".to_string()),
@@ -942,6 +955,7 @@ fn spawn_stage_owner_for(
                                         stage,
                                         &mut mesh_cache,
                                         &mut resolve_memo,
+                                        &mut skel_cache,
                                         path,
                                         time,
                                     )
@@ -962,6 +976,7 @@ fn spawn_stage_owner_for(
                                 &mut mesh_cache,
                                 &mut pose_frames,
                                 &mut resolve_memo,
+                                &mut skel_cache,
                                 &mut transform_memo,
                                 &mut xform_queries,
                                 &mut manifest_skeleton,
@@ -994,6 +1009,7 @@ fn spawn_stage_owner_for(
                         mesh_cache.clear();
                         pose_frames.clear();
                         transform_memo.clear();
+                        skel_cache.clear();
                     }
                     let _ = reply.send(Ok(()));
                 }
@@ -1104,6 +1120,7 @@ fn spawn_stage_owner_for(
                                     &mut pose_frames,
                                     &mut manifest_skeleton,
                                     &mut resolve_memo,
+                                    &mut skel_cache,
                                     &mut transform_memo,
                                     &mut warm,
                                     &emitted,
@@ -1116,6 +1133,7 @@ fn spawn_stage_owner_for(
                                     &mut manifest_skeleton,
                                     &mut stage_tree,
                                     &mut resolve_memo,
+                                    &mut skel_cache,
                                     &mut transform_memo,
                                     &mut warm,
                                     &emitted,
@@ -1166,6 +1184,7 @@ fn spawn_stage_owner_for(
                                     &mut pose_frames,
                                     &mut manifest_skeleton,
                                     &mut resolve_memo,
+                                    &mut skel_cache,
                                     &mut transform_memo,
                                     &mut warm,
                                     &emitted,
@@ -1178,6 +1197,7 @@ fn spawn_stage_owner_for(
                                     &mut manifest_skeleton,
                                     &mut stage_tree,
                                     &mut resolve_memo,
+                                    &mut skel_cache,
                                     &mut transform_memo,
                                     &mut warm,
                                     &emitted,
@@ -1220,6 +1240,7 @@ fn spawn_stage_owner_for(
                                 &mut manifest_skeleton,
                                 &mut stage_tree,
                                 &mut resolve_memo,
+                                &mut skel_cache,
                                 &mut transform_memo,
                                 &mut warm,
                                 &path,
@@ -1266,6 +1287,7 @@ fn spawn_stage_owner_for(
                                 &mut manifest_skeleton,
                                 &mut stage_tree,
                                 &mut resolve_memo,
+                                &mut skel_cache,
                                 &mut transform_memo,
                                 &mut warm,
                                 &path,
@@ -1306,6 +1328,7 @@ fn spawn_stage_owner_for(
                                 &mut manifest_skeleton,
                                 &mut stage_tree,
                                 &mut resolve_memo,
+                                &mut skel_cache,
                                 &mut transform_memo,
                                 &mut warm,
                                 &path,
@@ -1415,6 +1438,7 @@ fn spawn_stage_owner_for(
                                         &mut pose_frames,
                                         &mut manifest_skeleton,
                                         &mut resolve_memo,
+                                        &mut skel_cache,
                                         &mut transform_memo,
                                         &mut warm,
                                         &path,
@@ -1427,6 +1451,7 @@ fn spawn_stage_owner_for(
                                         &mut manifest_skeleton,
                                         &mut stage_tree,
                                         &mut resolve_memo,
+                                        &mut skel_cache,
                                         &mut transform_memo,
                                         &mut warm,
                                         &path,
@@ -1446,6 +1471,7 @@ fn spawn_stage_owner_for(
                                     &mut manifest_skeleton,
                                     &mut stage_tree,
                                     &mut resolve_memo,
+                                    &mut skel_cache,
                                     &mut transform_memo,
                                     &mut warm,
                                     "/",
@@ -1497,6 +1523,7 @@ fn spawn_stage_owner_for(
                                         &mut pose_frames,
                                         &mut manifest_skeleton,
                                         &mut resolve_memo,
+                                        &mut skel_cache,
                                         &mut transform_memo,
                                         &mut warm,
                                         &path,
@@ -1509,6 +1536,7 @@ fn spawn_stage_owner_for(
                                         &mut manifest_skeleton,
                                         &mut stage_tree,
                                         &mut resolve_memo,
+                                        &mut skel_cache,
                                         &mut transform_memo,
                                         &mut warm,
                                         &path,
@@ -1582,6 +1610,7 @@ fn spawn_stage_owner_for(
                                 &mut manifest_skeleton,
                                 &mut stage_tree,
                                 &mut resolve_memo,
+                                &mut skel_cache,
                                 &mut transform_memo,
                                 &mut warm,
                                 "/",
@@ -2135,6 +2164,7 @@ fn warm_one_step(
     mesh_cache: &mut MeshCache,
     pose_frames: &mut PoseFrameCache,
     resolve_memo: &mut ResolveMemo,
+    skel: &mut SkelCache,
     transforms: &mut TransformMemo,
     xform_queries: &mut XformQueries,
     manifest_skeleton: &mut Option<ManifestSkeleton>,
@@ -2177,6 +2207,7 @@ fn warm_one_step(
         mesh_cache,
         pose_frames,
         resolve_memo,
+        skel,
         transforms,
         xform_queries,
         manifest_skeleton,
@@ -2198,7 +2229,7 @@ fn warm_one_step(
 /// `usd-stage-changed` emission for the edited path. The dirty mark and the
 /// undo journal live in `record_user_mutation` (mutation arms) or the
 /// undo/redo arms' own ledger updates.
-// The seven arguments are the owner-thread caches this clear must reach; a
+// The nine arguments are the owner-thread caches this clear must reach; a
 // bundle struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn after_mutation(
@@ -2208,6 +2239,7 @@ fn after_mutation(
     manifest_skeleton: &mut Option<ManifestSkeleton>,
     stage_tree: &mut Option<Vec<PrimNode>>,
     resolve_memo: &mut ResolveMemo,
+    skel: &mut SkelCache,
     transforms: &mut TransformMemo,
     warm: &mut Warmup,
     path: &str,
@@ -2226,6 +2258,9 @@ fn after_mutation(
     // The tree may change shape too (variant switches, authored children).
     *stage_tree = None;
     resolve_memo.clear();
+    // The skel queries snapshot the bindings and skeletons they were built
+    // from, so the edit may have falsified any of them.
+    skel.clear();
     // The xform queries stay: each one is stamped with its prim's revision and
     // re-resolves when an edit moves it, so re-clearing here would only re-pay
     // the source resolution this commit removed from every drag frame.
@@ -2251,7 +2286,7 @@ fn emit_stage_changed(sink: &Option<StageChangeSink>, path: &str) {
 /// path resolutions. The xform queries survive too — the crate restales the
 /// edited prim's value revision, which is what their cached source is stamped
 /// against.
-// The eight arguments are the owner-thread caches this keep must reach; a
+// The nine arguments are the owner-thread caches this keep must reach; a
 // bundle struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn warm_xform_keep(
@@ -2260,6 +2295,7 @@ fn warm_xform_keep(
     pose_frames: &mut PoseFrameCache,
     manifest_skeleton: &mut Option<ManifestSkeleton>,
     resolve_memo: &mut ResolveMemo,
+    skel: &mut SkelCache,
     transforms: &mut TransformMemo,
     warm: &mut Warmup,
     path: &str,
@@ -2272,6 +2308,11 @@ fn warm_xform_keep(
     pose_frames.clear();
     invalidate_skeleton_transform(manifest_skeleton, path);
     resolve_memo.clear();
+    // shortcut: coarse clear — an xform write does not move a binding or a
+    // skeleton's structure, but it costs one SkelRoot walk per rig to keep
+    // this cache from ever answering a stale query; revisit if gizmo drags
+    // show the walk.
+    skel.clear();
     // The memo holds the pre-edit matrix for exactly the time codes the write
     // changed, and it cannot tell an animated comp from a static one, so the
     // whole map goes: serving a pre-edit pose after a gizmo commit, an undo
@@ -5008,6 +5049,7 @@ fn pose_frame_bytes(
     mesh_cache: &mut MeshCache,
     pose_frames: &mut PoseFrameCache,
     resolve_memo: &mut ResolveMemo,
+    skel: &mut SkelCache,
     transforms: &mut TransformMemo,
     xform_queries: &mut XformQueries,
     manifest_skeleton: &mut Option<ManifestSkeleton>,
@@ -5037,7 +5079,7 @@ fn pose_frame_bytes(
     let paths = animated_geometry_paths(&nodes);
     let slots: Vec<Result<Arc<[u8]>, String>> = paths
         .iter()
-        .map(|path| geometry_bytes(stage, mesh_cache, resolve_memo, path, time))
+        .map(|path| geometry_bytes(stage, mesh_cache, resolve_memo, skel, path, time))
         .collect();
     let frame = frame_pose(&nodes, &slots)?;
     pose_frames.insert(time, Arc::from(frame.as_slice()));
@@ -5155,6 +5197,7 @@ fn geometry_bytes(
     stage: &Stage,
     cache: &mut MeshCache,
     memo: &mut ResolveMemo,
+    skel: &mut SkelCache,
     path: &str,
     time: Option<f64>,
 ) -> Result<Arc<[u8]>, String> {
@@ -5169,7 +5212,7 @@ fn geometry_bytes(
     if !prim.is_valid().map_err(stage_err)? {
         return Err(format!("prim not found: {}", path));
     }
-    match tessellate_prim(&prim, time)? {
+    match tessellate_prim_with(&prim, time, skel)? {
         Some(mesh) => {
             let packed: Arc<[u8]> = pack_geometry(&mesh).into();
             cache.insert(key, time, packed.clone());

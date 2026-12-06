@@ -227,6 +227,28 @@ def SkelRoot "Rig"
         prepend rel skel:skeleton = </Rig/Skel>
     }
 
+    def Mesh "Hose_rigid_fvn" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(1, 0, 0), (2, 0, 0), (1, 1, 0)]
+        normal3f[] normals = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (
+            elementSize = 1
+            interpolation = "faceVarying"
+        )
+        int[] primvars:skel:jointIndices = [2] (
+            elementSize = 1
+            interpolation = "constant"
+        )
+        float[] primvars:skel:jointWeights = [1] (
+            elementSize = 1
+            interpolation = "constant"
+        )
+        prepend rel skel:skeleton = </Rig/Skel>
+    }
+
     def Mesh "Hose_broken" (
         prepend apiSchemas = ["SkelBindingAPI"]
     )

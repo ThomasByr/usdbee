@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use usdbee_lib::skinning::skin_mesh;
+use usdbee_lib::skinning::{skin_mesh, SkelCache};
 use usdbee_lib::stage::{open_stage, serialize_render_manifest, RenderNode};
 use usdbee_lib::tessellation::{tessellate_prim, MeshData};
 
@@ -171,8 +171,15 @@ fn corrupt_weights_error_before_geometry_distorts() {
         openusd::gf::vec3f(4.0, 0.0, 0.0),
         openusd::gf::vec3f(4.0, 0.0, 0.0),
     ];
-    let error = skin_mesh(&weighty, Some(10.0), &mut points, None)
-        .expect_err("non-normalized weights must error, not distort");
+    let error = skin_mesh(
+        &weighty,
+        Some(10.0),
+        &mut points,
+        None,
+        None,
+        &mut SkelCache::new(),
+    )
+    .expect_err("non-normalized weights must error, not distort");
     assert!(
         error.contains("Hose_weighty"),
         "error names the prim: {error}"
@@ -207,22 +214,91 @@ fn vertex_scoped_authored_normals_are_skinned() {
 }
 
 #[test]
-fn non_vertex_authored_normals_are_replaced_by_generated_on_skinned_prims() {
+fn face_varying_authored_normals_are_skinned() {
     let (stage, _info) = open_stage(&fixture("skinned.usda")).expect("skinned stage should open");
 
-    // Hose_fvn authors faceVarying normals this pass cannot skin; bind-pose
-    // normals must never ship alongside skinned points, so they are dropped
-    // and regenerated from the deformed positions — exactly the normals of
-    // its identical twin with no authored normals at all.
-    for time in [0.0, 10.0] {
-        let mesh = tessellate(&stage, "/Rig/Hose_fvn", time);
-        let twin = tessellate(&stage, "/Rig/Hose_fvn_twin", time);
-        assert_points_close(&mesh.positions, &twin.positions);
-        assert_eq!(
-            mesh.normals, twin.normals,
-            "non-vertex authored normals are regenerated, not shipped unskinned"
+    // Hose_fvn authors one normal per corner, (0,1,0) on all three. Its
+    // corners bind joints A (bind identity), B (no rotation) and C (Rz90 at
+    // t=10), so only vertex 2's normal turns, to -x. The twin authors no
+    // normals, so its own are regenerated from the deformed triangle: +z at
+    // t=0 and -y at t=10.
+    const SKINNED: [[f32; 3]; 3] = [[0.0, 1.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]];
+    let mesh = tessellate(&stage, "/Rig/Hose_fvn", 10.0);
+    let normals = mesh
+        .normals
+        .as_ref()
+        .expect("authored faceVarying normals survive");
+    assert_points_close(normals, &SKINNED);
+    for normal in normals {
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        assert!((length - 1.0).abs() < 1e-5, "normals are unit: {normal:?}");
+    }
+    let twin = tessellate(&stage, "/Rig/Hose_fvn_twin", 10.0);
+    assert_points_close(&mesh.positions, &twin.positions);
+    assert_points_close(
+        &twin.normals.expect("the twin's normals are generated"),
+        &[[0.0, -1.0, 0.0]; 3],
+    );
+
+    // At t=0 every joint is at its bind pose, so the skinned set stays the
+    // authored +y while the twin's regenerated set is the triangle's +z.
+    let mesh = tessellate(&stage, "/Rig/Hose_fvn", 0.0);
+    assert_points_close(
+        &mesh.normals.expect("authored faceVarying normals survive"),
+        &[[0.0, 1.0, 0.0]; 3],
+    );
+    let twin = tessellate(&stage, "/Rig/Hose_fvn_twin", 0.0);
+    assert_points_close(
+        &twin.normals.expect("the twin's normals are generated"),
+        &[[0.0, 0.0, 1.0]; 3],
+    );
+}
+
+#[test]
+fn face_varying_normals_take_the_inverse_transpose() {
+    let (stage, _info) =
+        open_stage(&fixture("skinned_scale.usda")).expect("scale fixture stage should open");
+
+    // Sheet_fvn authors the same 45-degree normals as Sheet, one per corner:
+    // the bone scales 2x along x, so the skinned normal is (1,2,0)
+    // normalized. A rotation-only mapping would answer (0.7071,0.7071,0).
+    const SKINNED: [[f32; 3]; 3] = [
+        [0.4472136, 0.8944272, 0.0],
+        [0.4472136, 0.8944272, 0.0],
+        [0.4472136, 0.8944272, 0.0],
+    ];
+    let mesh = tessellate(&stage, "/Rig/Sheet_fvn", 10.0);
+    let normals = mesh.normals.expect("authored faceVarying normals survive");
+    assert_points_close(&normals, &SKINNED);
+    for normal in &normals {
+        assert!(
+            (normal[0] - 0.7071068).abs() > 0.2,
+            "rotation-only skinning would answer 0.7071 on x, got {normal:?}"
         );
     }
+}
+
+#[test]
+fn rigid_binding_skins_face_varying_normals() {
+    let (stage, _info) = open_stage(&fixture("skinned.usda")).expect("skinned stage should open");
+
+    // Hose_rigid_fvn carries Hose_rigid's three axis normals, one per corner,
+    // on a constant-influence binding: the crate's face-varying call answers
+    // None for a rigid prim, so the single skinned 4x4's inverse-transpose
+    // must still turn them (a quarter turn about C, which itself moves to
+    // (4,0,1) at t=10).
+    const AUTHORED: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    const SKINNED_T10: [[f32; 3]; 3] = [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let mesh = tessellate(&stage, "/Rig/Hose_rigid_fvn", 0.0);
+    assert_points_close(
+        &mesh.normals.expect("authored faceVarying normals survive"),
+        &AUTHORED,
+    );
+    let mesh = tessellate(&stage, "/Rig/Hose_rigid_fvn", 10.0);
+    assert_points_close(
+        &mesh.normals.expect("authored faceVarying normals survive"),
+        &SKINNED_T10,
+    );
 }
 
 #[test]
@@ -340,8 +416,15 @@ fn broken_influence_lengths_error() {
         openusd::gf::vec3f(0.0, 1.0, 0.0),
     ];
     let mut points = authored.clone();
-    let error = skin_mesh(&broken, Some(0.0), &mut points, None)
-        .expect_err("broken influences must error, not panic");
+    let error = skin_mesh(
+        &broken,
+        Some(0.0),
+        &mut points,
+        None,
+        None,
+        &mut SkelCache::new(),
+    )
+    .expect_err("broken influences must error, not panic");
     assert!(
         error.contains("Hose_broken"),
         "error names the prim: {error}"

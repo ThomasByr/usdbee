@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 
 use openusd::gf::{Mat4d, Vec3f};
+use openusd::sdf;
 use openusd::usd::{Prim, PrimPredicate, SchemaBase, TimeCode};
 use openusd::vt;
 use openusd_schemas::skel::{
@@ -57,6 +58,44 @@ fn bound_animation_source(prim: &Prim, skeleton: &Skeleton) -> Result<Option<Ani
     BindingAPI::from_prim_unchecked(prim.clone())
         .inherited_animation_source()
         .map_err(|e| err(&path, e))
+}
+
+/// The crate's skel cache, one entry per SkelRoot: `Cache::populate` walks a
+/// whole SkelRoot, so a rig with N skinned meshes pays one walk per time code
+/// instead of N. The crate's cache does not observe the stage, so the owner
+/// clears it wherever it clears the geometry cache.
+#[derive(Default)]
+pub struct SkelCache {
+    roots: HashMap<sdf::Path, Cache>,
+    /// Populate walks run so far, one per SkelRoot first seen.
+    populates: usize,
+}
+
+impl SkelCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Drop every populated SkelRoot: after an edit to a binding, a skeleton or
+    /// an influence primvar, the crate's queries would answer the pre-edit
+    /// structure.
+    pub fn clear(&mut self) {
+        self.roots.clear();
+    }
+
+    /// The populated cache over `root`'s SkelRoot, populated on first use.
+    fn cache_for(&mut self, root: &Root, path: &str) -> Result<&Cache, String> {
+        let key = root.path().clone();
+        if !self.roots.contains_key(&key) {
+            let mut cache = Cache::new();
+            cache
+                .populate(root, PrimPredicate::DEFAULT_PROXIES)
+                .map_err(|e| err(path, e))?;
+            self.populates += 1;
+            self.roots.insert(key.clone(), cache);
+        }
+        Ok(&self.roots[&key])
+    }
 }
 
 /// Per-walk cache for the manifest's skel motion scan: the
@@ -110,12 +149,41 @@ pub(crate) fn skel_joint_transforms_vary(
     Ok(varying)
 }
 
+/// A face-varying authored normal set: one normal per face-vertex slot, with
+/// the mesh's `faceVertexIndices` naming the point whose influences each one
+/// takes. The crate answers `None` unless the two arrays are equally long.
+pub struct FaceVaryingNormals<'a> {
+    pub values: &'a mut Vec<Vec3f>,
+    pub face_vertex_indices: &'a [i32],
+}
+
+/// Map skinned normals back into the mesh's local space: directions through the
+/// inverse-transpose of the local-to-SkelRoot chain, renormalized.
+fn map_normals_to_local(normals: &[Vec3f], dir_to_local: &Mat4d) -> Vec<Vec3f> {
+    normals
+        .iter()
+        .map(|normal| {
+            dir_to_local
+                .transform_dir((*normal).into())
+                .normalize()
+                .to_f32()
+        })
+        .collect()
+}
+
 /// Skin `points` (and, when passed, per-vertex `normals`) of `prim` at
 /// `time` through its UsdSkel binding, in place. `Ok(false)` when the prim
 /// carries no `SkelBindingAPI` (the common case; the caller skips);
 /// `Ok(true)` when the arrays were rewritten; `Err` for a
 /// detected-but-broken binding — in which case the inputs are left
 /// untouched and the caller renders them unskinned.
+///
+/// `skel` holds one crate cache per SkelRoot, so the mesh's SkelRoot is walked
+/// once per time code rather than once per skinned prim.
+///
+/// `face_varying_normals` is the per-corner set a face-varying `normals`
+/// attribute authors: the same skinning, each normal taking the influences of
+/// the point its face-vertex index names.
 ///
 /// `time` is `None` for the default time: the authored default values, as
 /// `UsdTimeCode::Default` reads them (time samples are ignored). Rigidly
@@ -128,6 +196,8 @@ pub fn skin_mesh(
     time: Option<f64>,
     points: &mut Vec<Vec3f>,
     normals: Option<&mut Vec<Vec3f>>,
+    face_varying_normals: Option<FaceVaryingNormals<'_>>,
+    skel: &mut SkelCache,
 ) -> Result<bool, String> {
     let path = prim.path().to_string();
     let time_code = time.map(TimeCode::new);
@@ -214,10 +284,8 @@ pub fn skin_mesh(
 
     // The crate builds skinning queries through its cache, over the SkelRoot the
     // binding lives under: that walk is what resolves the skeleton the query's
-    // joint order comes from.
-    // shortcut: the cache is rebuilt per call, so a rig that skins N meshes
-    // walks its SkelRoot N times per time code; hold one cache per SkelRoot
-    // beside the stage's other caches when a large animated rig shows it.
+    // joint order comes from. The cache is shared across calls, so a rig that
+    // skins N meshes walks its SkelRoot once per time code.
     let mut current = prim.clone();
     let root = loop {
         if let Some(root) = Root::from_prim(current.clone()).map_err(|e| err(&path, e))? {
@@ -228,11 +296,7 @@ pub fn skin_mesh(
         };
         current = parent;
     };
-    let mut cache = Cache::new();
-    cache
-        .populate(&root, PrimPredicate::DEFAULT_PROXIES)
-        .map_err(|e| err(&path, e))?;
-    let Some(skinning_resolver) = cache.skinning_query(prim) else {
+    let Some(skinning_resolver) = skel.cache_for(&root, &path)?.skinning_query(prim) else {
         return Err(format!("skel binding without joint influences: {path}"));
     };
 
@@ -345,15 +409,13 @@ pub fn skin_mesh(
             })
             .collect();
         if let Some(normals) = normals {
-            *normals = normals
-                .iter()
-                .map(|normal| {
-                    skinned_normals_to_local
-                        .transform_dir((*normal).into())
-                        .normalize()
-                        .to_f32()
-                })
-                .collect();
+            *normals = map_normals_to_local(normals, &skinned_normals_to_local);
+        }
+        // The crate's face-varying call answers `None` for a rigidly deformed
+        // prim: its single 4×4 covers those corners too.
+        if let Some(face_varying) = face_varying_normals {
+            *face_varying.values =
+                map_normals_to_local(face_varying.values, &skinned_normals_to_local);
         }
         return Ok(true);
     }
@@ -377,15 +439,20 @@ pub fn skin_mesh(
         // The crate already carried each normal through the inverse-transpose
         // of its skinning transform and normalized it; only the mapping back
         // into the mesh's local space is ours to do.
-        *normals = skinned_normals
-            .iter()
-            .map(|normal| {
-                dir_to_local
-                    .transform_dir((*normal).into())
-                    .normalize()
-                    .to_f32()
-            })
-            .collect();
+        *normals = map_normals_to_local(&skinned_normals, &dir_to_local);
+    }
+    if let Some(face_varying) = face_varying_normals {
+        let FaceVaryingNormals {
+            values,
+            face_vertex_indices,
+        } = face_varying;
+        let Some(skinned_normals) = skinning_resolver
+            .skinned_face_varying_normals(&pose, values, face_vertex_indices, time_code)
+            .map_err(|e| err(&path, e))?
+        else {
+            return Err(format!("skel joint influences do not resolve on {path}"));
+        };
+        *values = map_normals_to_local(&skinned_normals, &dir_to_local);
     }
     Ok(true)
 }
@@ -433,4 +500,110 @@ fn local_to_skel_root(prim: &Prim, time: Option<f64>) -> Result<Mat4d, String> {
         }
     }
     Ok(acc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openusd::gf;
+    use openusd::usd::Stage;
+    use std::path::Path;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join(name)
+    }
+
+    fn prim(stage: &Stage, path: &str) -> Prim {
+        stage
+            .prim(sdf::path(path).expect("test prim path"))
+            .expect("test prim resolves")
+    }
+
+    /// `/Rig2/Hose_rest`'s authored points, the array every skin pass starts
+    /// from (the production path reads them fresh from the stage).
+    fn rest_points() -> Vec<Vec3f> {
+        vec![
+            gf::vec3f(2.0, 0.0, 0.0),
+            gf::vec3f(4.0, 0.0, 0.0),
+            gf::vec3f(4.0, 0.0, 0.0),
+        ]
+    }
+
+    fn assert_points(actual: &[Vec3f], expected: [[f32; 3]; 3]) {
+        assert_eq!(actual.len(), expected.len(), "point count");
+        for (point, expected) in actual.iter().zip(expected) {
+            let point = [point.x, point.y, point.z];
+            for axis in 0..3 {
+                assert!(
+                    (point[axis] - expected[axis]).abs() < 1e-4,
+                    "expected {expected:?}, got {point:?}"
+                );
+            }
+        }
+    }
+
+    /// One populate walk per SkelRoot serves every mesh under it: the second
+    /// lookup for `/Rig` reuses the cache instead of rebuilding it, which is
+    /// the per-mesh walk this cache replaced.
+    #[test]
+    fn skel_cache_walks_each_skel_root_once() {
+        let (stage, _info) =
+            crate::stage::open_stage(&fixture("skinned.usda")).expect("skinned stage should open");
+        let mut skel = SkelCache::new();
+        for path in ["/Rig/Hose_direct", "/Rig/Hose_norm"] {
+            let prim = prim(&stage, path);
+            let mut points = rest_points();
+            assert_eq!(
+                skin_mesh(&prim, Some(0.0), &mut points, None, None, &mut skel),
+                Ok(true),
+                "{path} skins"
+            );
+            assert_eq!(skel.populates, 1, "{path} must reuse the SkelRoot's cache");
+        }
+        assert_eq!(skel.roots.len(), 1, "one entry per SkelRoot");
+    }
+
+    /// A cleared cache answers the edited skeleton. The crate's queries
+    /// snapshot the rest pose they were built from, so the owner's clears are
+    /// what keep a rest-pose edit from rendering the pose it replaced.
+    #[test]
+    fn cleared_skel_cache_follows_a_rest_pose_edit() {
+        let (stage, _info) =
+            crate::stage::open_stage(&fixture("skinned.usda")).expect("skinned stage should open");
+        let prim = prim(&stage, "/Rig2/Hose_rest");
+        let mut skel = SkelCache::new();
+
+        let mut points = rest_points();
+        assert_eq!(
+            skin_mesh(&prim, None, &mut points, None, None, &mut skel),
+            Ok(true)
+        );
+        // Authored rest: joint C sits at (3,0,0) against its (4,0,0) bind.
+        assert_points(&points, [[2.0, 0.0, 0.0], [4.0, 0.0, 0.0], [3.0, 0.0, 0.0]]);
+
+        // Move joint C's rest local translate from (1,0,0) to (1,0,2) — a
+        // pure rest-pose edit, nothing else about the rig moves.
+        let identity = gf::Mat4d::IDENTITY;
+        stage
+            .attribute("/Rig2/SkelRest.restTransforms")
+            .expect("restTransforms attribute")
+            .set(vt::Value::Matrix4dVec(vec![
+                identity,
+                gf::Mat4d::translation([2.0, 0.0, 0.0]),
+                gf::Mat4d::translation([1.0, 0.0, 2.0]),
+            ]))
+            .expect("restTransforms is authorable");
+
+        skel.clear();
+        let mut points = rest_points();
+        assert_eq!(
+            skin_mesh(&prim, None, &mut points, None, None, &mut skel),
+            Ok(true)
+        );
+        // Rest C at (3,0,2) drags its vertex there: the pose the edit authored.
+        assert_points(&points, [[2.0, 0.0, 0.0], [4.0, 0.0, 0.0], [3.0, 0.0, 2.0]]);
+    }
 }

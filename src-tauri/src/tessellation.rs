@@ -114,6 +114,17 @@ fn context(path: &str, error: impl std::fmt::Display) -> String {
 /// reads time-sampled attributes at `t`; `None` reads the default-time
 /// values.
 pub fn tessellate_prim(prim: &Prim, time: Option<f64>) -> Result<Option<MeshData>, String> {
+    tessellate_prim_with(prim, time, &mut skinning::SkelCache::new())
+}
+
+/// [`tessellate_prim`] with the caller's skel cache: the stage owner keeps one
+/// across calls so a rig's SkelRoot is walked once per time code, not once per
+/// skinned prim.
+pub fn tessellate_prim_with(
+    prim: &Prim,
+    time: Option<f64>,
+    skel: &mut skinning::SkelCache,
+) -> Result<Option<MeshData>, String> {
     let path = prim.path().to_string();
     // Typed views are registry-gated, and the stage owner registers the
     // schemas registry anyway; the straight type-name compare keeps the
@@ -124,7 +135,7 @@ pub fn tessellate_prim(prim: &Prim, time: Option<f64>) -> Result<Option<MeshData
         .map(|t| t.to_string());
     let time_code = time.map(TimeCode::new);
     match type_name.as_deref() {
-        Some("Mesh") => mesh_data(prim, time_code, &path),
+        Some("Mesh") => mesh_data(prim, time_code, &path, skel),
         Some("BasisCurves") => curves_data(prim, time_code, &path, false),
         Some("NurbsCurves") => curves_data(prim, time_code, &path, true),
         Some("Points") => points_data(prim, time_code, &path),
@@ -144,6 +155,7 @@ fn mesh_data(
     prim: &Prim,
     time_code: Option<TimeCode>,
     path: &str,
+    skel: &mut skinning::SkelCache,
 ) -> Result<Option<MeshData>, String> {
     let mesh = Mesh::from_prim_unchecked(prim.clone());
 
@@ -165,24 +177,38 @@ fn mesh_data(
     // decision as the lossy normal sets below, never a dropped mesh.
     let mut authored_normals =
         normals_attr_values(&mesh, time_code).map_err(|e| context(path, e))?;
-    let skin_normals = match &mut authored_normals {
-        Some((scope, values)) if *scope == Scope::Vertex && values.len() == points.len() => {
-            Some(values)
-        }
-        _ => None,
+    // A vertex-scoped set follows the points one for one; a face-varying set
+    // follows the corners, so it needs one value per face-vertex index (the
+    // shape the crate's face-varying skin call reads).
+    let (skin_normals, skin_face_varying) = match &mut authored_normals {
+        Some((Scope::Vertex, values)) if values.len() == points.len() => (Some(values), None),
+        Some((Scope::FaceVarying, values)) if values.len() == index_list.len() => (
+            None,
+            Some(skinning::FaceVaryingNormals {
+                values,
+                face_vertex_indices: &index_list,
+            }),
+        ),
+        _ => (None, None),
     };
-    let normals_were_skinned = skin_normals.is_some();
-    let points_were_skinned =
-        match skinning::skin_mesh(prim, time_code.map(f64::from), &mut points, skin_normals) {
-            Ok(skinned) => skinned,
-            Err(e) => {
-                eprintln!("skinning {}: {}", path, e);
-                false
-            }
-        };
+    let normals_were_skinned = skin_normals.is_some() || skin_face_varying.is_some();
+    let points_were_skinned = match skinning::skin_mesh(
+        prim,
+        time_code.map(f64::from),
+        &mut points,
+        skin_normals,
+        skin_face_varying,
+        skel,
+    ) {
+        Ok(skinned) => skinned,
+        Err(e) => {
+            eprintln!("skinning {}: {}", path, e);
+            false
+        }
+    };
     // Bind-pose normals must never ship alongside skinned points: an
-    // authored normal set this pass could not skin (non-vertex scope, or a
-    // length that does not match the points) is discarded so the
+    // authored normal set this pass could not skin (another scope, or a
+    // length that does not match its points or corners) is discarded so the
     // generation below recomputes it from the deformed positions.
     if points_were_skinned && !normals_were_skinned {
         authored_normals = None;
