@@ -1,0 +1,187 @@
+//! Where a dangling `material:binding` points into a MaterialX document: the
+//! file and the material name inside it. Nothing is parsed here, so the
+//! frontend can decide what to do with the document later.
+
+use std::path::{Path, PathBuf};
+
+use openusd::sdf;
+use openusd::usd::Stage;
+use openusd::vt::Value;
+use serde::{Deserialize, Serialize};
+
+use crate::parser::display_path;
+
+/// The MaterialX document a material binding points into, and the material
+/// inside it the binding names.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct MtlxSource {
+    pub file_path: String,
+    pub material_name: String,
+}
+
+/// The MaterialX document behind the binding target `target_path`, `None` when
+/// no ancestor of the target references a `.mtlx` file. The target prim is
+/// never composed, so its reference arcs are read from its ancestors' paths;
+/// the nearest ancestor carrying one wins. Fail-soft: a broken path, a partial
+/// read or a document that is not MaterialX is no source, never an error.
+pub fn source_for(stage: &Stage, target_path: &str) -> Option<MtlxSource> {
+    let target = sdf::try_into_path(target_path).ok()?;
+    let material_name = target.name()?.to_string();
+    for ancestor in target.ancestors() {
+        let Some((asset_path, layer_dir)) = mtlx_arc(stage, &ancestor) else {
+            continue;
+        };
+        return Some(MtlxSource {
+            file_path: resolved(&asset_path, &layer_dir),
+            material_name,
+        });
+    }
+    None
+}
+
+/// The first `.mtlx` asset the prim's reference arcs name, with the directory
+/// of the layer that authors the arc: a relative asset path anchors there.
+fn mtlx_arc(stage: &Stage, path: &sdf::Path) -> Option<(String, PathBuf)> {
+    let prim = stage.prim(path.clone()).ok()?;
+    if !prim.is_valid().ok()? {
+        return None;
+    }
+    // Strongest spec first, so a stronger layer's arc outranks a weaker one's.
+    for site in prim.prim_stack().ok()? {
+        let Ok(layer) = site.layer.try_borrow() else {
+            continue;
+        };
+        let Ok(Some(spec)) = layer.prim(site.path.clone()) else {
+            continue;
+        };
+        let Some(Value::ReferenceListOp(op)) = spec.field("references").ok().flatten() else {
+            continue;
+        };
+        // Composition order: an explicit list replaces the weaker opinions,
+        // otherwise prepends, adds and appends follow it.
+        let mut items = Vec::new();
+        if op.is_explicit() {
+            items.extend(op.explicit_items());
+        } else {
+            items.extend(op.prepended_items());
+            items.extend(op.added_items());
+            items.extend(op.appended_items());
+        }
+        let deleted = op.deleted_items();
+        for reference in items.iter().filter(|item| !deleted.contains(item)) {
+            if reference.asset_path.to_ascii_lowercase().ends_with(".mtlx") {
+                return Some((reference.asset_path.clone(), layer_dir(&layer)));
+            }
+        }
+    }
+    None
+}
+
+/// The directory of the layer that authors an arc: where its relative asset
+/// paths anchor.
+fn layer_dir(layer: &sdf::Layer) -> PathBuf {
+    let identifier = layer.resolved_path().unwrap_or(layer.identifier());
+    Path::new(identifier)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default()
+}
+
+/// `asset_path` anchored to `layer_dir`, when that file exists. A missing file
+/// keeps the authored spelling, as `materials::texture_file` does.
+fn resolved(asset_path: &str, layer_dir: &Path) -> String {
+    let authored = Path::new(asset_path);
+    let anchored: PathBuf = if authored.is_absolute() {
+        authored.to_path_buf()
+    } else {
+        layer_dir.join(authored)
+    };
+    let anchored: PathBuf = anchored.components().collect();
+    if anchored.is_file() {
+        display_path(&anchored.to_string_lossy())
+    } else {
+        asset_path.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use crate::materials::material_info;
+    use crate::stage::open_stage;
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/mtlx")
+            .join(name)
+    }
+
+    fn source(name: &str, prim_path: &str) -> super::MtlxSource {
+        let (stage, _) = open_stage(&fixture(name)).expect("stage opens");
+        material_info(&stage, prim_path)
+            .expect("material data")
+            .mtlx_source
+            .expect("the binding points into a MaterialX document")
+    }
+
+    #[test]
+    fn mtlx_material_answers_source() {
+        let (stage, _) = open_stage(&fixture("bound.usda")).expect("stage opens");
+        let info = material_info(&stage, "/World/Mesh").expect("material data");
+        assert_eq!(info.surface, None, "nothing is parsed yet");
+        let source = info.mtlx_source.expect("a MaterialX binding is reported");
+        assert_eq!(source.material_name, "M_King_B");
+        assert!(
+            source.file_path.ends_with("King_mat.mtlx"),
+            "resolved to the document itself: {}",
+            source.file_path
+        );
+        assert!(
+            Path::new(&source.file_path).is_file(),
+            "an existing document is reported as an absolute path: {}",
+            source.file_path
+        );
+    }
+
+    #[test]
+    fn non_mtlx_binding_answers_no_source() {
+        let (stage, _) = open_stage(&fixture("usda_look.usda")).expect("stage opens");
+        let info = material_info(&stage, "/World/Mesh").expect("material data");
+        assert_eq!(info.surface, None);
+        assert_eq!(
+            info.mtlx_source, None,
+            "a .usda look layer is not MaterialX"
+        );
+    }
+
+    #[test]
+    fn nested_reference_path_resolves_source() {
+        let source = source("nested.usda", "/World/Mesh");
+        assert_eq!(
+            source.material_name, "M_King_B",
+            "the binding target names the material, not the reference's prim path"
+        );
+        assert!(source.file_path.ends_with("broken.mtlx"));
+    }
+
+    #[test]
+    fn relative_asset_path_anchors_to_the_referencing_layer() {
+        let source = source("relative.usda", "/World/Mesh");
+        assert_eq!(source.material_name, "M_Foo");
+        assert!(
+            Path::new(&source.file_path).is_file(),
+            "anchored to the sublayer that authors the arc: {}",
+            source.file_path
+        );
+        assert!(
+            source
+                .file_path
+                .replace('\\', "/")
+                .ends_with("sub/look.mtlx"),
+            "got {}",
+            source.file_path
+        );
+    }
+}

@@ -1,0 +1,24 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# A mesh bound to a MaterialX document: the reference arc cannot compose (no
+# .mtlx layer format), so the target prim does not exist and the binding is
+# dangling.
+def Xform "World"
+{
+    def Mesh "Mesh"
+    {
+        rel material:binding = </World/Looks/mtlx/M_King_B>
+    }
+
+    def Scope "Looks"
+    {
+        def Scope "mtlx" (
+            prepend references = @./King_mat.mtlx@</MaterialX/Materials>
+        )
+        {
+        }
+    }
+}

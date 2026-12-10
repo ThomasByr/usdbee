@@ -21,6 +21,7 @@ use openusd_schemas::shade::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::mtlx::{self, MtlxSource};
 use crate::parser::display_path;
 use crate::resolver::stage_resolver;
 use crate::values::{serialize_payload, ValuePayload};
@@ -36,6 +37,10 @@ pub struct MaterialInfo {
     pub displacement: Option<Displacement>,
     #[serde(default)]
     pub has_volume: bool,
+    /// Where a dangling `material:binding` points into a MaterialX document,
+    /// when its target does not compose (no `.mtlx` layer format).
+    #[serde(default)]
+    pub mtlx_source: Option<MtlxSource>,
 }
 
 /// The UsdPreviewSurface channels the viewport consumes. Unauthored channels
@@ -238,17 +243,28 @@ pub fn material_info_memoized(
     // A binding to something that is not a Material fails soft (bound_material
     // answers None for it, so only a full-purpose binding could still land).
     let Some(material) = bound else {
-        return Ok(unbound(&prim));
+        // shortcut: only the first all-purpose `material:binding` target is
+        // inspected; upgrade if an asset binds a MaterialX document per
+        // purpose. A failed target read leaves the source absent: it is
+        // decoration, never a reason to fail the whole payload.
+        let mtlx_source = prim
+            .relationship("material:binding")
+            .targets()
+            .ok()
+            .and_then(|targets| targets.first().cloned())
+            .and_then(|target| mtlx::source_for(stage, target.as_str()));
+        return Ok(unbound(&prim, mtlx_source));
     };
     serialize_material(&material, udim_memo)
 }
 
-fn unbound(prim: &Prim) -> MaterialInfo {
+fn unbound(prim: &Prim, mtlx_source: Option<MtlxSource>) -> MaterialInfo {
     MaterialInfo {
         name: prim.path().name().unwrap_or_default().to_string(),
         surface: None,
         displacement: None,
         has_volume: false,
+        mtlx_source,
     }
 }
 
@@ -266,6 +282,7 @@ fn serialize_material(
         surface: surface(material, udim_memo)?,
         displacement: displacement(material)?,
         has_volume: material.volume_source(&[]).map_err(err)?.is_some(),
+        mtlx_source: None,
     })
 }
 

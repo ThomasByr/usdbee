@@ -1,0 +1,24 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# The same shape as bound.usda, over a look layer USD can read: the reference
+# composes, the look layer defines no such material, so the binding dangles and
+# the document is not MaterialX.
+def Xform "World"
+{
+    def Mesh "Mesh"
+    {
+        rel material:binding = </World/Looks/look/M_King_B>
+    }
+
+    def Scope "Looks"
+    {
+        def Scope "look" (
+            prepend references = @./usda_look_layer.usda@</Materials>
+        )
+        {
+        }
+    }
+}

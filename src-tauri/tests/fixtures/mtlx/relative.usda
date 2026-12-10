@@ -1,0 +1,14 @@
+#usda 1.0
+(
+    subLayers = [@./sub/relative_layer.usda@]
+)
+
+# The arc lives in the sublayer, so a relative asset path anchors to that
+# layer's directory (tests/fixtures/mtlx/sub), not to this one.
+def Xform "World"
+{
+    def Mesh "Mesh"
+    {
+        rel material:binding = </World/Looks/Materials/M_Foo>
+    }
+}

@@ -8,6 +8,7 @@ pub use fetcher::get_usdbee_cache_dir;
 pub mod lights;
 pub mod materials;
 mod models;
+pub mod mtlx;
 mod omniverse;
 pub use omniverse::AppState;
 pub mod parser;

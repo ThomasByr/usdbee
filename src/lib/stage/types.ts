@@ -215,6 +215,18 @@ export interface MaterialInfo {
   surface: PreviewSurface | null;
   displacement?: Displacement | null;
   has_volume?: boolean;
+  // Where a dangling material:binding points into a MaterialX document (no
+  // .mtlx layer format, so the target prim never composes); null when the
+  // binding is no MaterialX reference.
+  mtlx_source?: MtlxSource | null;
+}
+
+// Rust mtlx.rs::MtlxSource — the MaterialX document a binding points into and
+// the material name inside it. `file_path` is absolute when the document
+// exists, the authored spelling otherwise.
+export interface MtlxSource {
+  file_path: string;
+  material_name: string;
 }
 
 // Rust lights.rs::Shaping — the ShapingAPI cone a light applies. Both fields
