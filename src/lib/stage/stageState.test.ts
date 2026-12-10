@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { invoke } from "@tauri-apps/api/core";
 import { stageState } from "./stageState.svelte";
 import { renderState } from "../render/renderState.svelte";
@@ -10,6 +12,13 @@ const info = { path: "/a.usda", stage_id: 7 };
 const details = { path: "/A" } as never;
 
 const mockedInvoke = vi.mocked(invoke);
+
+// The real MaterialX core parses this document, so the popover path runs the
+// same resolver the load does (vite.config.js serves /materialx in tests).
+const KING = readFileSync(
+  fileURLToPath(new URL("../materialx/fixtures/King_mat.mtlx", import.meta.url)),
+  "utf8",
+);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -446,6 +455,64 @@ describe("stageState", () => {
 
     mockedInvoke.mockRejectedValueOnce("prim not found: /B");
     expect(await stageState.getMaterialInfo("/B")).toBeNull();
+  });
+
+  it("appearance_material_data_resolves_a_materialx_source", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    const source = { file_path: "/assets/king/King_mat.mtlx", material_name: "M_King_B" };
+    // What get_material_data answers for a binding into a document: the prim's
+    // own name, no surface, and the source.
+    mockedInvoke.mockImplementation((async (cmd: string) => {
+      if (cmd === "get_material_data") return { name: "King", surface: null, mtlx_source: source };
+      if (cmd === "get_mtlx_document") return KING;
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as never);
+
+    const material = await stageState.getMaterialInfo("/B");
+
+    expect(material?.surface).not.toBeNull();
+    expect(material?.name).toBe("M_King_B");
+    expect(material?.mtlx_source).toEqual(source);
+  });
+
+  it("materialx_document_is_requested_with_the_camel_case_payload", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    // A path no other case of this file resolves: the document cache is per
+    // file for the session.
+    const source = { file_path: "/assets/payload/King_mat.mtlx", material_name: "M_King_B" };
+    mockedInvoke.mockImplementation((async (cmd: string) => {
+      if (cmd === "get_material_data") return { name: "King", surface: null, mtlx_source: source };
+      if (cmd === "get_mtlx_document") return KING;
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as never);
+
+    await stageState.getMaterialInfo("/B");
+
+    // Rust reads `stage_id` and `file_path`; a renamed argument must fail here.
+    const [command, args] = mockedInvoke.mock.calls.find(([cmd]) => cmd === "get_mtlx_document")!;
+    expect(command).toBe("get_mtlx_document");
+    expect(args).toEqual({ stageId: 7, filePath: "/assets/payload/King_mat.mtlx" });
+  });
+
+  it("appearance_material_data_keeps_the_backend_answer_on_failure", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answer = {
+      name: "King",
+      surface: null,
+      mtlx_source: { file_path: "/assets/missing/King_mat.mtlx", material_name: "M_King_B" },
+    };
+    mockedInvoke.mockImplementation((async (cmd: string) => {
+      if (cmd === "get_material_data") return answer;
+      if (cmd === "get_mtlx_document") throw new Error("document is gone");
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as never);
+
+    expect(await stageState.getMaterialInfo("/B")).toEqual(answer);
+    warn.mockRestore();
   });
 
   it("clear resets the whole stage state for the no-stage empty view", async () => {

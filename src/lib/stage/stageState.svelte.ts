@@ -8,6 +8,7 @@ import type {
   ValuePayload,
 } from "./types";
 import { renderState } from "../render/renderState.svelte";
+import { resolveOne } from "../materialx/resolve";
 
 let loadGeneration = 0;
 let selectionGeneration = 0;
@@ -254,13 +255,20 @@ export const stageState = $state({
   },
 
   // The prim's bound-material report (get_material_data); null when the
-  // command fails. Unbound answers the prim's own name with a null surface.
+  // command fails. Unbound answers the prim's own name with a null surface; a
+  // binding into a MaterialX document is resolved here, through the same
+  // document cache as the load, so the caller sees what the viewport draws.
   async getMaterialInfo(path: string): Promise<MaterialInfo | null> {
     try {
-      return await invoke<MaterialInfo>("get_material_data", {
+      const info = await invoke<MaterialInfo>("get_material_data", {
         stageId: this.activeStageId,
         path,
       });
+      if (!info.mtlx_source) return info;
+      return await resolveOne(info, {
+        fetchDocument: (filePath: string) =>
+          invoke<string>("get_mtlx_document", { stageId: this.activeStageId, filePath }),
+      }).catch(() => info);
     } catch {
       return null;
     }

@@ -17,6 +17,9 @@ export interface MtlxResolution {
   resolved: MaterialInfo[];
   // One entry per material that lost a node type or an input, for the notice.
   ignored: { material: string; ignored: string[] }[];
+  // The documents that could not be read or parsed, by basename, for the
+  // notice: without it a missing `.mtlx` is silent.
+  failed: string[];
 }
 
 export interface MtlxResolverDeps {
@@ -58,29 +61,58 @@ export async function applyMtlxResolution(
   infos: MaterialInfo[],
   deps: MtlxResolverDeps,
 ): Promise<MtlxResolution> {
-  // One call per distinct file per resolution, so a single batch never reads
-  // the same document twice, not even after its first read failed.
-  const perFile = new Map<string, Promise<MtlxMaterial[] | null>>();
-  const materialsFor = (filePath: string): Promise<MtlxMaterial[] | null> => {
-    let materials = perFile.get(filePath);
-    if (!materials) {
-      materials = readMaterials(filePath, deps).catch(() => null); // warned already
-      perFile.set(filePath, materials);
-    }
-    return materials;
-  };
+  const session = readSession(deps);
+  // Every distinct document starts reading before the first await, so the IPC
+  // calls and the parses interleave instead of costing one after the other.
+  for (const info of infos) {
+    const filePath = info.mtlx_source?.file_path;
+    if (filePath) void session.materialsFor(filePath);
+  }
 
   const ignored = new Map<string, { material: string; names: Set<string> }>();
   const resolved: MaterialInfo[] = [];
   for (const info of infos) {
-    resolved.push(await resolveInfo(info, materialsFor, ignored));
+    resolved.push(await resolveInfo(info, session.materialsFor, ignored));
   }
   return {
     resolved,
     ignored: [...ignored.values()]
       .map((entry) => ({ material: entry.material, ignored: [...entry.names].sort() }))
       .sort((a, b) => a.material.localeCompare(b.material)),
+    failed: [...session.failed].sort(),
   };
+}
+
+// One binding, outside a load: the appearance popover asks about the prim under
+// the pointer. Same document cache as the load, so a document the build parsed
+// is not parsed again.
+export async function resolveOne(info: MaterialInfo, deps: MtlxResolverDeps): Promise<MaterialInfo> {
+  const session = readSession(deps);
+  return resolveInfo(info, session.materialsFor, new Map());
+}
+
+interface ReadSession {
+  materialsFor: (filePath: string) => Promise<MtlxMaterial[] | null>;
+  failed: Set<string>;
+}
+
+// One read per distinct document per resolution, so a single batch never reads
+// the same document twice, not even after its first read failed.
+function readSession(deps: MtlxResolverDeps): ReadSession {
+  const failed = new Set<string>();
+  const perFile = new Map<string, Promise<MtlxMaterial[] | null>>();
+  const materialsFor = (filePath: string): Promise<MtlxMaterial[] | null> => {
+    let materials = perFile.get(filePath);
+    if (!materials) {
+      materials = readMaterials(filePath, deps).catch(() => {
+        failed.add(basename(filePath)); // warned already
+        return null;
+      });
+      perFile.set(filePath, materials);
+    }
+    return materials;
+  };
+  return { materialsFor, failed };
 }
 
 async function resolveInfo(
@@ -111,9 +143,15 @@ async function resolveInfo(
   }
 
   // A copy: the batch prefill shares one info object across every prim bound
-  // to that material. A document that maps no channel keeps the backend's
-  // surface (null, so gray) instead of blanking an authored one.
-  return { ...info, surface: mapping.surface ?? info.surface };
+  // to that material. The document names the material it draws (the backend
+  // answered the prim's own name); a document that maps no channel keeps the
+  // backend's surface (null, so gray) instead of blanking an authored one.
+  return { ...info, name: material.name, surface: mapping.surface ?? info.surface };
+}
+
+function basename(filePath: string): string {
+  const separator = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  return filePath.slice(separator + 1);
 }
 
 // The document's own folder: readDocument joins the document's image paths

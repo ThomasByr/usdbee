@@ -180,7 +180,7 @@ fn is_materialx(identifier: &str) -> bool {
 /// names: the files a renderer needs, which the layer stack alone loses.
 fn materialx_entries(document: &str, root_dir: &Path) -> Vec<DependencyEntry> {
     let base_dir = Path::new(document).parent().unwrap_or(Path::new(""));
-    let mut entries = vec![resolved_entry(document, root_dir)];
+    let mut entries = vec![asset_entry(document, root_dir)];
     if let Ok(text) = read_document(document) {
         entries.extend(
             image_paths(&text, base_dir)
@@ -191,10 +191,10 @@ fn materialx_entries(document: &str, root_dir: &Path) -> Vec<DependencyEntry> {
     entries
 }
 
-/// An asset the walk never probed: a MaterialX image, anchored to its document
-/// but not resolved by openusd. A missing one is reported unresolved without an
-/// error, as an MDL library is: a document naming textures usdbee cannot check
-/// is unsupported, not broken.
+/// An asset the walk never probed: a MaterialX image or the document itself,
+/// anchored to the scene but not resolved by openusd. A missing one is reported
+/// unresolved without an error, as an MDL library is: a document naming
+/// textures usdbee cannot check is unsupported, not broken.
 fn asset_entry(identifier: &str, root_dir: &Path) -> DependencyEntry {
     let size = fs::metadata(identifier).map(|m| m.len()).ok();
     DependencyEntry {

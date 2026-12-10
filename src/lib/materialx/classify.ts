@@ -5,20 +5,12 @@ import type { MtlxMaterial } from "./document";
 
 export type MaterialFidelity = "auto" | "channels" | "generated";
 
-export const CHANNEL_NODES = [
-  "image",
-  "tiledimage",
-  "normalmap",
-  "constant",
-  "multiply",
-  "mix",
-  "remap",
-  "separate",
-  "combine",
-  "texcoord",
-  "place2d",
-  "convert",
-];
+// Exactly what the channel mapper represents: images onto a native surface.
+// shortcut: a channel folded through a constant node (multiply, mix, remap,
+// separate, combine, convert, texcoord, place2d) renders unauthored and makes
+// the document generate a shader under "auto"; upgrade when folding single
+// chains lands with the fidelity work (spec §6 puts constant folds in tier 1).
+export const CHANNEL_NODES = ["image", "tiledimage", "normalmap"];
 
 export interface Classification {
   useGenerated: boolean;

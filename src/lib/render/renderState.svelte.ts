@@ -26,7 +26,7 @@ import { loadCachedTexture, clearTextureCache } from "./textureCache";
 import { clearUdimAtlases } from "./materialConverter";
 import { loadTexture } from "./textureLoaders";
 import { applyMtlxResolution, clearMtlxCache } from "../materialx/resolve";
-import { formatMtlxNotice, type MtlxIgnoredEntry } from "../materialx/notice";
+import { formatMtlxFailureNotice, formatMtlxNotice, type MtlxIgnoredEntry } from "../materialx/notice";
 import * as frameDiag from "../perf/frameDiag";
 import { requestShadowUpdate } from "../three/shadowMapUpdate";
 import {
@@ -141,6 +141,15 @@ function resolveMtlx(infos: MaterialInfo[]) {
     fetchDocument: (filePath: string) =>
       invoke<string>("get_mtlx_document", { stageId: stageState.activeStageId, filePath }),
   });
+}
+
+// The two MaterialX lines share the one notice slot of the stage messages: the
+// approximation first, then the documents that could not be read.
+function mtlxNotices(ignored: MtlxIgnoredEntry[], failed: string[]): string | null {
+  const lines = [formatMtlxNotice(ignored), formatMtlxFailureNotice(failed)].filter(
+    (line): line is string => line !== null,
+  );
+  return lines.length > 0 ? lines.join("\n") : null;
 }
 
 // One pose response (stage.rs::frame_pose): the compact binary frame of a
@@ -755,11 +764,15 @@ export const renderState = $state({
     // compares the generation before it collects, so a superseded build's
     // late answer is dropped instead of merging into this array.
     const ignored: MtlxIgnoredEntry[] = [];
+    const failed: string[] = [];
     const loadFetchers: SceneFetchers = {
       ...fetchers,
       resolveMtlx: async (infos: MaterialInfo[]) => {
         const resolution = await resolveMtlx(infos);
-        if (generation === loadGeneration) ignored.push(...resolution.ignored);
+        if (generation === loadGeneration) {
+          ignored.push(...resolution.ignored);
+          failed.push(...resolution.failed);
+        }
         return resolution;
       },
     };
@@ -804,7 +817,7 @@ export const renderState = $state({
       // The build is the last resolver caller of this load: the collected
       // approximations are complete here. Written before `ready`, so the
       // stage-modal effect sees both in one run.
-      this.mtlxNotice = formatMtlxNotice(ignored);
+      this.mtlxNotice = mtlxNotices(ignored, failed);
       this.status = "ready";
       // Non-blocking: playback stays continuous if it starts before the
       // codes arrive; a superseding load discards the stale reply, and a

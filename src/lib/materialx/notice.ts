@@ -18,6 +18,15 @@ export function formatMtlxNotice(entries: MtlxIgnoredEntry[]): string | null {
   return `${materials.length} MaterialX ${noun} approximated (${summarize(types)}): ${summarize(materials)}`;
 }
 
+// The documents the resolver could not read or parse: a separate line, so an
+// approximation never hides a binding that renders gray for lack of a file.
+export function formatMtlxFailureNotice(failed: string[]): string | null {
+  const documents = [...new Set(failed)].sort();
+  if (documents.length === 0) return null;
+  const noun = documents.length === 1 ? "document" : "documents";
+  return `${documents.length} MaterialX ${noun} could not be read: ${summarize(documents)}`;
+}
+
 function summarize(names: string[]): string {
   const listed = names.slice(0, MAX_LISTED).join(", ");
   return names.length > MAX_LISTED ? `${listed}, …` : listed;

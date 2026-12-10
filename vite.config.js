@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
+import { fileURLToPath } from "node:url";
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -9,8 +10,16 @@ export default defineConfig(async () => ({
 
   // Vitest resolves bare imports with SSR conditions, which lands on
   // svelte's server runtime (mount is unavailable there). Pin the browser
-  // condition so component tests can mount real components.
-  ...(process.env.VITEST ? { resolve: { conditions: ["browser"] } } : {}),
+  // condition so component tests can mount real components. Static assets
+  // are an HTTP path in the app, so tests need the folder behind that path.
+  ...(process.env.VITEST
+    ? {
+        resolve: {
+          conditions: ["browser"],
+          alias: { "/materialx": fileURLToPath(new URL("./static/materialx", import.meta.url)) },
+        },
+      }
+    : {}),
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

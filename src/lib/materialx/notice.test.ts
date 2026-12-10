@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMtlxNotice } from "./notice";
+import { formatMtlxFailureNotice, formatMtlxNotice } from "./notice";
 
 describe("formatMtlxNotice", () => {
   it("empty_input_answers_null", () => {
@@ -49,5 +49,29 @@ describe("formatMtlxNotice", () => {
         { material: "M_B", ignored: ["noise", "base_color"] },
       ]),
     ).toBe("2 MaterialX materials approximated (base_color, noise, ramp): M_A, M_B");
+  });
+});
+
+describe("formatMtlxFailureNotice", () => {
+  it("empty_input_answers_null", () => {
+    expect(formatMtlxFailureNotice([])).toBeNull();
+  });
+
+  it("a_single_document_reads_singular", () => {
+    expect(formatMtlxFailureNotice(["King_mat.mtlx"])).toBe(
+      "1 MaterialX document could not be read: King_mat.mtlx",
+    );
+  });
+
+  it("several_documents_read_plural_and_sorted", () => {
+    expect(formatMtlxFailureNotice(["b.mtlx", "a.mtlx"])).toBe(
+      "2 MaterialX documents could not be read: a.mtlx, b.mtlx",
+    );
+  });
+
+  it("caps_at_three_names", () => {
+    expect(formatMtlxFailureNotice(["d.mtlx", "b.mtlx", "a.mtlx", "c.mtlx"])).toBe(
+      "4 MaterialX documents could not be read: a.mtlx, b.mtlx, c.mtlx, …",
+    );
   });
 });

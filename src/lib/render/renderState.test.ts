@@ -9,14 +9,14 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => `asset://${path}`,
 }));
 
-// The resolver itself is covered by materialx/*; here it is stubbed so the
-// wiring around it (collect per load -> notice -> stage messages) runs without
-// the wasm core.
+// The resolver is stubbed for most cases, so the wiring around it (collect per
+// load -> notice -> stage messages) runs without the wasm core. The notice
+// tests below put the real one back, to prove the accumulator end to end.
 const mtlxResolver = vi.hoisted(() => vi.fn());
-vi.mock("../materialx/resolve", () => ({
-  applyMtlxResolution: mtlxResolver,
-  clearMtlxCache: () => {},
-}));
+vi.mock("../materialx/resolve", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../materialx/resolve")>();
+  return { ...actual, applyMtlxResolution: mtlxResolver };
+});
 
 import { invoke } from "@tauri-apps/api/core";
 import * as THREE from "three";
@@ -2486,5 +2486,106 @@ describe("renderState MaterialX notice", () => {
       mtlxNotice: renderState.mtlxNotice,
     });
     expect(content?.notices).toEqual(["1 MaterialX material approximated (noise): M_B"]);
+  });
+
+  // The document whose base colour the channel path cannot draw, so the
+  // approximation line has something to report.
+  const NOISE = `<materialx version="1.39">
+  <noise name="n" type="color3" />
+  <standard_surface name="SR_noise" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="n" />
+  </standard_surface>
+  <surfacematerial name="M_Noise" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_noise" />
+  </surfacematerial>
+</materialx>`;
+
+  const sourcedInfo = (name: string, filePath: string, materialName: string): MaterialInfo => ({
+    name,
+    surface: null,
+    mtlx_source: { file_path: filePath, material_name: materialName },
+  });
+
+  // A one-mesh load whose binding names `filePath`, answering a document that
+  // cannot be read. Paths are distinct per test: the resolver caches per path
+  // for the session.
+  function loadUnreadableBound(filePath: string, materialName: string): Promise<THREE.Group | null> {
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") {
+        return [
+          node({
+            path: "/Scene/Shape",
+            name: "Shape",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/Looks/Bound",
+          }),
+        ];
+      }
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+      if (cmd === "get_material_batch") {
+        return materialBatch([sourcedInfo(materialName, filePath, materialName)]);
+      }
+      if (cmd === "get_mtlx_document") throw new Error(`no document at ${args.filePath}`);
+      if (cmd === "get_time_codes") return [];
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+    return renderState.loadRenderScene();
+  }
+
+  it("unreadable_documents_get_their_own_line", async () => {
+    // Two bindings: one document parses, the other is gone. The approximation
+    // line keeps its wording and the failure gets a line of its own.
+    const real = await vi.importActual<typeof import("../materialx/resolve")>("../materialx/resolve");
+    mtlxResolver.mockImplementation(real.applyMtlxResolution);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") {
+        return ["/Looks/Noise", "/Looks/Gone"].map((material, index) =>
+          node({
+            path: `/Scene/Shape${index}`,
+            name: `Shape${index}`,
+            type_name: "Mesh",
+            has_geometry: true,
+            material,
+          }),
+        );
+      }
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+      if (cmd === "get_material_batch") {
+        return materialBatch(
+          args.paths.map((path: string) =>
+            path === "/Looks/Noise"
+              ? sourcedInfo("M_Noise", "/looks/noise.mtlx", "M_Noise")
+              : sourcedInfo("M_Gone", "/looks/gone/King_mat.mtlx", "M_Gone"),
+          ),
+        );
+      }
+      if (cmd === "get_mtlx_document") {
+        if (args.filePath === "/looks/noise.mtlx") return NOISE;
+        throw new Error(`no document at ${args.filePath}`);
+      }
+      if (cmd === "get_time_codes") return [];
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+
+    await renderState.loadRenderScene();
+
+    expect(renderState.mtlxNotice).toBe(
+      "1 MaterialX material approximated (base_color, noise): M_Noise\n" +
+        "1 MaterialX document could not be read: King_mat.mtlx",
+    );
+    warn.mockRestore();
+  });
+
+  it("a_load_with_only_a_failure_still_reports_it", async () => {
+    const real = await vi.importActual<typeof import("../materialx/resolve")>("../materialx/resolve");
+    mtlxResolver.mockImplementation(real.applyMtlxResolution);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await loadUnreadableBound("/looks/silent/missing.mtlx", "M_Missing");
+
+    expect(renderState.mtlxNotice).toBe("1 MaterialX document could not be read: missing.mtlx");
+    warn.mockRestore();
   });
 });

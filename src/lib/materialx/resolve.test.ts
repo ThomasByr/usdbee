@@ -96,17 +96,43 @@ describe("applyMtlxResolution", () => {
     // A path no earlier case parsed: the cache is per file, as in the app.
     const filePath = "/assets/missing/King_mat.mtlx";
 
-    const { resolved, ignored } = await applyMtlxResolution(
+    const { resolved, ignored, failed } = await applyMtlxResolution(
       [info("M_King_B", filePath), info("M_King_W", filePath)],
       { fetchDocument, coreUrl: CORE_URL },
     );
 
     expect(resolved.map((material) => material.surface)).toEqual([null, null]);
     expect(ignored).toEqual([]);
+    // One entry per unreadable document, named by its basename: the notice
+    // has to fit in one line.
+    expect(failed).toEqual(["King_mat.mtlx"]);
     // One read per distinct file even on failure, and one warn for it.
     expect(fetchDocument).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+
+  it("distinct_documents_are_requested_before_the_first_awaits", async () => {
+    // Both reads must start together: each document costs one IPC and one
+    // parse, and a serialized loop pays them one after the other.
+    const started: string[] = [];
+    const gates = new Map<string, (text: string) => void>();
+    const fetchDocument = (filePath: string) => {
+      started.push(filePath);
+      return new Promise<string>((resolve) => gates.set(filePath, resolve));
+    };
+    const first = "/assets/prewarm/first.mtlx";
+    const second = "/assets/prewarm/second.mtlx";
+
+    const resolution = applyMtlxResolution([info("M_King_B", first), info("M_King_W", second)], {
+      fetchDocument,
+      coreUrl: CORE_URL,
+    });
+
+    expect(started).toEqual([first, second]);
+    for (const [filePath, resolve] of gates) resolve(KING);
+    // The results keep the input order, whatever order the reads settle in.
+    expect((await resolution).resolved.map((material) => material.surface !== null)).toEqual([true, true]);
   });
 
   it("keeps the same material name of two documents apart", async () => {

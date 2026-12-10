@@ -693,6 +693,7 @@ describe("buildScene", () => {
     const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
       resolved: infos.map((info) => ({ ...info, surface: greenSurface() })),
       ignored: [{ material: "M_King_B", ignored: ["subsurface"] }],
+      failed: [],
     }));
     const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
 
@@ -732,6 +733,7 @@ describe("buildScene", () => {
     const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
       resolved: infos.map((info) => ({ ...info, surface: greenSurface() })),
       ignored: [],
+      failed: [],
     }));
     const group = await buildScene(manifest, {
       ...fetchers(),
@@ -803,7 +805,11 @@ describe("buildScene", () => {
       }),
     ];
     const getMaterialBatch = vi.fn(async () => [{ name: "Plain", surface: greenSurface() }]);
-    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({ resolved: infos, ignored: [] }));
+    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
+      resolved: infos,
+      ignored: [],
+      failed: [],
+    }));
     await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
 
     // No MTLX source: no call, no parse.

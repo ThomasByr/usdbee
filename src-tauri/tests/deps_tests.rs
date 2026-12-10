@@ -174,6 +174,43 @@ fn scan_includes_mtlx_and_its_textures() {
 }
 
 #[test]
+fn missing_mtlx_document_is_reported_unresolved() {
+    // The walk stops at the MDL library, so the scan reads the MaterialX
+    // document from the stage itself. A document that is not on disk must not
+    // report as present, and it must not carry an error either.
+    let dir = tempfile::tempdir().unwrap();
+    fs::copy(fixture("mtlx/shader.mdl"), dir.path().join("shader.mdl")).unwrap();
+    fs::write(dir.path().join("sub.usda"), "#usda 1.0\n").unwrap();
+    let root = dir.path().join("scene.usda");
+    fs::write(
+        &root,
+        "#usda 1.0\n(\n    subLayers = [@./sub.usda@]\n)\ndef \"W\"\n{\n    def Scope \"A_Mdl\" (\n        prepend references = @./shader.mdl@</M>\n    )\n    {\n    }\n    def Scope \"B_Mtlx\" (\n        prepend references = @./gone.mtlx@</MaterialX/Materials>\n    )\n    {\n    }\n}\n",
+    )
+    .unwrap();
+
+    let scan =
+        scan_dependencies(&root).expect("a missing MaterialX document must not fail the scan");
+    assert!(scan.degraded, "the walk could not reach every layer");
+    let entry = scan
+        .entries
+        .iter()
+        .find(|entry| entry.key.ends_with("gone.mtlx"))
+        .unwrap_or_else(|| panic!("the document is a dependency: {:?}", scan.entries));
+
+    assert!(
+        !entry.node.resolved,
+        "a document that is not on disk is not resolved: {:?}",
+        entry.node
+    );
+    assert!(entry.node.size_bytes.is_none());
+    assert!(
+        entry.node.error_msg.is_none(),
+        "a MaterialX document is unsupported, not broken: {:?}",
+        entry.node
+    );
+}
+
+#[test]
 fn scan_reports_every_materialx_document() {
     // The walk stops at the first layer it cannot open, so the documents it
     // never reached must come from the stage itself.
@@ -321,12 +358,16 @@ fn owner_scan_of_mtlx_scene_is_degraded() {
     // The open path: the owner's scan must answer too, so the load survives.
     let owner = spawn_stage_owner();
     let info = owner.open(&fixture("mtlx_scene.usda"));
-    // The user-facing notice rides the stage modal's composition errors.
+    // A MaterialX document has no registered layer format, but the frontend
+    // resolver reads it: its format error is dropped, not reported as a
+    // composition failure (the approximation notice carries what it could not
+    // map). The scan below still reports the document and its textures.
     assert!(
-        info.composition_errors
+        !info
+            .composition_errors
             .iter()
             .any(|e| e.contains("material_openpbr.mtlx")),
-        "the failed layer must be named: {:?}",
+        "a MaterialX document is not a composition failure: {:?}",
         info.composition_errors
     );
     let scan = owner

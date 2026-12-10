@@ -42,8 +42,17 @@ describe("classifyDocument", () => {
       useGenerated: true,
       ignored: ["checkerboard", "noise"],
     });
-    const mapped = material(["image", "normalmap", "mix", "standard_surface"]);
+    const mapped = material(["image", "tiledimage", "normalmap", "standard_surface"]);
     expect(classifyDocument(mapped, "auto")).toEqual({ useGenerated: false, ignored: [] });
+  });
+
+  it("a_constant_folded_channel_is_not_channel_mappable", () => {
+    // document.ts collects literal inputs only: a base_color folded through a
+    // multiply renders unauthored, so the channel path must not claim it.
+    const folded = material(["image", "multiply", "standard_surface"]);
+    expect(classifyDocument(folded, "auto")).toEqual({ useGenerated: true, ignored: ["multiply"] });
+    // Fidelity "channels" is the user's choice: it still reports the node.
+    expect(classifyDocument(folded, "channels")).toEqual({ useGenerated: false, ignored: ["multiply"] });
   });
 
   it("auto_stays_channel_mapped_for_the_chess_document", async () => {

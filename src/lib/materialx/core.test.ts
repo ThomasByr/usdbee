@@ -34,6 +34,11 @@ describe("loadMtlxCore", () => {
     await expect(second).rejects.toThrow();
   });
 
+  it("loads the default url the app serves", async () => {
+    const core = await loadMtlxCore();
+    expect(typeof core.createDocument).toBe("function");
+  });
+
   it("is memoized", async () => {
     const first = loadMtlxCore(CORE_URL);
     const second = loadMtlxCore(CORE_URL);
