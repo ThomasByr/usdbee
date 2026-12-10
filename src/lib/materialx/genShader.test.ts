@@ -28,6 +28,12 @@ describe("generateEssl", () => {
     expect(shader.fragment.startsWith("#version")).toBe(false);
     expect(shader.vertex.length).toBeGreaterThan(0);
     expect(shader.vertex.startsWith("#version")).toBe(false);
+
+    // Both names come from this document, not from the standard libraries: the
+    // shader variable is named after its surfaceshader (<standard_surface
+    // name="King_B">) and the uniform after its nodegraph's first image node.
+    expect(shader.fragment).toContain("King_B_out");
+    expect(shader.fragment).toContain("mtlximage1_file");
   });
 
   it("is repeatable and stays offline after the first generation", async () => {
@@ -46,6 +52,14 @@ describe("generateEssl", () => {
     const gen = await loadMtlxGenShader(GEN_URL);
 
     await expect(generateEssl(gen, document, "M_Nope")).rejects.toThrow(/M_Nope/);
+  });
+
+  it("answers an error when the generator returns empty sources", async () => {
+    const gen = await loadMtlxGenShader(GEN_URL);
+    const emptyShader = { getSourceCode: () => "", delete: () => {} };
+    const genWithEmptyOutput = { ...gen, generator: { generate: () => emptyShader } };
+
+    await expect(generateEssl(genWithEmptyOutput, document, "M_King_B")).rejects.toThrow(/empty/);
   });
 });
 

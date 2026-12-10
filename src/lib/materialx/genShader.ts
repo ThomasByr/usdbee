@@ -143,10 +143,14 @@ export async function generateEssl(
     gen.context.getOptions().hwMaxActiveLightSources = opts.lightCount ?? 1;
     const shader = gen.generator.generate(shaderNode.getNamePath(), shaderNode, gen.context);
     try {
-      return {
-        vertex: shader.getSourceCode("vertex").replace(VERSION_LINE, ""),
-        fragment: shader.getSourceCode("pixel").replace(VERSION_LINE, ""),
-      };
+      const vertex = shader.getSourceCode("vertex").replace(VERSION_LINE, "");
+      const fragment = shader.getSourceCode("pixel").replace(VERSION_LINE, "");
+      // Generation never returns empty sources today. A silent "" would hand
+      // three.js a shader that links to nothing and fails far from here.
+      if (!vertex || !fragment) {
+        throw new Error(`Generated empty shader sources for material "${materialName}"`);
+      }
+      return { vertex, fragment };
     } finally {
       shader.delete();
     }
