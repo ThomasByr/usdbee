@@ -1,30 +1,33 @@
-// Builds the stage-modal content from stage state (Phase 1 task 8).
-// Composition messages come from openusd via StageInfo: notices state a
-// limit the open survived, errors are real composition failures. Both are
-// passed through verbatim, one per line.
-export interface StageErrorInput {
+// Turns a stage's messages into notices for the app-wide channel
+// (notifications/notificationStore). Composition messages come from openusd via
+// StageInfo: notices state a limit the open survived, errors are real
+// composition failures. Both pass through verbatim, one notice per line.
+import type { NoticeKind } from "../notifications/notificationStore.svelte";
+
+export interface StageNoticeInput {
   status: "idle" | "loading" | "ready" | "error";
   error: string | null;
   compositionErrors: string[];
   compositionNotices?: string[];
-  // The MaterialX approximation line (materialx/notice.ts), appended after
-  // the composition notices; null when every material mapped exactly.
-  mtlxNotice?: string | null;
 }
 
-export interface StageModalContent {
-  notices: string[];
-  errors: string[];
+export interface StageNotice {
+  // Stable per message, so a re-run of the producer cannot double-post.
+  id: string;
+  kind: NoticeKind;
+  text: string;
 }
 
-export function stageModalContent(input: StageErrorInput): StageModalContent | null {
+function notice(kind: NoticeKind, text: string): StageNotice {
+  return { id: `stage:${kind}:${text}`, kind, text };
+}
+
+export function stageNotices(input: StageNoticeInput): StageNotice[] {
   if (input.status === "error" && input.error) {
-    return { notices: [], errors: ["Failed to open stage: " + input.error] };
+    return [notice("error", "Failed to open stage: " + input.error)];
   }
-  const notices = [...(input.compositionNotices ?? [])];
-  if (input.mtlxNotice) notices.push(input.mtlxNotice);
-  if (notices.length === 0 && input.compositionErrors.length === 0) {
-    return null;
-  }
-  return { notices, errors: input.compositionErrors };
+  return [
+    ...(input.compositionNotices ?? []).map((text) => notice("warning", text)),
+    ...input.compositionErrors.map((text) => notice("error", text)),
+  ];
 }

@@ -5,6 +5,7 @@
   import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
   import Icon from "./icons/Icon.svelte";
   import Modal from "./Modal.svelte";
+  import NotificationBell from "./NotificationBell.svelte";
   import { displacedShift, dragTargetIndex, type TabRect } from "./tabDrag";
 
   // Drag state lives on the bar, not the chips: the chips move in the DOM on
@@ -176,6 +177,7 @@
   >
     +
   </button>
+  <NotificationBell />
 </div>
 
 {#if tabsState.pendingCloseId !== null}

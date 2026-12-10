@@ -40,7 +40,9 @@
   import { layerTextState } from "$lib/state/layerTextState.svelte";
   import { renderState, toAbsoluteTime } from "$lib/render/renderState.svelte";
   import type { GizmoMode } from "$lib/render/xformOps";
-  import { stageModalContent } from "$lib/stage/modalErrors";
+  import { stageNotices } from "$lib/stage/modalErrors";
+  import { notificationStore } from "$lib/notifications/notificationStore.svelte";
+  import NotificationToast from "$lib/components/NotificationToast.svelte";
   import Viewport from "$lib/components/Viewport.svelte";
   import { clearCameraNotice } from "$lib/state/cameraNotice.svelte";
   import CommandPalette from "$lib/components/CommandPalette.svelte";
@@ -95,8 +97,6 @@
   // Sidebar resize state
   let sidebarWidth = $state<number>(320);
   let isResizing = $state<boolean>(false);
-  let stageModal = $state<{ notices: string[]; errors: string[] } | null>(null);
-  let stageModalDismissed = $state<boolean>(false);
   let showExportModal = $state<boolean>(false);
   let showAboutModal = $state<boolean>(false);
   // Which size the About dialog opens at: the compact one carries the version
@@ -128,10 +128,6 @@
     } catch (e) {
       console.error("Failed to save Omniverse URL:", e);
     }
-  }
-
-  function closeStageModal() {
-    stageModalDismissed = true;
   }
 
   // Review fix (playhead units): the UI layer — timeline slider, progress
@@ -219,22 +215,19 @@
     }
   }
 
-  // Stage messages own their modal state (stageModal/stageModalDismissed) so
-  // they never read or overwrite modalError — rendering errors (usd-load-error,
-  // Three.js catch, export, dependency errors) keep exclusive ownership of it.
-  let prevStageModalKey: string | null = null;
+  // The stage's composition messages and notices go to the app's notice
+  // channel (corner toasts + bell). A failure of an action the user just took
+  // (usd-load-error, Three.js catch, export, dependency errors) keeps the
+  // blocking modal: it must not fade away.
   $effect(() => {
-    const stageContent = stageModalContent({
+    for (const notice of stageNotices({
       status: stageState.status,
       error: stageState.error,
       compositionErrors: stageState.stageInfo?.composition_errors ?? [],
       compositionNotices: stageState.stageInfo?.composition_notices ?? [],
-      mtlxNotice: renderState.mtlxNotice,
-    });
-    const changed = JSON.stringify(stageContent) !== prevStageModalKey;
-    prevStageModalKey = JSON.stringify(stageContent);
-    stageModal = stageContent;
-    if (changed && stageContent) stageModalDismissed = false;
+    })) {
+      notificationStore.push(notice);
+    }
   });
 
   $effect(() => {
@@ -717,9 +710,9 @@
 
 {#if loadOrchestrator.modalError}
   <ErrorModal error={loadOrchestrator.modalError} onClose={loadOrchestrator.closeErrorModal} />
-{:else if stageModal !== null && !stageModalDismissed}
-  <ErrorModal notices={stageModal.notices} lines={stageModal.errors} onClose={closeStageModal} />
 {/if}
+
+<NotificationToast />
 
 {#if showSaveModal}
   <SaveDialog onClose={() => (showSaveModal = false)} />

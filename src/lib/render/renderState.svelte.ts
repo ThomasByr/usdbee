@@ -28,6 +28,7 @@ import { loadTexture } from "./textureLoaders";
 import { applyMtlxResolution, clearMtlxCache } from "../materialx/resolve";
 import { mtlxDeps } from "../materialx/deps";
 import { formatMtlxFailureNotice, formatMtlxNotice, type MtlxIgnoredEntry } from "../materialx/notice";
+import { notificationStore } from "../notifications/notificationStore.svelte";
 import * as frameDiag from "../perf/frameDiag";
 import { requestShadowUpdate } from "../three/shadowMapUpdate";
 import {
@@ -141,13 +142,18 @@ function resolveMtlx(infos: MaterialInfo[]) {
   return applyMtlxResolution(infos, mtlxDeps(stageState.activeStageId));
 }
 
-// The two MaterialX lines share the one notice slot of the stage messages: the
-// approximation first, then the documents that could not be read.
-function mtlxNotices(ignored: MtlxIgnoredEntry[], failed: string[]): string | null {
-  const lines = [formatMtlxNotice(ignored), formatMtlxFailureNotice(failed)].filter(
-    (line): line is string => line !== null,
-  );
-  return lines.length > 0 ? lines.join("\n") : null;
+// The two MaterialX lines go to the notification channel: the approximation as
+// an info, the documents that could not be read as a warning. The ids are
+// stable, so rebuilding the same stage does not post a line twice.
+function publishMtlxNotices(ignored: MtlxIgnoredEntry[], failed: string[]): void {
+  const approximation = formatMtlxNotice(ignored);
+  if (approximation !== null) {
+    notificationStore.push({ kind: "info", text: approximation, id: `mtlx:info:${approximation}` });
+  }
+  const failure = formatMtlxFailureNotice(failed);
+  if (failure !== null) {
+    notificationStore.push({ kind: "warning", text: failure, id: `mtlx:warning:${failure}` });
+  }
 }
 
 // One pose response (stage.rs::frame_pose): the compact binary frame of a
@@ -712,9 +718,6 @@ export const renderState = $state({
   timeCodes: [] as number[],
   status: "idle" as "idle" | "loading" | "ready" | "error",
   error: null as string | null,
-  // The one-line MaterialX approximation notice of the current load, shown in
-  // the stage messages (materialx/notice.ts); null when nothing was skipped.
-  mtlxNotice: null as string | null,
   // The code the last setStageTime request was HELD on (null when it wrote or
   // was not a playback hold). A hold leaves `time` on the last applied code
   // on purpose; the playback driver reads this to tell that lag apart from an
@@ -789,7 +792,6 @@ export const renderState = $state({
     this.onTimeChange?.(startTime);
     this.status = "loading";
     this.error = null;
-    this.mtlxNotice = null;
     try {
       const manifest = await invoke<RenderNode[]>("get_scene_manifest", {
         stageId: stageState.activeStageId,
@@ -813,9 +815,8 @@ export const renderState = $state({
       currentGroup = group;
       currentPaths = indexByPath(group);
       // The build is the last resolver caller of this load: the collected
-      // approximations are complete here. Written before `ready`, so the
-      // stage-modal effect sees both in one run.
-      this.mtlxNotice = mtlxNotices(ignored, failed);
+      // approximations are complete here.
+      publishMtlxNotices(ignored, failed);
       this.status = "ready";
       // Non-blocking: playback stays continuous if it starts before the
       // codes arrive; a superseding load discards the stale reply, and a

@@ -8,6 +8,7 @@ import type {
   ValuePayload,
 } from "./types";
 import { renderState } from "../render/renderState.svelte";
+import { notificationStore } from "../notifications/notificationStore.svelte";
 import { resolveOne } from "../materialx/resolve";
 import { mtlxDeps } from "../materialx/deps";
 
@@ -44,8 +45,8 @@ export const stageState = $state({
     selectionGeneration += 1;
     this.status = "loading";
     this.error = null;
-    // The previous stage's MaterialX notice belongs to its scene, not this one.
-    renderState.mtlxNotice = null;
+    // The previous stage's notices belong to its scene, not this one.
+    notificationStore.clearAll();
     this.selectedPath = null;
     this.details = null;
     this.tree = [];
@@ -81,10 +82,13 @@ export const stageState = $state({
     this.details = null;
     this.status = "idle";
     this.error = null;
-    renderState.mtlxNotice = null;
+    notificationStore.clearAll();
   },
 
   async adoptOpenedStage(stageInfo: StageInfo): Promise<void> {
+    // A bell count never mixes stages: every producer of the adopted stage
+    // posts again on its own (the scene build, the stage notice effect).
+    notificationStore.clearAll();
     // The epoch bump invalidates the previous stage's lazily-cached tree.
     ++loadGeneration;
     selectionGeneration += 1;
@@ -96,7 +100,6 @@ export const stageState = $state({
     this.details = null;
     this.status = "ready";
     this.error = null;
-    renderState.mtlxNotice = null;
   },
 
   // Lazy prim tree: the open flow never walks the stage for it. The panel

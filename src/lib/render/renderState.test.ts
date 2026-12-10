@@ -35,7 +35,7 @@ import * as frameDiag from "../perf/frameDiag";
 import { disposeScene, GEOMETRY_BATCH_SIZE } from "./sceneBuilder";
 import type { MaterialInfo, RenderNode } from "../stage/types";
 import { stageState } from "../stage/stageState.svelte";
-import { stageModalContent } from "../stage/modalErrors";
+import { notificationStore } from "../notifications/notificationStore.svelte";
 import { consumeShadowUpdate } from "../three/shadowMapUpdate";
 import { encodePoseBatch, encodePoseFrame, type PoseFixtureNode } from "./poseFrameFixture";
 
@@ -53,6 +53,7 @@ beforeEach(() => {
   mockedInvoke.mockReset();
   renderState.time = null;
   renderState.timeCodes = [];
+  notificationStore.clearAll();
   consumeShadowUpdate();
 });
 
@@ -2416,9 +2417,10 @@ function frameWithBadVisibility(): ArrayBuffer {
   return frame;
 }
 
-// Item 4 wiring: the resolver's ignored lists reach the stage messages through
-// one accumulator per load. A superseded build keeps running (guardedProgress
-// says so), and its late resolver answer must not land in the live load's line.
+// Item 4 wiring: the resolver's ignored lists reach the notification channel
+// through one accumulator per load. A superseded build keeps running
+// (guardedProgress says so), and its late resolver answer must not land in the
+// live load's notices.
 describe("renderState MaterialX notice", () => {
   const mtlxInfo = (materialName: string): MaterialInfo => ({
     name: materialName,
@@ -2427,6 +2429,7 @@ describe("renderState MaterialX notice", () => {
   });
 
   beforeEach(() => {
+    notificationStore.clearAll();
     mtlxResolver.mockReset();
     mtlxResolver.mockImplementation(async (infos: MaterialInfo[]) => ({
       resolved: infos,
@@ -2474,19 +2477,17 @@ describe("renderState MaterialX notice", () => {
     // dropped, not merged into the live load's array.
     staleMaterials.resolve(materialBatch([mtlxInfo("M_A")]));
     await stale;
-    expect(renderState.mtlxNotice).toBeNull();
+    expect(notificationStore.history).toEqual([]);
 
     liveMaterials.resolve(materialBatch([mtlxInfo("M_B")]));
     await live;
 
-    expect(renderState.mtlxNotice).toBe("1 MaterialX material approximated (noise): M_B");
-    const content = stageModalContent({
-      status: renderState.status,
-      error: renderState.error,
-      compositionErrors: [],
-      mtlxNotice: renderState.mtlxNotice,
-    });
-    expect(content?.notices).toEqual(["1 MaterialX material approximated (noise): M_B"]);
+    expect(notificationStore.history).toEqual([
+      expect.objectContaining({
+        kind: "info",
+        text: "1 MaterialX material approximated (noise): M_B",
+      }),
+    ]);
   });
 
   // The document whose base colour the channel path cannot draw, so the
@@ -2572,10 +2573,18 @@ describe("renderState MaterialX notice", () => {
 
     await renderState.loadRenderScene();
 
-    expect(renderState.mtlxNotice).toBe(
-      "1 MaterialX material approximated (base_color, noise): M_Noise\n" +
-        "1 MaterialX document could not be read: King_mat.mtlx",
-    );
+    // Two notices, not one joined line: the approximation is information, the
+    // unreadable document is a warning that stays on screen longer.
+    expect(notificationStore.history).toEqual([
+      expect.objectContaining({
+        kind: "warning",
+        text: "1 MaterialX document could not be read: King_mat.mtlx",
+      }),
+      expect.objectContaining({
+        kind: "info",
+        text: "1 MaterialX material approximated (base_color, noise): M_Noise",
+      }),
+    ]);
     warn.mockRestore();
   });
 
@@ -2586,7 +2595,12 @@ describe("renderState MaterialX notice", () => {
 
     await loadUnreadableBound("/looks/silent/missing.mtlx", "M_Missing");
 
-    expect(renderState.mtlxNotice).toBe("1 MaterialX document could not be read: missing.mtlx");
+    expect(notificationStore.history).toEqual([
+      expect.objectContaining({
+        kind: "warning",
+        text: "1 MaterialX document could not be read: missing.mtlx",
+      }),
+    ]);
     warn.mockRestore();
   });
 });

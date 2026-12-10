@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { invoke } from "@tauri-apps/api/core";
 import { stageState } from "./stageState.svelte";
 import { renderState } from "../render/renderState.svelte";
+import { notificationStore } from "../notifications/notificationStore.svelte";
 
 const info = { path: "/a.usda", stage_id: 7 };
 const details = { path: "/A" } as never;
@@ -30,6 +31,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   mockedInvoke.mockReset();
+  notificationStore.clearAll();
 });
 
 describe("stageState", () => {
@@ -212,6 +214,24 @@ describe("stageState", () => {
     expect(stageState.status).toBe("ready");
     expect(stageState.tree).toEqual([]);
     expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("clears the notice channel when a stage is adopted", async () => {
+    notificationStore.push({ kind: "error", text: "from the previous stage" });
+
+    await stageState.adoptOpenedStage(info as never);
+
+    expect(notificationStore.toasts).toEqual([]);
+    expect(notificationStore.history).toEqual([]);
+  });
+
+  it("clears the notice channel when a stage loads", async () => {
+    notificationStore.push({ kind: "error", text: "from the previous stage" });
+    mockedInvoke.mockResolvedValueOnce(info);
+
+    await stageState.loadStage("/a.usda");
+
+    expect(notificationStore.history).toEqual([]);
   });
 
   it("does not let a stale selection repopulate details after a newer load", async () => {
@@ -529,6 +549,7 @@ describe("stageState", () => {
     expect(stageState.details).toBeNull();
     expect(stageState.status).toBe("idle");
     expect(stageState.error).toBeNull();
+    expect(notificationStore.history).toEqual([]);
   });
 
   it("clear invalidates an in-flight tree fetch", async () => {

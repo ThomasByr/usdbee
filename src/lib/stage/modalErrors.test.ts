@@ -1,90 +1,75 @@
+// The stage's messages become notices for the app-wide channel: composition
+// notices state a limit the open survived, composition errors and a failed open
+// are real failures. Texts pass through verbatim; nothing is reworded here.
 import { describe, expect, it } from "vitest";
-import { stageModalContent, type StageErrorInput } from "./modalErrors";
 
-const base: StageErrorInput = { status: "idle", error: null, compositionErrors: [] };
+import { stageNotices, type StageNoticeInput } from "./modalErrors";
 
-describe("stageModalContent", () => {
-  it("returns null when the stage is clean", () => {
-    expect(stageModalContent(base)).toBeNull();
-    expect(stageModalContent({ ...base, status: "ready" })).toBeNull();
-    expect(stageModalContent({ ...base, status: "loading" })).toBeNull();
-    expect(stageModalContent({ ...base, status: "ready", compositionNotices: [] })).toBeNull();
+const base: StageNoticeInput = { status: "idle", error: null, compositionErrors: [] };
+
+describe("stageNotices", () => {
+  it("reports nothing for a clean stage", () => {
+    expect(stageNotices(base)).toEqual([]);
+    expect(stageNotices({ ...base, status: "ready" })).toEqual([]);
+    expect(stageNotices({ ...base, status: "loading" })).toEqual([]);
+    expect(stageNotices({ ...base, status: "ready", compositionNotices: [] })).toEqual([]);
   });
 
-  it("returns one error line for a stage-open failure", () => {
-    expect(stageModalContent({ ...base, status: "error", error: "Invalid stage description" })).toEqual({
-      notices: [],
-      errors: ["Failed to open stage: Invalid stage description"],
-    });
+  it("reports a failed open as one error notice", () => {
+    expect(stageNotices({ ...base, status: "error", error: "Invalid stage description" })).toEqual([
+      {
+        kind: "error",
+        text: "Failed to open stage: Invalid stage description",
+        id: "stage:error:Failed to open stage: Invalid stage description",
+      },
+    ]);
   });
 
   it("prefers the open failure over composition messages", () => {
     expect(
-      stageModalContent({
+      stageNotices({
         status: "error",
         error: "boom",
         compositionErrors: ["some error"],
         compositionNotices: ["skipped"],
       }),
-    ).toEqual({ notices: [], errors: ["Failed to open stage: boom"] });
+    ).toEqual([
+      { kind: "error", text: "Failed to open stage: boom", id: "stage:error:Failed to open stage: boom" },
+    ]);
   });
 
-  it("keeps notices only, with no errors", () => {
-    const notices = ["4 files skipped (unsupported format): a.mdl, b.mdl"];
-    const content = stageModalContent({ ...base, status: "ready", compositionNotices: notices });
-    expect(content?.notices).toEqual(notices);
-    expect(content?.errors).toEqual([]);
+  it("reports composition notices as warnings", () => {
+    const text = "4 files skipped (unsupported format): a.mdl, b.mdl";
+    const content = stageNotices({ ...base, status: "ready", compositionNotices: [text] });
+
+    expect(content).toEqual([{ kind: "warning", text, id: `stage:warning:${text}` }]);
   });
 
-  it("passes composition error strings through verbatim, one per entry", () => {
+  it("reports composition errors as errors, verbatim and one per entry", () => {
     const errors = [
       "Error in </Assets/Leg>[0] while prim </Assets/Leg> — could not resolve reference @missing.usda@",
       "Warning in </Assets/Upper> — unknown variant config",
     ];
-    const content = stageModalContent({ ...base, status: "ready", compositionErrors: errors });
-    expect(content?.errors).toEqual(errors);
-    expect(content?.errors).toHaveLength(2);
-    expect(content?.notices).toEqual([]);
+    const content = stageNotices({ ...base, status: "ready", compositionErrors: errors });
+
+    expect(content).toEqual(errors.map((text) => ({ kind: "error", text, id: `stage:error:${text}` })));
   });
 
-  it("carries both lists side by side", () => {
-    const content = stageModalContent({
+  it("carries both lists side by side, notices first", () => {
+    const content = stageNotices({
       ...base,
       status: "ready",
       compositionErrors: ["real error"],
       compositionNotices: ["notice"],
     });
-    expect(content).toEqual({ notices: ["notice"], errors: ["real error"] });
-  });
 
-  it("appends the MaterialX line after the composition notices", () => {
-    const content = stageModalContent({
-      ...base,
-      status: "ready",
-      compositionNotices: ["4 files skipped (unsupported format): a.mdl, b.mdl"],
-      mtlxNotice: "2 MaterialX materials approximated (noise): M_King_B, M_Queen_W",
-    });
-    expect(content?.notices).toEqual([
-      "4 files skipped (unsupported format): a.mdl, b.mdl",
-      "2 MaterialX materials approximated (noise): M_King_B, M_Queen_W",
-    ]);
-  });
-
-  it("shows the MaterialX line on its own when nothing else was skipped", () => {
-    const content = stageModalContent({
-      ...base,
-      status: "ready",
-      mtlxNotice: "1 MaterialX material approximated (noise): M_Noise",
-    });
-    expect(content).toEqual({
-      notices: ["1 MaterialX material approximated (noise): M_Noise"],
-      errors: [],
-    });
-    expect(stageModalContent({ ...base, status: "ready", mtlxNotice: null })).toBeNull();
+    expect(content.map((notice) => notice.kind)).toEqual(["warning", "error"]);
+    expect(content.map((notice) => notice.text)).toEqual(["notice", "real error"]);
   });
 
   it("treats a missing notices field as empty (older backend)", () => {
-    const content = stageModalContent({ ...base, status: "ready", compositionErrors: ["boom"] });
-    expect(content).toEqual({ notices: [], errors: ["boom"] });
+    expect(stageNotices({ ...base, status: "ready", compositionErrors: ["boom"] })).toEqual([
+      { kind: "error", text: "boom", id: "stage:error:boom" },
+    ]);
   });
 });
