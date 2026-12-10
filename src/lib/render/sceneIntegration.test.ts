@@ -1699,6 +1699,30 @@ describe("material fidelity rebuild", () => {
     spy.mockRestore();
   });
 
+  it("rebuilds once when a flip lands while a load is in flight", async () => {
+    // The load may have resolved its materials before the flip, so the switch
+    // must land after it: exactly one rebuild, and not one racing the load.
+    const loaded = Promise.withResolvers<THREE.Group>();
+    const spy = vi.spyOn(renderState, "loadRenderScene").mockReturnValue(loaded.promise);
+    const kit = integrateKit();
+
+    const loading = loadRustScene(kit);
+    expect(spy).toHaveBeenCalledTimes(1);
+    renderState.status = "loading";
+    reloadMaterialsForFidelity(kit);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    renderState.status = "ready";
+    loaded.resolve(new THREE.Group());
+    await loading;
+
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    // The deferred rebuild is the only one: no third build follows it.
+    await vi.waitFor(() => expect(loadOrchestrator.loadingProgress).toBeNull());
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
   it("does nothing while a load is in flight, and nothing without a scene", () => {
     const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(null);
     const kit = integrateKit();

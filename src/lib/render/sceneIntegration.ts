@@ -208,6 +208,8 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
 
 export async function loadRustScene(viewer: RendererKit) {
   if (!viewer.scene) return;
+  // A flip from before this load is answered by the load's own resolution.
+  fidelityRebuildPending = false;
   resetLoadedScene(viewer);
   viewer.animationProgress = 0;
   // The backend stream ends at 45 %: the upper half is this build.
@@ -225,6 +227,13 @@ export async function loadRustScene(viewer: RendererKit) {
     }
   } finally {
     loadOrchestrator.loadingProgress = null;
+  }
+  // The load resolved its materials with the fidelity it read at the time: a
+  // flip made during it lands now, once, or the switch would do nothing until
+  // the next edit.
+  if (fidelityRebuildPending) {
+    fidelityRebuildPending = false;
+    reloadMaterialsForFidelity(viewer);
   }
 }
 
@@ -249,6 +258,10 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
   return true;
 }
 
+// A fidelity flip that lands while a load is in flight waits for it:
+// loadRustScene applies it when the load completes.
+let fidelityRebuildPending = false;
+
 // A fidelity change picks a different material builder, so the whole scene is
 // built again through the edit-refresh path: it re-reads the manifest and
 // resolves every material again. The generated sources stay in the resolver's
@@ -257,8 +270,13 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
 // framing would throw away the shot they were composing.
 export function reloadMaterialsForFidelity(viewer: RendererKit): void {
   // A load in flight resolves the materials after this point anyway: a second
-  // build here would only race it for the load generation.
-  if (!viewer.loadedGroup || renderState.status === "loading") return;
+  // build here would only race it for the load generation, so the flip is
+  // remembered and rebuilt once the load lands.
+  if (renderState.status === "loading") {
+    fidelityRebuildPending = true;
+    return;
+  }
+  if (!viewer.loadedGroup) return;
   // A pinned view (dev bridge) and a look-through USD camera own the camera
   // themselves; restoring a captured view over them would fight that owner.
   const view = viewer.pinnedCamera || viewer.activeCameraIndex >= 0 ? null : tabsState.readCamera();
