@@ -7,13 +7,47 @@
 // vitest's default node environment: the glue falls back to node's fs, and the
 // fixture test below reads a real document through it.
 
-// Only the members this frontend uses. Task 5 adds the traversal calls.
-export type MtlxNode = {
+// Only the members this frontend uses. Discovered against the v1.39.6 build:
+// inputs and outputs share the same port calls, and a nodegraph answers
+// getOutput for the output an input names.
+export type MtlxElement = {
   getName: () => string;
+  // Graph-qualified, e.g. "NG_KingBlack/mtlximage1". Identity is per wrapper,
+  // so this path is the only stable way to recognise a revisited element.
+  getNamePath: () => string;
+  getCategory: () => string;
+  // Null on the document.
+  getParent: () => MtlxElement | null;
+  // Matches direct children only: pass "NG_Inner" against a graph, or a slash
+  // path against the document.
+  getDescendant: (name: string) => MtlxElement | null;
 };
 
-export type MtlxDocument = {
+export type MtlxPort = MtlxElement & {
+  getType: () => string;
+  getNodeName: () => string;
+  getNodeGraphString: () => string;
+  getOutputString: () => string;
+  // Null when the named node or graph does not exist.
+  getConnectedNode: () => MtlxNode | null;
+  hasValue: () => boolean;
+  getValueString: () => string;
+  // Empty when the attribute is absent, so it is safe to compare directly.
+  getColorSpace: () => string;
+};
+
+export type MtlxNode = MtlxElement & {
+  getInputs: () => MtlxPort[];
+  getInput: (name: string) => MtlxPort | null;
+};
+
+export type MtlxGraph = MtlxElement & {
+  getOutput: (name: string) => MtlxPort | null;
+};
+
+export type MtlxDocument = MtlxGraph & {
   getNode: (name: string) => MtlxNode | null | undefined;
+  getMaterialNodes: () => MtlxNode[];
 };
 
 export type MtlxCoreModule = {

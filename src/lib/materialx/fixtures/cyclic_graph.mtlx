@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- mix_color feeds its own fg input: the walk must stop instead of
+       recursing until the stack dies. -->
+  <standard_surface name="SR_Cycle" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="mix_color" />
+  </standard_surface>
+  <mix name="mix_color" type="color3">
+    <input name="fg" type="color3" nodename="mix_color" />
+    <input name="bg" type="color3" value="0, 0, 0" />
+  </mix>
+  <surfacematerial name="M_Cycle" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_Cycle" />
+  </surfacematerial>
+</materialx>

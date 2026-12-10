@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- The surface input reaches NG_Outer's output, which names NG_Inner, which
+       sits inside NG_Outer: both hops and the scope are needed to find the
+       image. The unconnected image must not leak in. -->
+  <nodegraph name="NG_Outer">
+    <image name="unused_image" type="color3">
+      <input name="file" type="filename" value="tex/unused.png" />
+    </image>
+    <nodegraph name="NG_Inner">
+      <image name="inner_image" type="color3">
+        <input name="file" type="filename" value="tex/inner.png" colorspace="srgb_texture" />
+      </image>
+      <output name="inner_output" type="color3" nodename="inner_image" />
+    </nodegraph>
+    <output name="outer_color" type="color3" nodegraph="NG_Inner" output="inner_output" />
+  </nodegraph>
+  <open_pbr_surface name="SR_Nested" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_Outer" output="outer_color" />
+  </open_pbr_surface>
+  <surfacematerial name="M_Nested" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_Nested" />
+  </surfacematerial>
+</materialx>

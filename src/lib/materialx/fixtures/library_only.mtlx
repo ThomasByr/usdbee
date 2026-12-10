@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- A library document: nodegraphs only, no surfacematerial. -->
+  <nodegraph name="NG_Library">
+    <image name="library_image" type="color3">
+      <input name="file" type="filename" value="tex/library.png" />
+    </image>
+    <output name="library_output" type="color3" nodename="library_image" />
+  </nodegraph>
+</materialx>
