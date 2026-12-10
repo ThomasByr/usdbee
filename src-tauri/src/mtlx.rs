@@ -230,6 +230,11 @@ pub fn read_document(path: &str) -> Result<String, String> {
 /// The text of one MaterialX document. The stage id is checked only, so a
 /// stale frontend read after the stage closed fails like any stage-scoped
 /// command; no part of this read touches the stage owner.
+///
+/// The path is frontend-supplied on purpose: the Tauri asset protocol already
+/// serves every in-scope path to the local bundle, so confinement does not
+/// rest here. It lives in the frontend resolver (src/lib/materialx/resolve.ts),
+/// which passes only the paths this backend reported.
 #[tauri::command]
 pub async fn get_mtlx_document(
     stage_id: u64,
