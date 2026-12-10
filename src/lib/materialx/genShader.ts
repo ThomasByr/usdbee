@@ -192,6 +192,10 @@ export interface MtlxShaderBundle extends MtlxShaderSources {
 export const DIRECTIONAL_LIGHT_TYPE_ID = 1;
 const DIRECTIONAL_LIGHT_DEF = "ND_directional_light";
 
+// The rig carries one directional light, so the generated light array is one
+// entry wide. Part of what the generated source depends on.
+export const LIGHT_COUNT = 1;
+
 // Answers GLSL ES 3.0 for one material. three.js manages the #version
 // directive itself (glslVersion: GLSL3), so both sources drop it the way the
 // reference viewer does.
@@ -217,7 +221,7 @@ export async function generateEssl(
       throw new Error(`Material "${materialName}" has no surface shader`);
     }
 
-    gen.context.getOptions().hwMaxActiveLightSources = opts.lightCount ?? 1;
+    gen.context.getOptions().hwMaxActiveLightSources = opts.lightCount ?? LIGHT_COUNT;
     const lightDef = doc.getNodeDef(DIRECTIONAL_LIGHT_DEF);
     if (!lightDef) {
       throw new Error(`The standard libraries define no ${DIRECTIONAL_LIGHT_DEF}`);

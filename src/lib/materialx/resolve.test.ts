@@ -9,6 +9,19 @@ import { describe, expect, it, vi } from "vitest";
 import { applyMtlxResolution, clearMtlxCache } from "./resolve";
 import type { MaterialInfo } from "../stage/types";
 
+// Generation is the cost the shader cache removes, so the number of calls is the
+// observable: two loads of one document content must generate once.
+const genCalls = vi.hoisted(() => ({ names: [] as string[] }));
+
+vi.mock("./genShader", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./genShader")>();
+  const generateEssl: typeof actual.generateEssl = (...args) => {
+    genCalls.names.push(args[2]);
+    return actual.generateEssl(...args);
+  };
+  return { ...actual, generateEssl };
+});
+
 const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
 const GEN_URL = new URL("../../../static/materialx/JsMaterialXGenShader.js", import.meta.url).href;
 const KING = readFileSync(fileURLToPath(new URL("./fixtures/King_mat.mtlx", import.meta.url)), "utf8");
@@ -322,5 +335,38 @@ describe("applyMtlxResolution", () => {
 
     expect(fetchDocument).toHaveBeenCalledTimes(2);
     warn.mockRestore();
+  });
+
+  it("generates one material once for two loads of the same document", async () => {
+    const deps = { fetchDocument: async () => MIXED, coreUrl: CORE_URL, genUrl: GEN_URL };
+    const filePath = "/assets/shared/mixed.mtlx";
+    genCalls.names.length = 0;
+
+    const first = await applyMtlxResolution([info("M_Mixed", filePath)], deps);
+    // What the next scene load does: the parse goes, the generated sources stay.
+    clearMtlxCache();
+    const second = await applyMtlxResolution([info("M_Mixed", filePath)], deps);
+
+    expect(genCalls.names.filter((name) => name === "M_Mixed")).toHaveLength(1);
+    expect(first.resolved[0].mtlx_shader).toBeDefined();
+    expect(second.resolved[0].mtlx_shader).toEqual(first.resolved[0].mtlx_shader);
+    expect(second.resolved[0].mtlx_uniforms).toEqual(first.resolved[0].mtlx_uniforms);
+  });
+
+  it("regenerates after the document's text changes", async () => {
+    const filePath = "/assets/re-exported/mixed.mtlx";
+    let text = MIXED;
+    const deps = { fetchDocument: async () => text, coreUrl: CORE_URL, genUrl: GEN_URL };
+    genCalls.names.length = 0;
+
+    const before = await applyMtlxResolution([info("M_Mixed", filePath)], deps);
+    // Same path, new content, and the parse goes as it does at the next load: a
+    // cache keyed by the path alone would still serve the old source here.
+    text = MIXED.replaceAll("multiply", "add");
+    clearMtlxCache();
+    const after = await applyMtlxResolution([info("M_Mixed", filePath)], deps);
+
+    expect(genCalls.names.filter((name) => name === "M_Mixed")).toHaveLength(2);
+    expect(after.resolved[0].mtlx_shader?.fragment).not.toEqual(before.resolved[0].mtlx_shader?.fragment);
   });
 });

@@ -12,7 +12,13 @@ import type { MaterialInfo } from "../stage/types";
 import { classifyDocument, type MaterialFidelity } from "./classify";
 import { loadMtlxCore } from "./core";
 import { readDocument, type MtlxMaterial } from "./document";
-import { generateEssl, loadMtlxGenShader, MtlxUniformError, type MtlxShaderBundle } from "./genShader";
+import {
+  generateEssl,
+  LIGHT_COUNT,
+  loadMtlxGenShader,
+  MtlxUniformError,
+  type MtlxShaderBundle,
+} from "./genShader";
 import type { MtlxShaderSources, MtlxShaderUniforms } from "./shaderMaterial";
 import { mapToPreviewSurface } from "./surfaceMapping";
 
@@ -79,9 +85,14 @@ function readMaterials(filePath: string, deps: MtlxResolverDeps): Promise<MtlxDo
   return document;
 }
 
-// One generation per material between two loads: a node refresh rebuilds a few
-// materials through the same resolver, and each generation costs ~85 ms.
+// One generation per document content and material, kept across loads: the
+// generated source depends on the document text, the material name and the light
+// set the generator binds, and one generation costs ~85 ms. A scene of 15
+// materials pays that once per session, not once per load.
 const shaders = new Map<string, Promise<MtlxShaderBundle>>();
+
+// Oldest first when full: an entry is two GLSL strings plus the uniform values.
+const SHADER_CACHE_LIMIT = 64;
 
 function generatedShader(
   deps: MtlxResolverDeps,
@@ -89,23 +100,50 @@ function generatedShader(
   document: MtlxDocument,
   name: string,
 ): Promise<MtlxShaderBundle> {
-  const key = `${filePath}\0${name}`;
+  const key = shaderKey(deps, filePath, document.text, name);
   let shader = shaders.get(key);
   if (!shader) {
     shader = loadMtlxGenShader(deps.genUrl).then((gen) =>
-      generateEssl(gen, document.text, name, { baseDir: documentDir(filePath) }),
+      generateEssl(gen, document.text, name, {
+        baseDir: documentDir(filePath),
+        lightCount: LIGHT_COUNT,
+      }),
     );
     shader.catch(() => shaders.delete(key));
     shaders.set(key, shader);
+    if (shaders.size > SHADER_CACHE_LIMIT) {
+      const oldest = shaders.keys().next().value;
+      if (oldest !== undefined) shaders.delete(oldest);
+    }
   }
   return shader;
 }
 
-// Called at the start of every scene load, beside the texture cache: a
-// document edited on disk must not keep the first parse for the session.
+// Everything the generated source depends on. The text's identity is why a
+// re-exported document generates again instead of serving the old shader: the
+// load re-reads the file, so new content answers a key no entry holds.
+function shaderKey(deps: MtlxResolverDeps, filePath: string, text: string, name: string): string {
+  return [filePath, contentId(text), name, LIGHT_COUNT, deps.genUrl ?? "default"].join("\0");
+}
+
+const FNV_OFFSET_BASIS = 0x811c9dc5;
+const FNV_PRIME = 0x01000193;
+
+// FNV-1a costs microseconds on a 10 KB document against the generation it
+// guards. The length rides along, so two texts must also agree on size; a
+// collision within that pair would serve the older source for the same path.
+function contentId(text: string): string {
+  let hash = FNV_OFFSET_BASIS;
+  for (let index = 0; index < text.length; index++) {
+    hash = Math.imul(hash ^ text.charCodeAt(index), FNV_PRIME);
+  }
+  return `${text.length}:${(hash >>> 0).toString(16)}`;
+}
+
+// The parse follows the load, so a document edited on disk is read again. The
+// generated sources do not: their key carries the text's identity.
 export function clearMtlxCache(): void {
   documents.clear();
-  shaders.clear();
 }
 
 export async function applyMtlxResolution(
