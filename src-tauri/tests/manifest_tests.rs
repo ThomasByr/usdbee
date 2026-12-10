@@ -47,6 +47,13 @@ fn manifest() -> Vec<RenderNode> {
     serialize_render_manifest(&stage, None).expect("manifest should serialize")
 }
 
+/// The MaterialX arc cannot compose (no `.mtlx` layer format), so this fixture
+/// legitimately reports a composition error: open it without that assertion.
+fn mtlx_manifest() -> Vec<RenderNode> {
+    let (stage, _) = open_stage(&fixture("mtlx/bound.usda")).expect("stage should open");
+    serialize_render_manifest(&stage, None).expect("manifest should serialize")
+}
+
 fn find<'a>(nodes: &'a [RenderNode], path: &str) -> Option<&'a RenderNode> {
     nodes
         .iter()
@@ -143,6 +150,29 @@ fn manifest_visits_default_purpose_below_excluded_parent() {
     assert_absent(&nodes, "/World/ProxyParent");
     let child = expect(&nodes, "/World/ProxyParent/DefaultChild");
     assert!(child.has_geometry);
+}
+
+#[test]
+fn manifest_reports_an_mtlx_binding_target() {
+    let nodes = mtlx_manifest();
+
+    let mesh = expect(&nodes, "/World/Mesh");
+    assert_eq!(
+        mesh.material.as_deref(),
+        Some("/World/Looks/mtlx/M_King_B"),
+        "a MaterialX target never composes, but the binding still names it"
+    );
+}
+
+#[test]
+fn manifest_keeps_none_for_an_unresolvable_binding() {
+    let nodes = mtlx_manifest();
+
+    assert_eq!(
+        expect(&nodes, "/World/Unbound").material,
+        None,
+        "a target outside a MaterialX arc stays unresolvable"
+    );
 }
 
 #[test]

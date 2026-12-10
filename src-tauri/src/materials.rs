@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use openusd::ar::UdimPath;
 use openusd::gf;
 use openusd::sdf;
-use openusd::usd::{Prim, SchemaBase, Stage};
+use openusd::usd::{SchemaBase, Stage};
 use openusd::vt::Value;
 use openusd_schemas::shade::nodes::{PreviewSurface as UsdPreviewSurface, Transform2d, UVTexture};
 use openusd_schemas::shade::{
@@ -220,7 +220,16 @@ pub fn material_info_memoized(
         sdf::try_into_path(path).map_err(|e| format!("invalid prim path '{}': {}", path, e))?;
     let prim = stage.prim(prim_path).map_err(err)?;
     if !prim.is_valid().map_err(err)? {
-        return Err(format!("prim not found: {}", path));
+        // A MaterialX binding target never composes (no `.mtlx` layer format),
+        // yet the frontend asks for it by the path it holds. The arc above it
+        // names the document, so answer from there instead of failing.
+        let Some(mtlx_source) = mtlx::source_for(stage, path) else {
+            return Err(format!("prim not found: {}", path));
+        };
+        return Ok(unbound(
+            prim.path().name().unwrap_or_default(),
+            Some(mtlx_source),
+        ));
     }
 
     if let Some(material) = Material::from_prim(prim.clone()).map_err(err)? {
@@ -253,14 +262,14 @@ pub fn material_info_memoized(
             .ok()
             .and_then(|targets| targets.first().cloned())
             .and_then(|target| mtlx::source_for(stage, target.as_str()));
-        return Ok(unbound(&prim, mtlx_source));
+        return Ok(unbound(prim.path().name().unwrap_or_default(), mtlx_source));
     };
     serialize_material(&material, udim_memo)
 }
 
-fn unbound(prim: &Prim, mtlx_source: Option<MtlxSource>) -> MaterialInfo {
+fn unbound(name: &str, mtlx_source: Option<MtlxSource>) -> MaterialInfo {
     MaterialInfo {
-        name: prim.path().name().unwrap_or_default().to_string(),
+        name: name.to_string(),
         surface: None,
         displacement: None,
         has_volume: false,
@@ -797,8 +806,49 @@ fn color_payload(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::stage::open_stage;
     use openusd_schemas::shade::NodeGraph;
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/mtlx")
+            .join(name)
+    }
+
+    /// A MaterialX binding target is never composed (the crate has no `.mtlx`
+    /// layer format), so the frontend asks for the material by the binding
+    /// path it holds: that path must answer, not error.
+    #[test]
+    fn dangling_mtlx_binding_answers_from_the_binding_path() {
+        let (stage, _) = open_stage(&fixture("bound.usda")).expect("stage opens");
+        let info = material_info(&stage, "/World/Looks/mtlx/M_King_B")
+            .expect("the dangling target answers from its binding path");
+        assert_eq!(info.name, "M_King_B");
+        assert_eq!(info.surface, None, "nothing is parsed from the document");
+        let source = info.mtlx_source.expect("the arc names the document");
+        assert_eq!(source.material_name, "M_King_B");
+        assert!(
+            source.file_path.ends_with("King_mat.mtlx"),
+            "resolved to the document itself: {}",
+            source.file_path
+        );
+    }
+
+    /// The rescue is only for a MaterialX arc: an absent prim that no ancestor
+    /// arc names still answers the not-found error.
+    #[test]
+    fn binding_to_an_absent_non_mtlx_prim_still_errors() {
+        let (stage, _) = open_stage(&fixture("bound.usda")).expect("stage opens");
+        let error = material_info(&stage, "/World/Looks/Missing")
+            .expect_err("an absent prim outside a MaterialX arc is still an error");
+        assert!(
+            error.contains("prim not found"),
+            "unexpected error: {error}"
+        );
+    }
 
     /// The concrete spelling a UDIM set can also be authored as: a
     /// dot-separated 4-digit run in range becomes the token, and anything else

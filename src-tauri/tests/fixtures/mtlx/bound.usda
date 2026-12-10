@@ -13,6 +13,13 @@ def Xform "World"
         rel material:binding = </World/Looks/mtlx/M_King_B>
     }
 
+    # The same dangling shape with no MaterialX arc above the target: the
+    # binding stays unresolvable.
+    def Mesh "Unbound"
+    {
+        rel material:binding = </World/Looks/Missing>
+    }
+
     def Scope "Looks"
     {
         def Scope "mtlx" (

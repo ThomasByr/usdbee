@@ -3539,9 +3539,12 @@ fn direct_material(stage: &Stage, prim: &openusd::usd::Prim) -> Option<String> {
         let material = stage
             .prim(path)
             .map_err(|error| format!("invalid material path '{}': {}", path, error))?;
-        if !material.is_valid().map_err(stage_err)?
-            || Material::from_prim(material).map_err(stage_err)?.is_none()
-        {
+        if !material.is_valid().map_err(stage_err)? {
+            // A MaterialX target never composes (no `.mtlx` layer format). The
+            // arc above it still names the document, so the binding stands.
+            return Ok(crate::mtlx::source_for(stage, path.as_str()).map(|_| path.to_string()));
+        }
+        if Material::from_prim(material).map_err(stage_err)?.is_none() {
             return Ok(None);
         }
         Ok(Some(path.to_string()))
