@@ -1,0 +1,108 @@
+// Draws one MaterialX document material with the ESSL materialx/genShader.ts
+// produces. The reference viewer's shape: three.js writes the #version
+// directive itself (glslVersion GLSL3), so both sources arrive without it, and
+// none of three's shader chunks are available — the generated code declares its
+// own attributes, matrices and image samplers, and this builder supplies them.
+
+import * as THREE from "three";
+import type { MaterialTextureLoader } from "../render/materialConverter";
+
+export interface MtlxShaderSources {
+  vertex: string;
+  fragment: string;
+}
+
+// A value the generated ESSL declares: a scalar, a vector or matrix as an
+// array, or a texture FILE PATH, which is loaded through the injected loader.
+export type MtlxUniformValue = number | readonly number[] | string;
+
+export type MtlxShaderUniforms = Record<string, MtlxUniformValue>;
+
+// The generated vertex template names the mesh attributes itself.
+const ATTRIBUTE_BINDINGS: Record<string, string> = {
+  i_position: "position",
+  i_normal: "normal",
+  i_texcoord_0: "uv",
+  i_tangent: "tangent",
+};
+
+// MaterialX's vertex template writes `texcoord_0 = i_texcoord_0;` once per UV
+// set. The image origin is bottom-left there and top-down in a loaded image, so
+// the flip belongs where the value enters the shader.
+const TEXCOORD_ENTRY = /^(\s*)(\w+) = (i_texcoord_\d+);$/gm;
+
+// Drawn until a texture decodes, and instead of one that fails: a sampler the
+// shader declares is never left unbound.
+const PLACEHOLDER = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+PLACEHOLDER.needsUpdate = true;
+
+export function buildMtlxShaderMaterial(
+  sources: MtlxShaderSources,
+  uniforms: MtlxShaderUniforms,
+  loadTexture: MaterialTextureLoader,
+): THREE.RawShaderMaterial {
+  const material = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: bindAttributes(flipTexcoords(sources.vertex)),
+    fragmentShader: sources.fragment,
+    uniforms: { ...cameraUniforms(), ...valueUniforms(uniforms, loadTexture) },
+  });
+  // The generated template names its matrices itself, so three's automatic
+  // camera uniforms never reach it: this is the one place they are written.
+  material.onBeforeRender = (_renderer, _scene, camera, _geometry, object) => {
+    const values = material.uniforms;
+    values.u_worldMatrix.value.copy(object.matrixWorld);
+    values.u_worldInverseTransposeMatrix.value.copy(object.matrixWorld).invert().transpose();
+    values.u_viewProjectionMatrix.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    camera.getWorldPosition(values.u_viewPosition.value);
+  };
+  return material;
+}
+
+// The world and camera matrices the generated vertex template multiplies by.
+// Every generated ESSL declares them in its private uniform block.
+function cameraUniforms(): Record<string, THREE.IUniform> {
+  return {
+    u_worldMatrix: { value: new THREE.Matrix4() },
+    u_worldInverseTransposeMatrix: { value: new THREE.Matrix4() },
+    u_viewProjectionMatrix: { value: new THREE.Matrix4() },
+    u_viewPosition: { value: new THREE.Vector3() },
+  };
+}
+
+function flipTexcoords(vertex: string): string {
+  return vertex.replace(TEXCOORD_ENTRY, "$1$2 = vec2($3.x, 1.0 - $3.y);");
+}
+
+function bindAttributes(vertex: string): string {
+  let source = vertex;
+  for (const [generated, bound] of Object.entries(ATTRIBUTE_BINDINGS)) {
+    source = source.replace(new RegExp(`\\b${generated}\\b`, "g"), bound);
+  }
+  return source;
+}
+
+function valueUniforms(
+  uniforms: MtlxShaderUniforms,
+  loadTexture: MaterialTextureLoader,
+): Record<string, THREE.IUniform> {
+  const values: Record<string, THREE.IUniform> = {};
+  for (const [name, value] of Object.entries(uniforms)) {
+    if (typeof value !== "string") {
+      values[name] = { value };
+      continue;
+    }
+    const uniform: THREE.IUniform = { value: PLACEHOLDER };
+    values[name] = uniform;
+    loadTexture(value, () => {})
+      .then((texture) => {
+        // The generated code decodes sRGB itself (NG_srgb_texture_to_lin_rec709),
+        // so three must not decode the upload as well.
+        texture.colorSpace = THREE.NoColorSpace;
+        uniform.value = texture;
+      })
+      // Fail-soft per texture, as on the channel path: the placeholder stays.
+      .catch(() => {});
+  }
+  return values;
+}

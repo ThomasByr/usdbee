@@ -4,17 +4,24 @@
 // consumes. Fail-soft: a document that cannot be read or parsed leaves the
 // backend's answer (gray) in place and is warned once per file.
 //
-// The channel path is the only renderer here; the fidelity setting and the
-// generated path arrive later, so the classifier runs in "channels".
+// The channel path is the default renderer. A document that draws something the
+// channels cannot express also answers its generated ESSL sources, and the
+// scene builder draws that instead (materialx/shaderMaterial.ts).
 
 import type { MaterialInfo } from "../stage/types";
-import { classifyDocument } from "./classify";
+import { classifyDocument, type MaterialFidelity } from "./classify";
 import { loadMtlxCore } from "./core";
 import { readDocument, type MtlxMaterial } from "./document";
+import { generateEssl, loadMtlxGenShader } from "./genShader";
+import type { MtlxShaderSources } from "./shaderMaterial";
 import { mapToPreviewSurface } from "./surfaceMapping";
 
+// The effective fidelity: the user-facing setting is Task 10's, so until it
+// lands this constant is the one place the choice is made.
+const FIDELITY: MaterialFidelity = "auto";
+
 export interface MtlxResolution {
-  resolved: MaterialInfo[];
+  resolved: ResolvedMaterial[];
   // One entry per material that lost a node type or an input, for the notice.
   ignored: { material: string; ignored: string[] }[];
   // The documents that could not be read or parsed, by basename, for the
@@ -22,39 +29,74 @@ export interface MtlxResolution {
   failed: string[];
 }
 
+export type ResolvedMaterial = MaterialInfo & {
+  // Present when the channel path cannot draw the material: the scene builder
+  // then builds a RawShaderMaterial from these sources.
+  mtlx_shader?: MtlxShaderSources;
+};
+
 export interface MtlxResolverDeps {
   // The document text for a file path (wired to get_mtlx_document).
   fetchDocument: (filePath: string) => Promise<string>;
   // The vendored bindings are served from /materialx/ in the app; a test
   // passes a file URL of the same pair, like core.test.ts does.
   coreUrl?: string;
+  // Same rule for the generator's three files.
+  genUrl?: string;
 }
 
 // One read and parse per document path. The promise is cached so two materials
 // of one file share both; a rejection is evicted so one transient failure does
 // not poison every later load (the rule core.ts follows).
-const documents = new Map<string, Promise<MtlxMaterial[]>>();
+const documents = new Map<string, Promise<MtlxDocument>>();
 
-function readMaterials(filePath: string, deps: MtlxResolverDeps): Promise<MtlxMaterial[]> {
-  let materials = documents.get(filePath);
-  if (!materials) {
+// The text stays beside the parse: the generator parses it again.
+interface MtlxDocument {
+  text: string;
+  materials: MtlxMaterial[];
+}
+
+function readMaterials(filePath: string, deps: MtlxResolverDeps): Promise<MtlxDocument> {
+  let document = documents.get(filePath);
+  if (!document) {
     const baseDir = documentDir(filePath);
-    materials = Promise.all([deps.fetchDocument(filePath), loadMtlxCore(deps.coreUrl)])
-      .then(([text, core]) => readDocument(core, text, baseDir))
+    document = Promise.all([deps.fetchDocument(filePath), loadMtlxCore(deps.coreUrl)])
+      .then(async ([text, core]) => ({ text, materials: await readDocument(core, text, baseDir) }))
       .catch((error: unknown) => {
         documents.delete(filePath);
         console.warn(`usdbee: cannot read MaterialX document ${filePath}:`, error);
         throw error;
       });
-    documents.set(filePath, materials);
+    documents.set(filePath, document);
   }
-  return materials;
+  return document;
+}
+
+// One generation per material between two loads: a node refresh rebuilds a few
+// materials through the same resolver, and each generation costs ~85 ms.
+const shaders = new Map<string, Promise<MtlxShaderSources>>();
+
+function generatedShader(
+  deps: MtlxResolverDeps,
+  filePath: string,
+  document: MtlxDocument,
+  name: string,
+): Promise<MtlxShaderSources> {
+  const key = `${filePath}\0${name}`;
+  let shader = shaders.get(key);
+  if (!shader) {
+    shader = loadMtlxGenShader(deps.genUrl).then((gen) => generateEssl(gen, document.text, name));
+    shader.catch(() => shaders.delete(key));
+    shaders.set(key, shader);
+  }
+  return shader;
 }
 
 // Called at the start of every scene load, beside the texture cache: a
 // document edited on disk must not keep the first parse for the session.
 export function clearMtlxCache(): void {
   documents.clear();
+  shaders.clear();
 }
 
 export async function applyMtlxResolution(
@@ -70,9 +112,9 @@ export async function applyMtlxResolution(
   }
 
   const ignored = new Map<string, { material: string; names: Set<string> }>();
-  const resolved: MaterialInfo[] = [];
+  const resolved: ResolvedMaterial[] = [];
   for (const info of infos) {
-    resolved.push(await resolveInfo(info, session.materialsFor, ignored));
+    resolved.push(await resolveInfo(info, session.materialsFor, ignored, deps));
   }
   return {
     resolved,
@@ -86,13 +128,13 @@ export async function applyMtlxResolution(
 // One binding, outside a load: the appearance popover asks about the prim under
 // the pointer. Same document cache as the load, so a document the build parsed
 // is not parsed again.
-export async function resolveOne(info: MaterialInfo, deps: MtlxResolverDeps): Promise<MaterialInfo> {
+export async function resolveOne(info: MaterialInfo, deps: MtlxResolverDeps): Promise<ResolvedMaterial> {
   const session = readSession(deps);
-  return resolveInfo(info, session.materialsFor, new Map());
+  return resolveInfo(info, session.materialsFor, new Map(), deps);
 }
 
 interface ReadSession {
-  materialsFor: (filePath: string) => Promise<MtlxMaterial[] | null>;
+  materialsFor: (filePath: string) => Promise<MtlxDocument | null>;
   failed: Set<string>;
 }
 
@@ -100,38 +142,41 @@ interface ReadSession {
 // the same document twice, not even after its first read failed.
 function readSession(deps: MtlxResolverDeps): ReadSession {
   const failed = new Set<string>();
-  const perFile = new Map<string, Promise<MtlxMaterial[] | null>>();
-  const materialsFor = (filePath: string): Promise<MtlxMaterial[] | null> => {
-    let materials = perFile.get(filePath);
-    if (!materials) {
-      materials = readMaterials(filePath, deps).catch(() => {
+  const perFile = new Map<string, Promise<MtlxDocument | null>>();
+  const materialsFor = (filePath: string): Promise<MtlxDocument | null> => {
+    let document = perFile.get(filePath);
+    if (!document) {
+      document = readMaterials(filePath, deps).catch(() => {
         failed.add(basename(filePath)); // warned already
         return null;
       });
-      perFile.set(filePath, materials);
+      perFile.set(filePath, document);
     }
-    return materials;
+    return document;
   };
   return { materialsFor, failed };
 }
 
 async function resolveInfo(
   info: MaterialInfo,
-  materialsFor: (filePath: string) => Promise<MtlxMaterial[] | null>,
+  materialsFor: (filePath: string) => Promise<MtlxDocument | null>,
   ignored: Map<string, { material: string; names: Set<string> }>,
-): Promise<MaterialInfo> {
+  deps: MtlxResolverDeps,
+): Promise<ResolvedMaterial> {
   const source = info.mtlx_source;
   if (!source) return info;
 
-  const materials = await materialsFor(source.file_path);
-  if (!materials) return info; // unreadable document: keep the gray material
-  const material = materials.find((candidate) => candidate.name === source.material_name);
+  const document = await materialsFor(source.file_path);
+  if (!document) return info; // unreadable document: keep the gray material
+  const material = document.materials.find((candidate) => candidate.name === source.material_name);
   if (!material) {
     console.warn(`usdbee: ${source.file_path} has no material ${source.material_name}`);
     return info;
   }
 
   const mapping = mapToPreviewSurface(material, documentDir(source.file_path));
+  // The notice speaks about the channel path, so it lists what the channels
+  // lose even where a generated shader draws the material exactly.
   const unrepresented = new Set([...classifyDocument(material, "channels").ignored, ...mapping.ignored]);
   if (unrepresented.size > 0) {
     // Two documents can spell the same material name; the path keeps their
@@ -146,7 +191,24 @@ async function resolveInfo(
   // to that material. The document names the material it draws (the backend
   // answered the prim's own name); a document that maps no channel keeps the
   // backend's surface (null, so gray) instead of blanking an authored one.
-  return { ...info, name: material.name, surface: mapping.surface ?? info.surface };
+  const resolved: ResolvedMaterial = {
+    ...info,
+    name: material.name,
+    surface: mapping.surface ?? info.surface,
+  };
+  if (!classifyDocument(material, FIDELITY).useGenerated) return resolved;
+
+  try {
+    return {
+      ...resolved,
+      mtlx_shader: await generatedShader(deps, source.file_path, document, material.name),
+    };
+  } catch (error) {
+    // Fail-soft: a document the generator cannot draw keeps the channel
+    // approximation instead of failing the load.
+    console.warn(`usdbee: cannot generate a shader for ${material.name}:`, error);
+    return resolved;
+  }
 }
 
 function basename(filePath: string): string {

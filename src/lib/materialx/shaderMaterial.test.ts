@@ -1,0 +1,144 @@
+// The generated ESSL is MaterialX's own template, not three's: it names its
+// attributes and matrices itself, writes the texture coordinates unflipped and
+// samples images raw. The material has to bridge all three. The stub sources
+// below keep the shape the real generator answers (the King inventory is in
+// task-12-report.md), so this file stays out of the wasm runtime.
+
+import { describe, expect, it, vi } from "vitest";
+import * as THREE from "three";
+import { buildMtlxShaderMaterial } from "./shaderMaterial";
+
+const VERTEX = `precision highp float;
+
+uniform mat4 u_worldMatrix;
+uniform mat4 u_viewProjectionMatrix;
+uniform mat4 u_worldInverseTransposeMatrix;
+
+in vec3 i_position;
+in vec2 i_texcoord_0;
+in vec3 i_normal;
+in vec3 i_tangent;
+
+out vec2 texcoord_0;
+out vec3 normalWorld;
+
+void main()
+{
+    vec4 hPositionWorld = u_worldMatrix * vec4(i_position, 1.0);
+    gl_Position = u_viewProjectionMatrix * hPositionWorld;
+    texcoord_0 = i_texcoord_0;
+    normalWorld = u_worldInverseTransposeMatrix[0].xyz * i_normal;
+}
+`;
+
+const FRAGMENT = `precision highp float;
+
+uniform sampler2D mtlximage1_file;
+uniform float base;
+
+layout(location = 0) out vec4 outColor;
+
+void main()
+{
+    outColor = vec4(1.0);
+}
+`;
+
+const SOURCES = { vertex: VERTEX, fragment: FRAGMENT };
+
+// Textures attach on a promise chain; one macrotask flushes it.
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+const loadNothing: Parameters<typeof buildMtlxShaderMaterial>[2] = async () => new THREE.Texture();
+
+describe("buildMtlxShaderMaterial", () => {
+  it("shader_material_uses_glsl3_and_flips_uv", () => {
+    const material = buildMtlxShaderMaterial(SOURCES, {}, loadNothing);
+
+    expect(material).toBeInstanceOf(THREE.RawShaderMaterial);
+    expect(material.glslVersion).toBe(THREE.GLSL3);
+    expect(material.fragmentShader).toBe(FRAGMENT);
+
+    // MaterialX writes `texcoord_0 = i_texcoord_0;` and puts the image origin
+    // bottom-left; three uploads images top-down.
+    expect(material.vertexShader).toContain("texcoord_0 = vec2(uv.x, 1.0 - uv.y);");
+    expect(material.vertexShader).not.toMatch(/texcoord_0 = (?!vec2)/);
+
+    // three.js binds geometry attributes by name, and the generated template
+    // uses MaterialX's names.
+    expect(material.vertexShader).toContain("in vec3 position;");
+    expect(material.vertexShader).toContain("in vec2 uv;");
+    expect(material.vertexShader).toContain("in vec3 normal;");
+    expect(material.vertexShader).toContain("in vec3 tangent;");
+    expect(material.vertexShader).not.toMatch(/\bi_(position|normal|texcoord_0|tangent)\b/);
+  });
+
+  it("filename_uniforms_load_through_the_injected_loader", async () => {
+    const texture = new THREE.Texture();
+    const loadTexture = vi.fn(async () => texture);
+
+    const material = buildMtlxShaderMaterial(
+      SOURCES,
+      { mtlximage1_file: "/assets/king/base_color.png", base: 1 },
+      loadTexture,
+    );
+
+    // A path is a texture, a number is a value: only the path is fetched.
+    expect(loadTexture).toHaveBeenCalledTimes(1);
+    expect(loadTexture).toHaveBeenCalledWith("/assets/king/base_color.png", expect.any(Function));
+    expect(material.uniforms.base.value).toBe(1);
+    // A placeholder draws until the decode lands, so the shader never samples
+    // an unbound sampler.
+    expect(material.uniforms.mtlximage1_file.value).toBeInstanceOf(THREE.Texture);
+
+    await flush();
+
+    expect(material.uniforms.mtlximage1_file.value).toBe(texture);
+    // The generated code decodes sRGB itself, so three must not decode again.
+    expect(texture.colorSpace).toBe(THREE.NoColorSpace);
+  });
+
+  it("keeps_the_placeholder_when_a_texture_fails", async () => {
+    const loadTexture = vi.fn(async () => {
+      throw new Error("missing image");
+    });
+    const material = buildMtlxShaderMaterial(SOURCES, { mtlximage1_file: "/nope.png" }, loadTexture);
+    const placeholder = material.uniforms.mtlximage1_file.value;
+
+    await flush();
+
+    expect(material.uniforms.mtlximage1_file.value).toBe(placeholder);
+  });
+
+  it("matrices_follow_the_object_and_the_camera", () => {
+    const material = buildMtlxShaderMaterial(SOURCES, {}, loadNothing);
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    camera.position.set(1, 2, 3);
+    camera.updateMatrixWorld(true);
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+    const object = new THREE.Object3D();
+    object.position.set(4, 5, 6);
+    object.scale.set(2, 2, 2);
+    object.updateMatrixWorld(true);
+
+    material.onBeforeRender(
+      null as unknown as THREE.WebGLRenderer,
+      null as unknown as THREE.Scene,
+      camera,
+      new THREE.BufferGeometry(),
+      object,
+      null as unknown as THREE.Group,
+    );
+
+    expect(material.uniforms.u_worldMatrix.value.elements).toEqual(object.matrixWorld.elements);
+    expect(material.uniforms.u_worldInverseTransposeMatrix.value.elements).toEqual(
+      object.matrixWorld.clone().invert().transpose().elements,
+    );
+    expect(material.uniforms.u_viewProjectionMatrix.value.elements).toEqual(
+      new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements,
+    );
+    // Materials can be shared between objects, so the camera-side values are
+    // re-read every draw.
+    expect(material.uniforms.u_viewPosition.value.toArray()).toEqual([1, 2, 3]);
+  });
+});

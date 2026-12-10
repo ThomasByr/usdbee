@@ -3,6 +3,8 @@
 // instance matrices, visibility flags are honored, and fetch failures fail
 // soft (fallback material; mesh skipped, node kept, scene returned).
 
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import {
@@ -13,7 +15,30 @@ import {
   toBufferGeometry,
 } from "./sceneBuilder";
 import * as materialConverter from "./materialConverter";
+import { applyMtlxResolution } from "../materialx/resolve";
 import type { MaterialInfo, PreviewSurface, RenderNode } from "../stage/types";
+
+const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
+const KING = readFileSync(
+  fileURLToPath(new URL("../materialx/fixtures/King_mat.mtlx", import.meta.url)),
+  "utf8",
+);
+
+// The generated vertex source, narrowed to the parts the builder bridges.
+const GENERATED_VERTEX = `precision highp float;
+in vec3 i_position;
+in vec2 i_texcoord_0;
+out vec2 texcoord_0;
+void main() {
+    texcoord_0 = i_texcoord_0;
+}
+`;
+const GENERATED_FRAGMENT = `precision highp float;
+layout(location = 0) out vec4 outColor;
+void main() {
+    outColor = vec4(1.0);
+}
+`;
 
 // A valid packed geometry payload for one triangle (layout: geometryDecoder).
 // `y` parameterizes the third vertex's height so tests can tell payloads apart.
@@ -814,6 +839,69 @@ describe("buildScene", () => {
 
     // No MTLX source: no call, no parse.
     expect(resolveMtlx).not.toHaveBeenCalled();
+  });
+
+  it("uses_a_generated_shader_material_when_the_resolution_answers_one", async () => {
+    const manifest = [
+      node({
+        path: "/World",
+        children: [
+          node({
+            path: "/World/King",
+            name: "King",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/World/Looks/King",
+          }),
+        ],
+      }),
+    ];
+    const getMaterialBatch = vi.fn(async () => [mtlxInfo("M_King_B")]);
+    // The resolver owns the document and the generator: it answers the ESSL
+    // beside the info when the channel path cannot draw the material.
+    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
+      resolved: infos.map((info) => ({
+        ...info,
+        mtlx_shader: { vertex: GENERATED_VERTEX, fragment: GENERATED_FRAGMENT },
+      })),
+      ignored: [],
+      failed: [],
+    }));
+    const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
+
+    const mesh = group.getObjectByName("/World/King")!.children[0] as THREE.Mesh;
+    const material = mesh.material as THREE.RawShaderMaterial;
+    expect(material).toBeInstanceOf(THREE.RawShaderMaterial);
+    expect(material.glslVersion).toBe(THREE.GLSL3);
+    expect(material.vertexShader).toContain("1.0 - uv.y");
+    disposeScene(group);
+  });
+
+  it("auto_mode_still_uses_channels_for_the_chess_document", async () => {
+    // The real resolver and classifier, not a mock: the chess document maps
+    // onto the four channels, so auto fidelity must not escalate it.
+    const manifest = [
+      node({
+        path: "/World",
+        children: [
+          node({
+            path: "/World/King",
+            name: "King",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/World/Looks/King",
+          }),
+        ],
+      }),
+    ];
+    const getMaterialBatch = vi.fn(async () => [mtlxInfo("M_King_B")]);
+    const resolveMtlx = (infos: MaterialInfo[]) =>
+      applyMtlxResolution(infos, { fetchDocument: async () => KING, coreUrl: CORE_URL });
+    const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
+
+    const mesh = group.getObjectByName("/World/King")!.children[0] as THREE.Mesh;
+    expect(mesh.material).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    disposeScene(group);
   });
 
   it("skips the material lookup entirely for unbound prims", async () => {

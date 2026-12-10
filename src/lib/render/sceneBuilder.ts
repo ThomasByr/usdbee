@@ -9,7 +9,8 @@
 // Object3D so selection and branch toggles still find it.
 import * as THREE from "three";
 import type { MaterialInfo, RenderNode } from "../stage/types";
-import type { MtlxResolution } from "../materialx/resolve";
+import type { MtlxResolution, ResolvedMaterial } from "../materialx/resolve";
+import { buildMtlxShaderMaterial } from "../materialx/shaderMaterial";
 import { decodeGeometry, type DecodedGeometry } from "./geometryDecoder";
 import { convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 
@@ -74,7 +75,7 @@ type PrefetchedGeometry = Map<string, ArrayBuffer | Uint8Array | null>;
 // The material twin, keyed by `material:binding` target instead of prim: one
 // slot serves every prim bound to that material, and null marks a slot that
 // failed (the per-binding fetch runs instead).
-type PrefetchedMaterials = Map<string, MaterialInfo | null>;
+type PrefetchedMaterials = Map<string, ResolvedMaterial | null>;
 
 // USD row-major row-vector matrices and three.js column-major column-vector
 // matrices store the same 16 numbers in the same order (translation at
@@ -298,11 +299,11 @@ async function fetchMaterial(
   fetchers: SceneFetchers,
   dependencies: FallbackDependencies,
   prefetched: PrefetchedMaterials = new Map(),
-): Promise<THREE.MeshPhysicalMaterial> {
+): Promise<THREE.MeshPhysicalMaterial | THREE.RawShaderMaterial> {
   // An unbound prim needs no round trip: the backend answers exactly this
   // surface-less fallback for it.
   const binding = node.material;
-  let info: MaterialInfo | null = null;
+  let info: ResolvedMaterial | null = null;
   if (binding !== null) {
     // Shared by every prim bound to this material, so the prefill is read,
     // never consumed; a null slot falls through to the per-binding fetch,
@@ -321,6 +322,11 @@ async function fetchMaterial(
     }
   }
   const materialInfo = info ?? { name: node.name, surface: null };
+  // A document the channel path cannot draw answers its generated ESSL: it
+  // renders through the raw shader material instead of the converter.
+  if (materialInfo.mtlx_shader) {
+    return buildMtlxShaderMaterial(materialInfo.mtlx_shader, {}, fetchers.loadTexture);
+  }
   // Textures attach asynchronously onto this same material, so the mesh below
   // is built and shown with the authored constants and upgrades in place
   // when the decodes land — buildScene never waits on an image.
@@ -329,7 +335,7 @@ async function fetchMaterial(
 
 // The per-binding MaterialX answer for one info; a throwing resolver keeps the
 // backend's material.
-async function resolveMaterialInfo(info: MaterialInfo, fetchers: SceneFetchers): Promise<MaterialInfo> {
+async function resolveMaterialInfo(info: MaterialInfo, fetchers: SceneFetchers): Promise<ResolvedMaterial> {
   const resolveMtlx = fetchers.resolveMtlx;
   if (!resolveMtlx || !info.mtlx_source) return info;
   try {
@@ -398,13 +404,16 @@ async function buildNode(
         // color.
         const material = await fetchMaterial(node, fetchers, dependencies, prefetchedMaterials);
         const vertexColors = geometry.getAttribute("color") != null;
+        // A generated shader has no constant colour to tint the cloud with.
+        const color =
+          vertexColors || !(material instanceof THREE.MeshPhysicalMaterial) ? 0xffffff : material.color;
         const points = new THREE.Points(
           geometry,
           new THREE.PointsMaterial({
             size: 0.1,
             sizeAttenuation: true,
             vertexColors,
-            color: vertexColors ? 0xffffff : material.color,
+            color,
           }),
         );
         points.name = node.path;

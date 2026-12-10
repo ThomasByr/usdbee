@@ -10,6 +10,7 @@ import { applyMtlxResolution, clearMtlxCache } from "./resolve";
 import type { MaterialInfo } from "../stage/types";
 
 const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
+const GEN_URL = new URL("../../../static/materialx/JsMaterialXGenShader.js", import.meta.url).href;
 const KING = readFileSync(fileURLToPath(new URL("./fixtures/King_mat.mtlx", import.meta.url)), "utf8");
 const FILE_PATH = "/assets/king/King_mat.mtlx";
 
@@ -22,6 +23,21 @@ const NOISE = `<materialx version="1.39">
   </standard_surface>
   <surfacematerial name="M_Noise" type="material">
     <input name="surfaceshader" type="surfaceshader" nodename="SR_noise" />
+  </surfacematerial>
+</materialx>`;
+
+// A node the channel mapper does not fold and the generator can draw. (Noise
+// and ramp escalate too, but the generator rejects this build of them.)
+const MULTIPLY = `<materialx version="1.39">
+  <multiply name="m" type="color3">
+    <input name="in1" type="color3" value="0.5, 0.25, 0.125" />
+    <input name="in2" type="color3" value="0.5, 0.5, 0.5" />
+  </multiply>
+  <standard_surface name="SR_mul" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="m" />
+  </standard_surface>
+  <surfacematerial name="M_Mul" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_mul" />
   </surfacematerial>
 </materialx>`;
 
@@ -66,12 +82,50 @@ describe("applyMtlxResolution", () => {
   });
 
   it("reports the node types and input names the channel path cannot represent", async () => {
+    // The noise document escalates, and this generator build rejects noise:
+    // the channel path stays and the warning is expected.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
     const { ignored } = await applyMtlxResolution([info("M_Noise", "/assets/noise.mtlx")], {
       fetchDocument: async () => NOISE,
       coreUrl: CORE_URL,
+      genUrl: GEN_URL,
     });
 
     expect(ignored).toEqual([{ material: "M_Noise", ignored: ["base_color", "noise"] }]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("escalates_a_document_the_channels_cannot_draw_to_a_generated_shader", async () => {
+    // The effective fidelity is auto: a node the channel path does not fold
+    // asks the generator for ESSL, and the scene builder draws that instead.
+    const { resolved } = await applyMtlxResolution([info("M_Mul", "/assets/multiply.mtlx")], {
+      fetchDocument: async () => MULTIPLY,
+      coreUrl: CORE_URL,
+      genUrl: GEN_URL,
+    });
+
+    expect(resolved[0].mtlx_shader?.fragment).toContain("precision");
+    expect(resolved[0].mtlx_shader?.vertex).not.toContain("#version");
+    // The channel payload has nothing to draw here (the whole base colour is
+    // the folded node), so the fallback stays the backend's gray.
+    expect(resolved[0].surface).toBeNull();
+  });
+
+  it("keeps_the_channel_material_when_generation_fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    // The core glue loads but has no generator: a clean rejection, not a crash.
+    const { resolved } = await applyMtlxResolution([info("M_Mul", "/assets/unrelated.mtlx")], {
+      fetchDocument: async () => MULTIPLY,
+      coreUrl: CORE_URL,
+      genUrl: CORE_URL,
+    });
+
+    expect(resolved[0].mtlx_shader).toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("keeps a material the document does not spell", async () => {
@@ -136,13 +190,18 @@ describe("applyMtlxResolution", () => {
   });
 
   it("keeps the same material name of two documents apart", async () => {
+    // Both documents escalate and the generator rejects noise and ramp, so the
+    // warning is expected; this test is about the notice lists only.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { ignored } = await applyMtlxResolution(
       [info("M_Noise", "/assets/first.mtlx"), info("M_Noise", "/assets/second.mtlx")],
       {
         fetchDocument: async (filePath) => (filePath === "/assets/second.mtlx" ? RAMP : NOISE),
         coreUrl: CORE_URL,
+        genUrl: GEN_URL,
       },
     );
+    warn.mockRestore();
 
     expect(ignored).toHaveLength(2);
     expect(ignored.map((entry) => entry.material)).toEqual(["M_Noise", "M_Noise"]);
