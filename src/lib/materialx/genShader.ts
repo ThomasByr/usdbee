@@ -88,6 +88,8 @@ type MtlxGenBindings = {
 
 const GEN_URL = "/materialx/JsMaterialXGenShader.js";
 const VERSION_LINE = /^#version[^\n]*\n/;
+const WASM_FILE = "JsMaterialXGenShader.wasm";
+const DATA_FILE = "JsMaterialXGenShader.data";
 
 // One instance per URL, as in core.ts: a fixture URL in a test must not leak
 // into the app's default cache.
@@ -113,10 +115,15 @@ async function create(url: string): Promise<MtlxGenModule> {
   const directory = url.slice(0, url.lastIndexOf("/") + 1);
   const locateFile = (name: string) => (directory + name).replace(/^file:\/\//, "");
 
+  const assets = await generatorAssets(directory);
   const mod = (await import(/* @vite-ignore */ url)) as {
-    default: (options: { locateFile: (name: string) => string }) => Promise<MtlxGenBindings>;
+    default: (options: {
+      locateFile: (name: string) => string;
+      wasmBinary?: ArrayBuffer;
+      getPreloadedPackage?: (name: string, size: number) => ArrayBuffer;
+    }) => Promise<MtlxGenBindings>;
   };
-  const mx = await mod.default({ locateFile });
+  const mx = await mod.default({ locateFile, ...assets });
 
   const generator = mx.EsslShaderGenerator.create();
   const context = new mx.GenContext(generator);
@@ -143,6 +150,35 @@ async function create(url: string): Promise<MtlxGenModule> {
 // answer: the resolver then keeps the channel material instead of escalating
 // to a shader that would sample nothing.
 export class MtlxUniformError extends Error {}
+
+// Emscripten's abort rejects a promise it never hands back, so a file the glue
+// cannot read escapes as an unhandled rejection instead of a failure a caller
+// handles. Reading the pair here keeps that failure ours: one request each, the
+// same bytes. A file URL is node reading the vendored pair (the tests), which
+// fetch cannot do: those keep the glue's own loading.
+interface MtlxGenAssets {
+  wasmBinary?: ArrayBuffer;
+  getPreloadedPackage?: () => ArrayBuffer;
+}
+
+async function generatorAssets(directory: string): Promise<MtlxGenAssets> {
+  const wasmUrl = directory + WASM_FILE;
+  if (wasmUrl.startsWith("file:")) return {};
+  const [wasmBinary, data] = await Promise.all([readBinary(wasmUrl), readBinary(directory + DATA_FILE)]);
+  return { wasmBinary, getPreloadedPackage: () => data };
+}
+
+async function readBinary(url: string): Promise<ArrayBuffer> {
+  const failure = (reason: string) => new Error(`No MaterialX generator asset at ${url}: ${reason}`);
+  let response: Response;
+  try {
+    response = await fetch(url);
+  } catch (error) {
+    throw failure(String(error));
+  }
+  if (!response.ok) throw failure(`${response.status} ${response.statusText}`);
+  return response.arrayBuffer();
+}
 
 export interface MtlxShaderBundle extends MtlxShaderSources {
   // One value per uniform the pixel stage publishes, keyed by its generated

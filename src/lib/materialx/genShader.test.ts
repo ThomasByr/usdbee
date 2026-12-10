@@ -130,6 +130,16 @@ describe("generateEssl", () => {
 });
 
 describe("loadMtlxGenShader", () => {
+  it("reports_a_generator_asset_it_cannot_read", async () => {
+    // Not a file URL: the loader reads the wasm and the data itself, so a
+    // missing pair is this rejection. The glue's own abort rejects a promise it
+    // never returns, which surfaces as an unhandled rejection no caller can
+    // catch.
+    await expect(loadMtlxGenShader("/materialx/JsMaterialXGenShader.js")).rejects.toThrow(
+      /No MaterialX generator asset at \/materialx\/JsMaterialXGenShader\.wasm/,
+    );
+  });
+
   it("does not cache a failed load", async () => {
     const missing = new URL("../../../static/materialx/NoSuchGenShader.js", import.meta.url).href;
 
