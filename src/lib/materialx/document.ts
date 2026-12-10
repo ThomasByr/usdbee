@@ -46,9 +46,11 @@ export async function readDocument(
   for (const material of document.getMaterialNodes()) {
     if (material.getCategory() !== "surfacematerial") continue;
     const surface = material.getInput("surfaceshader")?.getConnectedNode();
+    if (!surface) continue;
+    const surfaceType = surface.getCategory();
     // Every other surface element is reported to the caller as "no material".
-    if (!surface || !isSurfaceType(surface.getCategory())) continue;
-    materials.push(readMaterial(material, surface, baseDir));
+    if (!isSurfaceType(surfaceType)) continue;
+    materials.push(readMaterial(material, surface, surfaceType, baseDir));
   }
   return materials;
 }
@@ -57,8 +59,13 @@ function isSurfaceType(category: string): category is MtlxMaterial["surfaceType"
   return SURFACE_TYPES.includes(category);
 }
 
-function readMaterial(material: MtlxNode, surface: MtlxNode, baseDir: string): MtlxMaterial {
-  const nodeTypes = new Set<string>([surface.getCategory()]);
+function readMaterial(
+  material: MtlxNode,
+  surface: MtlxNode,
+  surfaceType: MtlxMaterial["surfaceType"],
+  baseDir: string,
+): MtlxMaterial {
+  const nodeTypes = new Set<string>([surfaceType]);
   // Keyed by element path: several surface inputs often reach the same image,
   // and the first input to reach it names the entry.
   const images = new Map<string, MtlxImageInput>();
@@ -77,7 +84,7 @@ function readMaterial(material: MtlxNode, surface: MtlxNode, baseDir: string): M
 
   return {
     name: material.getName(),
-    surfaceType: surface.getCategory() as MtlxMaterial["surfaceType"],
+    surfaceType,
     constants,
     images: [...images.values()],
     normalMaps: [...normalMaps.values()],
@@ -106,9 +113,11 @@ function visitPort(
   isNormal: boolean,
   depth: number,
 ): boolean {
-  if (depth > MAX_MTLX_DEPTH) return false;
   // A literal port has no producer; that is a complete walk, not a failure.
+  // Checked before the budget so a literal at the last level is not a false
+  // failure, and because a literal cannot recurse.
   if (!port.getNodeGraphString() && !port.getNodeName()) return true;
+  if (depth > MAX_MTLX_DEPTH) return false;
 
   const node = resolvePort(port);
   if (!node) return false;
@@ -173,18 +182,25 @@ function recordImage(
     if (!collected.normalMaps.has(path)) collected.normalMaps.set(path, { name: inputName, file_path });
     return;
   }
-  const color_space = file?.getColorSpace() === SRGB_TEXTURE ? "sRGB" : "raw";
   if (!collected.images.has(path)) {
-    collected.images.set(path, { name: inputName, file_path, color_space });
+    collected.images.set(path, { name: inputName, file_path, color_space: imageColorSpace(node, file) });
   }
+}
+
+// An authored colour space on the file input wins; the element attribute is the
+// second spelling MaterialX allows. Anything else stays raw for the mapper.
+function imageColorSpace(node: MtlxNode, file: MtlxPort | null): MtlxImageInput["color_space"] {
+  const colorSpace = file?.getColorSpace() || node.getColorSpace();
+  return colorSpace === SRGB_TEXTURE ? "sRGB" : "raw";
 }
 
 // path.join equivalent for Windows and POSIX spellings; there is no fs here.
 function joinPath(baseDir: string, filePath: string): string {
   const separator = baseDir.includes("\\") ? "\\" : "/";
   const base = baseDir.replace(/[\\/]+$/, "");
-  const file = filePath.replace(/^[\\/]+/, "");
-  return base ? `${base}${separator}${file}` : file;
+  const file = filePath.replace(/^[\\/]+/, "").replace(/[\\/]+/g, separator);
+  if (!baseDir) return file;
+  return `${base}${separator}${file}`;
 }
 
 function parseValue(text: string): number[] {

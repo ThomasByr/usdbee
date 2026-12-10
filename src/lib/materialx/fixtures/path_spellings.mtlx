@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- A Windows-style image path under a POSIX base directory. -->
+  <image name="windows_spelling" type="color3">
+    <input name="file" type="filename" value="tex\a.png" />
+  </image>
+  <standard_surface name="SR_windows" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="windows_spelling" />
+  </standard_surface>
+  <surfacematerial name="M_Windows" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_windows" />
+  </surfacematerial>
+</materialx>

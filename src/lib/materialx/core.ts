@@ -16,6 +16,9 @@ export type MtlxElement = {
   // so this path is the only stable way to recognise a revisited element.
   getNamePath: () => string;
   getCategory: () => string;
+  // The element's own attribute, empty when absent: MaterialX also allows a
+  // colour space on an <image> element, not only on its file input.
+  getColorSpace: () => string;
   // Null on the document.
   getParent: () => MtlxElement | null;
   // Matches direct children only: pass "NG_Inner" against a graph, or a slash
@@ -32,8 +35,6 @@ export type MtlxPort = MtlxElement & {
   getConnectedNode: () => MtlxNode | null;
   hasValue: () => boolean;
   getValueString: () => string;
-  // Empty when the attribute is absent, so it is safe to compare directly.
-  getColorSpace: () => string;
 };
 
 export type MtlxNode = MtlxElement & {

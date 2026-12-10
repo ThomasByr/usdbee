@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- Three spellings of an image colour space: element-level only,
+       unauthored, and a file input that overrides an element-level tag. -->
+  <image name="element_level" type="color3" colorspace="srgb_texture">
+    <input name="file" type="filename" value="tex/element.png" />
+  </image>
+  <image name="untagged" type="color3">
+    <input name="file" type="filename" value="tex/untagged.png" />
+  </image>
+  <image name="file_wins" type="color3" colorspace="srgb_texture">
+    <input name="file" type="filename" value="tex/file_wins.png" colorspace="lin_rec709" />
+  </image>
+  <standard_surface name="SR_element" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="element_level" />
+  </standard_surface>
+  <standard_surface name="SR_untagged" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="untagged" />
+  </standard_surface>
+  <standard_surface name="SR_file_wins" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="file_wins" />
+  </standard_surface>
+  <surfacematerial name="M_Element_Level" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_element" />
+  </surfacematerial>
+  <surfacematerial name="M_Untagged" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_untagged" />
+  </surfacematerial>
+  <surfacematerial name="M_File_Wins" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_file_wins" />
+  </surfacematerial>
+</materialx>

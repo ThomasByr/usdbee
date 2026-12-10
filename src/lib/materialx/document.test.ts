@@ -1,5 +1,6 @@
 // Fixtures are real documents: King_mat.mtlx is the chess set that the Rust
-// side already uses, and the other three isolate one traversal case each.
+// side already uses, and the others isolate one traversal case each (nested
+// graphs, a cycle, a library file, colour-space spellings, path spellings).
 // Every test passes the core URL explicitly, like core.test.ts does.
 
 import { readFileSync } from "node:fs";
@@ -20,6 +21,26 @@ function loadCore(): Promise<MtlxCoreModule> {
 
 function fixture(name: string): string {
   return readFileSync(fileURLToPath(new URL(name, FIXTURES)), "utf8");
+}
+
+// One node per link, chained by nodename, ending at an image.
+function deepChainDocument(links: number): string {
+  const nodes = [
+    `<image name="deep_image" type="color3"><input name="file" type="filename" value="tex/deep.png" /></image>`,
+  ];
+  for (let index = 1; index <= links; index++) {
+    const producer = index === links ? "deep_image" : `next_${index + 1}`;
+    nodes.push(
+      `<mix name="next_${index}" type="color3"><input name="fg" type="color3" nodename="${producer}" /></mix>`,
+    );
+  }
+  return `<materialx version="1.39">${nodes.join("")}
+  <standard_surface name="SR_deep" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="next_1" />
+  </standard_surface>
+  <surfacematerial name="M_Deep" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_deep" />
+  </surfacematerial></materialx>`;
 }
 
 describe("readDocument", () => {
@@ -93,5 +114,38 @@ describe("readDocument", () => {
     const materials = await readDocument(await loadCore(), fixture("library_only.mtlx"), "/assets");
 
     expect(materials).toEqual([]);
+  });
+
+  it("honours an element-level colour space, with the file input winning", async () => {
+    const materials = await readDocument(await loadCore(), fixture("colour_space_variants.mtlx"), "/assets");
+
+    const [elementLevel, untagged, fileWins] = materials;
+    expect(elementLevel.images[0]).toEqual({
+      name: "base_color",
+      file_path: "/assets/tex/element.png",
+      color_space: "sRGB",
+    });
+    expect(untagged.images[0].color_space).toBe("raw");
+    expect(fileWins.images[0].color_space).toBe("raw");
+  });
+
+  it("keeps a root base dir and the base spelling", async () => {
+    const core = await loadCore();
+
+    const root = await readDocument(core, fixture("King_mat.mtlx"), "/");
+    expect(root[0].images[0].file_path).toBe("/tex/king_black_base_color.jpg");
+
+    const windows = await readDocument(core, fixture("King_mat.mtlx"), "C:\\assets\\king");
+    expect(windows[0].images[0].file_path).toBe("C:\\assets\\king\\tex\\king_black_base_color.jpg");
+
+    const mixed = await readDocument(core, fixture("path_spellings.mtlx"), "/assets");
+    expect(mixed[0].images[0].file_path).toBe("/assets/tex/a.png");
+  });
+
+  it("stops a chain longer than the depth budget", async () => {
+    const materials = await readDocument(await loadCore(), deepChainDocument(33), "/assets");
+
+    expect(materials).toHaveLength(1);
+    expect(materials[0].unresolved).toEqual(["base_color"]);
   });
 });
