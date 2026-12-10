@@ -5,8 +5,9 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyMtlxResolution, clearMtlxCache } from "./resolve";
+import { viewerSettings } from "../state/viewerSettings.svelte";
 import type { MaterialInfo } from "../stage/types";
 
 // Generation is the cost the shader cache removes, so the number of calls is the
@@ -368,5 +369,60 @@ describe("applyMtlxResolution", () => {
 
     expect(genCalls.names.filter((name) => name === "M_Mixed")).toHaveLength(2);
     expect(after.resolved[0].mtlx_shader?.fragment).not.toEqual(before.resolved[0].mtlx_shader?.fragment);
+  });
+});
+
+// The fidelity is the user's setting, not a constant: every case here asks for
+// one mode explicitly and checks the answer follows it.
+describe("the material fidelity setting", () => {
+  afterEach(() => {
+    viewerSettings.materialFidelity = "auto";
+  });
+
+  it("channels_only_keeps_the_channel_material_for_a_document_that_needs_generation", async () => {
+    viewerSettings.materialFidelity = "channels";
+
+    const { resolved, ignored } = await applyMtlxResolution([info("M_Mixed", "/assets/channels/m.mtlx")], {
+      fetchDocument: async () => MIXED,
+      coreUrl: CORE_URL,
+      genUrl: GEN_URL,
+    });
+
+    expect(resolved[0].mtlx_shader).toBeUndefined();
+    expect(resolved[0].mtlx_uniforms).toBeUndefined();
+    // Drawn by the channels, so its lost node belongs in the notice.
+    expect(ignored).toEqual([{ material: "M_Mixed", ignored: ["multiply"] }]);
+  });
+
+  it("generated_draws_a_document_the_channels_could_map", async () => {
+    viewerSettings.materialFidelity = "generated";
+
+    const { resolved, ignored } = await applyMtlxResolution(
+      [info("M_King_B", "/assets/fidelity/King_mat.mtlx")],
+      { fetchDocument: async () => KING, coreUrl: CORE_URL, genUrl: GEN_URL },
+    );
+
+    expect(resolved[0].mtlx_shader?.fragment).toContain("precision");
+    // A generated material draws what it lost, so it is not approximated.
+    expect(ignored).toEqual([]);
+  });
+
+  it("a_change_of_the_setting_re_resolves_the_same_document", async () => {
+    // The anti-dead-control test: the same path and text answer the channel
+    // material, then the generated one, with no cache clear between them.
+    const deps = {
+      fetchDocument: async () => MIXED,
+      coreUrl: CORE_URL,
+      genUrl: GEN_URL,
+    };
+    const filePath = "/assets/switch/m.mtlx";
+
+    viewerSettings.materialFidelity = "channels";
+    const before = await applyMtlxResolution([info("M_Mixed", filePath)], deps);
+    expect(before.resolved[0].mtlx_shader).toBeUndefined();
+
+    viewerSettings.materialFidelity = "generated";
+    const after = await applyMtlxResolution([info("M_Mixed", filePath)], deps);
+    expect(after.resolved[0].mtlx_shader?.fragment).toContain("precision");
   });
 });

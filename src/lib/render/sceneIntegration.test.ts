@@ -16,6 +16,7 @@ import {
   installPlaybackDriver,
   integrateScene,
   loadRustScene,
+  reloadMaterialsForFidelity,
   resetLoadedScene,
   sceneLightsActive,
   syncGraphicsSettings,
@@ -1617,6 +1618,44 @@ describe("syncSceneLights", () => {
     expect(kit.ambientLight!.visible).toBe(true);
     expect(kit.dirLight!.visible).toBe(true);
     expect(consumeShadowUpdate()).toBe(false);
+  });
+});
+
+describe("material fidelity rebuild", () => {
+  it("rebuilds the scene so the new setting is resolved", async () => {
+    let seen: unknown = null;
+    const spy = vi.spyOn(renderState, "loadRenderScene").mockImplementation(async () => {
+      seen = { ...loadOrchestrator.loadingProgress };
+      return null;
+    });
+    const kit = integrateKit();
+    kit.loadedGroup = new THREE.Group();
+
+    reloadMaterialsForFidelity(kit);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+
+    // The user sees why the viewport is empty while the materials resolve.
+    expect(seen).toEqual({ stage: "Rebuilding Materials", percent: 0 });
+    // A switch is not a load: the progress bar must not outlive the rebuild.
+    await vi.waitFor(() => expect(loadOrchestrator.loadingProgress).toBeNull());
+    expect(kit.loadedGroup).toBeNull();
+    spy.mockRestore();
+  });
+
+  it("does nothing while a load is in flight, and nothing without a scene", () => {
+    const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(null);
+    const kit = integrateKit();
+
+    // No scene: nothing to resolve again.
+    reloadMaterialsForFidelity(kit);
+    expect(spy).not.toHaveBeenCalled();
+
+    // A load in flight resolves the materials anyway: a second build races it.
+    kit.loadedGroup = new THREE.Group();
+    renderState.status = "loading";
+    reloadMaterialsForFidelity(kit);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 });
 

@@ -245,6 +245,28 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
   if (group) integrateScene(viewer, group);
 }
 
+// A fidelity change picks a different material builder, so the whole scene is
+// built again through the edit-refresh path: it re-reads the manifest and
+// resolves every material again. The generated sources stay in the resolver's
+// cache, so only the channel build is paid twice. The rebuild reframes the
+// camera like any other rebuild; it never leaves two fidelity modes on screen.
+export function reloadMaterialsForFidelity(viewer: RendererKit): void {
+  // A load in flight resolves the materials after this point anyway: a second
+  // build here would only race it for the load generation.
+  if (!viewer.loadedGroup || renderState.status === "loading") return;
+  // Nothing in this path reports progress of its own, so the bar names the
+  // wait: the viewport is empty until the new build lands.
+  loadOrchestrator.loadingProgress = { stage: "Rebuilding Materials", percent: 0 };
+  void refreshSceneAfterEdit(viewer, [])
+    .catch((error: unknown) => console.warn("usdbee: material rebuild failed:", error))
+    .finally(() => {
+      // A stage load may have replaced the bar with its own in the meantime.
+      if (loadOrchestrator.loadingProgress?.stage === "Rebuilding Materials") {
+        loadOrchestrator.loadingProgress = null;
+      }
+    });
+}
+
 export function installPlaybackDriver(viewer: RendererKit) {
   // Task 6 playback driver: the render loop advances the stage playhead
   // in USD time codes. The seconds -> time-code rate conversion lives

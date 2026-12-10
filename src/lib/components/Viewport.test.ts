@@ -35,6 +35,7 @@ const state = vi.hoisted(() => ({
 
 const scene = vi.hoisted(() => ({
   installPlaybackDriver: vi.fn(),
+  reloadMaterialsForFidelity: vi.fn(),
 }));
 
 vi.mock("$lib/dev/transportKeepAlive", async () => {
@@ -66,6 +67,7 @@ vi.mock("$lib/render/sceneIntegration", () => ({
   integrateScene: vi.fn(),
   loadRustScene: vi.fn(),
   installPlaybackDriver: scene.installPlaybackDriver,
+  reloadMaterialsForFidelity: scene.reloadMaterialsForFidelity,
   refreshSceneAfterEdit: vi.fn(),
   resetLoadedScene: vi.fn(),
   syncGraphicsSettings: vi.fn(),
@@ -99,6 +101,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("$lib/commands/launch", () => ({ consumeLaunchOptions: vi.fn(async () => {}) }));
 
 import Viewport from "./Viewport.svelte";
+import { viewerSettings } from "$lib/state/viewerSettings.svelte";
 import { tabsState } from "$lib/state/tabsState.svelte";
 import { recentFiles } from "$lib/state/recentFiles.svelte";
 import { SvelteMap } from "svelte/reactivity";
@@ -142,6 +145,7 @@ beforeEach(() => {
   dev.startMcpBridge.mockClear();
   dev.gate = Promise.resolve();
   scene.installPlaybackDriver.mockClear();
+  scene.reloadMaterialsForFidelity.mockClear();
   state.status = "idle";
   state.scrubInFlight = false;
   state.setTime(null);
@@ -176,6 +180,24 @@ describe("timeline bar", () => {
 
     expect(slider().value).toBe("40");
     expect(readout()).toContain("40");
+  });
+});
+
+describe("material fidelity wiring", () => {
+  it("rebuilds the materials when the setting changes, not on mount", async () => {
+    viewerSettings.materialFidelity = "auto";
+    instance = mount(Viewport, {
+      target: document.body,
+      props: { viewer: viewer(), lightAzimuth: 0, lightElevation: 0, gizmoMode: "translate" },
+    });
+    await tick();
+    // A mount is not a change: the loaded scene already has the setting.
+    expect(scene.reloadMaterialsForFidelity).not.toHaveBeenCalled();
+
+    viewerSettings.materialFidelity = "channels";
+    flushSync();
+
+    expect(scene.reloadMaterialsForFidelity).toHaveBeenCalledTimes(1);
   });
 });
 

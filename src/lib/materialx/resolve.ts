@@ -9,7 +9,8 @@
 // scene builder draws that instead (materialx/shaderMaterial.ts).
 
 import type { MaterialInfo } from "../stage/types";
-import { classifyDocument, type MaterialFidelity } from "./classify";
+import { viewerSettings } from "../state/viewerSettings.svelte";
+import { classifyDocument } from "./classify";
 import { loadMtlxCore } from "./core";
 import { readDocument, type MtlxMaterial } from "./document";
 import {
@@ -21,10 +22,6 @@ import {
 } from "./genShader";
 import type { MtlxShaderSources, MtlxShaderUniforms } from "./shaderMaterial";
 import { mapToPreviewSurface } from "./surfaceMapping";
-
-// The effective fidelity: the user-facing setting is Task 10's, so until it
-// lands this constant is the one place the choice is made.
-const FIDELITY: MaterialFidelity = "auto";
 
 export interface MtlxResolution {
   resolved: ResolvedMaterial[];
@@ -247,7 +244,10 @@ async function resolveInfo(
     name: material.name,
     surface: mapping.surface ?? info.surface,
   };
-  if (!classifyDocument(material, FIDELITY).useGenerated) {
+  // The user's RENDERING-tab setting is the only source of the fidelity. A
+  // change rebuilds the scene (sceneIntegration::reloadMaterialsForFidelity),
+  // so this read answers the mode in force at the moment of the resolution.
+  if (!classifyDocument(material, viewerSettings.materialFidelity).useGenerated) {
     recordIgnored();
     return resolved;
   }
