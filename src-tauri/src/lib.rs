@@ -262,6 +262,7 @@ pub fn run() {
             stage::export_layer_text,
             stage::import_layer_text,
             stage::list_stage_layers,
+            mtlx::get_mtlx_document,
             omniverse::set_omniverse_url,
             omniverse::get_omniverse_url,
             cli::get_launch_options,

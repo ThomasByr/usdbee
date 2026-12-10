@@ -119,11 +119,45 @@ fn resolved(asset_path: &str, layer_dir: Option<&Path>) -> String {
     }
 }
 
+/// The largest MaterialX document the frontend gets to read. A document past
+/// this is refused instead of shipped across the IPC bridge.
+const MAX_DOCUMENT_BYTES: u64 = 10 * 1024 * 1024;
+
+/// The UTF-8 text of the MaterialX document at `path`. Nothing is parsed here;
+/// the frontend decides what the text means.
+pub fn read_document(path: &str) -> Result<String, String> {
+    let file = Path::new(path);
+    let size = std::fs::metadata(file)
+        .map_err(|e| format!("failed to read {}: {}", path, e))?
+        .len();
+    if size > MAX_DOCUMENT_BYTES {
+        return Err(format!(
+            "MaterialX document too large: {} is {} bytes, the limit is {}",
+            path, size, MAX_DOCUMENT_BYTES
+        ));
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("failed to read {}: {}", path, e))?;
+    String::from_utf8(bytes).map_err(|_| format!("not UTF-8 text: {}", path))
+}
+
+/// The text of one MaterialX document. The stage id is checked only, so a
+/// stale frontend read after the stage closed fails like any stage-scoped
+/// command; no part of this read touches the stage owner.
+#[tauri::command]
+pub async fn get_mtlx_document(
+    stage_id: u64,
+    file_path: String,
+    state: tauri::State<'_, crate::stage::StageState>,
+) -> Result<String, String> {
+    state.sender(stage_id)?;
+    read_document(&file_path)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::resolved;
+    use super::{read_document, resolved};
     use crate::materials::material_info;
     use crate::stage::open_stage;
 
@@ -231,6 +265,38 @@ mod tests {
         assert_eq!(
             info.mtlx_source, None,
             "the layer deletes the reference it prepends"
+        );
+    }
+
+    #[test]
+    fn read_document_returns_text() {
+        let document = fixture("document.mtlx");
+        let text = read_document(&document.to_string_lossy()).expect("the document reads");
+        assert_eq!(text, "line one\nline two\nline three\n");
+    }
+
+    #[test]
+    fn read_document_rejects_missing_file() {
+        let missing = fixture("absent.mtlx");
+        let error = read_document(&missing.to_string_lossy()).expect_err("no such document");
+        assert!(
+            error.contains("absent.mtlx"),
+            "the error names the path: {}",
+            error
+        );
+    }
+
+    #[test]
+    fn read_document_rejects_oversized_file() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let huge = dir.path().join("huge.mtlx");
+        std::fs::write(&huge, vec![b'x'; (super::MAX_DOCUMENT_BYTES + 1) as usize])
+            .expect("a file past the cap");
+        let error = read_document(&huge.to_string_lossy()).expect_err("over the cap");
+        assert!(
+            error.contains("too large"),
+            "the error names the cap: {}",
+            error
         );
     }
 
