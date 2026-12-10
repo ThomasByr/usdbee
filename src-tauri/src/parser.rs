@@ -1,5 +1,6 @@
 use crate::fetcher::{fetch_and_cache_url, get_usdbee_cache_dir};
 use crate::models::UsdDependencyNode;
+use crate::mtlx::{image_paths, read_document};
 use crate::omniverse::resolve_omniverse_uri;
 
 use openusd::usd::Stage;
@@ -53,8 +54,17 @@ pub fn scan_dependencies(root: &Path) -> Result<DependencyScan, String> {
 pub fn dependency_scan_from_stage(stage: &Stage, root: &Path) -> Result<DependencyScan, String> {
     let root = without_verbatim(root);
     let root_str = clean(&root.to_string_lossy());
+    let root_dir = root.parent().unwrap_or(Path::new(""));
     let deps = match all_dependencies(stage, Root::Path(&root_str)) {
         Ok(deps) => deps,
+        // A MaterialX layer is a dependency usdbee reads itself: the document
+        // and the images it names join the layer stack the walk could reach.
+        Err(openusd::Error::UnsupportedFormat(identifier)) if is_materialx(&identifier) => {
+            let mut scan = layer_stack_scan(stage, &root);
+            scan.entries
+                .extend(materialx_entries(&identifier, root_dir));
+            return Ok(scan);
+        }
         // The stage opened this far, so the walk only failed on an asset
         // openusd cannot read: a layer format its registry leaves unregistered
         // (`.mtlx`), or a path it cannot expand (a clip template, a variable
@@ -70,8 +80,6 @@ pub fn dependency_scan_from_stage(stage: &Stage, root: &Path) -> Result<Dependen
             ))
         }
     };
-
-    let root_dir = root.parent().unwrap_or(Path::new(""));
 
     // layers[0] is the root itself; the entries are what it reaches.
     let mut entries = Vec::new();
@@ -143,13 +151,52 @@ fn layer_stack_scan(stage: &Stage, root: &Path) -> DependencyScan {
     }
 }
 
+/// MaterialX documents are the one layer format the scan reads itself, so its
+/// images are dependencies of the scene even though openusd cannot open it.
+fn is_materialx(identifier: &str) -> bool {
+    identifier.to_ascii_lowercase().ends_with(".mtlx")
+}
+
+/// The MaterialX document openusd could not read as a layer, and the images it
+/// names: the files a renderer needs, which the layer stack alone loses.
+fn materialx_entries(document: &str, root_dir: &Path) -> Vec<DependencyEntry> {
+    let base_dir = Path::new(document).parent().unwrap_or(Path::new(""));
+    let mut entries = vec![resolved_entry(document, root_dir)];
+    if let Ok(text) = read_document(document) {
+        entries.extend(
+            image_paths(&text, base_dir)
+                .iter()
+                .map(|image| asset_entry(image, root_dir)),
+        );
+    }
+    entries
+}
+
+/// An asset the walk never probed: a MaterialX image, anchored to its document
+/// but not resolved by openusd. A missing one is a broken reference, as any
+/// other missing asset is.
+fn asset_entry(identifier: &str, root_dir: &Path) -> DependencyEntry {
+    let size = fs::metadata(identifier).map(|m| m.len()).ok();
+    DependencyEntry {
+        key: relative_key(identifier, root_dir),
+        node: UsdDependencyNode {
+            path: clean(identifier),
+            resolved: size.is_some(),
+            size_bytes: size,
+            fallback_color: None,
+            error_msg: size
+                .is_none()
+                .then(|| "File not found at resolved location".to_string()),
+        },
+    }
+}
+
 /// Shader-source assets are dependencies USD records but usdbee cannot read
-/// them: the viewport renders UsdPreviewSurface only, so an MDL or MaterialX
-/// file is unsupported rather than broken. Reporting it as a missing file
-/// turns every Isaac/Omniverse export into a load error.
+/// them: the viewport renders UsdPreviewSurface only, so an MDL file is
+/// unsupported rather than broken. Reporting it as a missing file turns every
+/// Isaac/Omniverse export into a load error.
 fn is_shader_source(identifier: &str) -> bool {
-    let lowered = identifier.to_ascii_lowercase();
-    lowered.ends_with(".mdl") || lowered.ends_with(".mtlx")
+    identifier.to_ascii_lowercase().ends_with(".mdl")
 }
 
 fn resolved_entry(identifier: &str, root_dir: &Path) -> DependencyEntry {

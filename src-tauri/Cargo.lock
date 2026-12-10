@@ -4977,6 +4977,7 @@ dependencies = [
  "openusd",
  "openusd-schemas",
  "pathdiff",
+ "quick-xml",
  "serde",
  "serde_json",
  "sysinfo",

@@ -154,6 +154,26 @@ fn stage_scan_matches_the_standalone_scan() {
 }
 
 #[test]
+fn scan_includes_mtlx_and_its_textures() {
+    // usdbee reads MaterialX itself, so a MaterialX layer and the images it
+    // names are dependencies even though openusd cannot open the layer.
+    let scan = scan_dependencies(&fixture("mtlx/with_texture.usda"))
+        .expect("a MaterialX layer must not fail the scan");
+
+    let keys: Vec<&str> = scan.entries.iter().map(|e| e.key.as_str()).collect();
+    assert!(
+        keys.contains(&"with_texture.mtlx"),
+        "the MaterialX document is a dependency: {:?}",
+        scan.entries
+    );
+    assert!(
+        keys.contains(&"tex/a.jpg"),
+        "the image the document names is a dependency too: {:?}",
+        scan.entries
+    );
+}
+
+#[test]
 fn unsupported_layer_format_degrades_the_scan() {
     // F1: a scene whose composition tolerates an unreadable layer format
     // (MaterialX here) must open with a degraded scan, not a failed one.
@@ -161,9 +181,13 @@ fn unsupported_layer_format_degrades_the_scan() {
         .expect("an unsupported layer format must not fail the scan");
 
     assert!(scan.degraded, "the scan could not reach every layer");
+    // The layer itself is unreadable to openusd, not to usdbee: it belongs in
+    // the scan, together with the images it names.
     assert!(
-        !scan.entries.iter().any(|e| e.key.ends_with(".mtlx")),
-        "the unreadable layer is not a dependency: {:?}",
+        scan.entries
+            .iter()
+            .any(|e| e.key == "material_openpbr.mtlx"),
+        "the MaterialX layer is a dependency: {:?}",
         scan.entries
     );
     // Accepted loss (R1): the degraded scan stops at the layer stack, so the
@@ -208,9 +232,15 @@ fn degraded_scan_reports_the_layer_stack_only() {
 
     assert!(scan.degraded);
     let keys: Vec<&str> = scan.entries.iter().map(|e| e.key.as_str()).collect();
-    assert_eq!(keys, vec!["sub.usda"], "the layer stack and nothing else");
+    assert_eq!(
+        keys,
+        vec!["sub.usda", "material_openpbr.mtlx"],
+        "the layer stack, then the MaterialX layer the walk could not read"
+    );
     assert!(scan.entries[0].node.resolved);
     assert!(scan.entries[0].node.error_msg.is_none());
+    assert!(scan.entries[1].node.resolved);
+    assert!(scan.entries[1].node.error_msg.is_none());
 
     // The owner path must agree with the standalone scan on this same scene,
     // not only on the single-layer fixture (whose entry loops prove nothing).
@@ -275,7 +305,9 @@ fn owner_scan_of_mtlx_scene_is_degraded() {
         );
     }
     assert!(
-        !scan.entries.iter().any(|e| e.key.ends_with(".mtlx")),
+        scan.entries
+            .iter()
+            .any(|e| e.key == "material_openpbr.mtlx"),
         "entries: {:?}",
         scan.entries
     );
@@ -283,6 +315,30 @@ fn owner_scan_of_mtlx_scene_is_degraded() {
         .state
         .close_stage(info.stage_id)
         .expect("the stage closes cleanly");
+}
+
+#[test]
+fn unsupported_arc_that_is_not_materialx_keeps_the_degraded_scan() {
+    // Only MaterialX is read by usdbee itself: another format openusd cannot
+    // read still stops the walk at the layer stack, without an entry.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("shader.mdl"), "mdl 1.0;\n").unwrap();
+    let root = dir.path().join("scene.usda");
+    fs::write(
+        &root,
+        "#usda 1.0\ndef \"W\" (\n    prepend references = @./shader.mdl@</M>\n)\n{\n}\n",
+    )
+    .unwrap();
+
+    let scan =
+        scan_dependencies(&root).expect("an unsupported layer format must not fail the scan");
+
+    assert!(scan.degraded, "the walk still stops at the layer stack");
+    assert!(
+        scan.entries.is_empty(),
+        "no entry for a format usdbee cannot read: {:?}",
+        scan.entries
+    );
 }
 
 #[test]

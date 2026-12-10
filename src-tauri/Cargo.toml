@@ -38,6 +38,8 @@ tauri-plugin-process = "2"
 ureq = "2.9.1"
 dirs = "5.0.1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+# Same version `zip` already resolved, so the lock file needs no update.
+quick-xml = "=0.42.0"
 
 # Only the Linux startup gate in `webkit_compat` reads the WebKitGTK version.
 [target.'cfg(target_os = "linux")'.dependencies]

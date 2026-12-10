@@ -1,0 +1,15 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# Bound to a MaterialX material: openusd has no format for the layer, but the
+# document and the image it names are dependencies of the scene.
+def Xform "World"
+{
+    def Scope "Looks" (
+        prepend references = @./with_texture.mtlx@</MaterialX/Materials>
+    )
+    {
+    }
+}

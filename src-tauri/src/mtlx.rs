@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use openusd::sdf;
 use openusd::usd::Stage;
 use openusd::vt::Value;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
 
-use crate::parser::display_path;
+use crate::parser::{clean, display_path};
 
 /// The MaterialX document a material binding points into, and the material
 /// inside it the binding names.
@@ -119,6 +121,61 @@ fn resolved(asset_path: &str, layer_dir: Option<&Path>) -> String {
     }
 }
 
+/// Every image file the MaterialX document `text` names: each `file` input
+/// value, once, in the authored order, anchored to `base_dir`. Fail-soft: a
+/// document that stops parsing answers what it named so far.
+pub fn image_paths(text: &str, base_dir: &Path) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    let mut reader = Reader::from_str(text);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element)) | Ok(Event::Empty(element)) => {
+                let Some(value) = file_input(&element) else {
+                    continue;
+                };
+                let path = anchored(base_dir, &value);
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    paths
+}
+
+/// The `value` of an element carrying `<input name="file">` attributes.
+fn file_input(element: &BytesStart) -> Option<String> {
+    let mut names_a_file = false;
+    let mut value = None;
+    for attribute in element.attributes().flatten() {
+        match attribute.key.as_ref() {
+            "name" if attribute.normalized_value(XmlVersion::Explicit1_0).ok()? == "file" => {
+                names_a_file = true
+            }
+            "value" => {
+                let normalized = attribute.normalized_value(XmlVersion::Explicit1_0).ok()?;
+                value = Some(normalized.to_string());
+            }
+            _ => {}
+        }
+    }
+    value.filter(|value| names_a_file && !value.is_empty())
+}
+
+/// `value` anchored to `base_dir`: an absent file keeps the joined spelling, so
+/// the scan reports it as the missing file it is.
+fn anchored(base_dir: &Path, value: &str) -> String {
+    let authored = Path::new(value);
+    let path = if authored.is_absolute() {
+        authored.to_path_buf()
+    } else {
+        base_dir.join(authored)
+    };
+    clean(&path.components().collect::<PathBuf>().to_string_lossy())
+}
+
 /// The largest MaterialX document the frontend gets to read. A document past
 /// this is refused instead of shipped across the IPC bridge.
 const MAX_DOCUMENT_BYTES: u64 = 10 * 1024 * 1024;
@@ -157,7 +214,7 @@ pub async fn get_mtlx_document(
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{read_document, resolved};
+    use super::{image_paths, read_document, resolved};
     use crate::materials::material_info;
     use crate::stage::open_stage;
 
@@ -265,6 +322,52 @@ mod tests {
         assert_eq!(
             info.mtlx_source, None,
             "the layer deletes the reference it prepends"
+        );
+    }
+
+    #[test]
+    fn image_paths_keeps_unresolved_spelling() {
+        let text = r#"<materialx version="1.39">
+  <image name="base" type="color3">
+    <input name="file" type="filename" value="tex/missing.jpg" />
+  </image>
+</materialx>"#;
+        let dir = Path::new("scene");
+        assert_eq!(
+            image_paths(text, dir),
+            vec!["scene/tex/missing.jpg".to_string()],
+            "an absent image keeps the authored spelling, anchored to the document"
+        );
+    }
+
+    #[test]
+    fn image_paths_ignores_non_file_inputs() {
+        let text = r#"<materialx version="1.39">
+  <open_pbr_surface name="surface" type="surfaceshader">
+    <input name="value" type="color3" value="1, 0, 0" />
+  </open_pbr_surface>
+</materialx>"#;
+        assert_eq!(image_paths(text, Path::new("")), Vec::<String>::new());
+    }
+
+    #[test]
+    fn image_paths_resolves_files_once_each() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        std::fs::create_dir_all(dir.path().join("tex")).expect("a texture directory");
+        std::fs::write(dir.path().join("tex/a.jpg"), b"x").expect("an image to find");
+        let text = r#"<materialx version="1.39">
+  <image name="base" type="color3">
+    <input name="file" type="filename" value="tex/a.jpg" />
+  </image>
+  <image name="rough" type="float">
+    <input name="file" type="filename" value="tex/a.jpg" />
+  </image>
+</materialx>"#;
+        let expected = dir.path().join("tex/a.jpg").to_string_lossy().to_string();
+        assert_eq!(
+            image_paths(text, dir.path()),
+            vec![expected],
+            "one entry for a file two nodes share"
         );
     }
 
