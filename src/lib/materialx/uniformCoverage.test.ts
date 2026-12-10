@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import { generateEssl, loadMtlxGenShader } from "./genShader";
-import { buildMtlxShaderMaterial } from "./shaderMaterial";
+import { buildMtlxShaderMaterial, PLACEHOLDER } from "./shaderMaterial";
 
 const GEN_URL = new URL("../../../static/materialx/JsMaterialXGenShader.js", import.meta.url).href;
 const DOCUMENT = readFileSync(fileURLToPath(new URL("./fixtures/King_mat.mtlx", import.meta.url)), "utf8");
@@ -19,9 +19,14 @@ const BASE_DIR = "/assets/king/";
 // `uniform <type> <name>;` and `uniform <type> <name>[N];` — the two shapes the
 // generator emits in the vertex and pixel stages.
 const DECLARATION = /^uniform\s+\w+\s+(\w+)(?:\[\w+\])?;$/gm;
+const SAMPLER_DECLARATION = /^uniform sampler2D (\w+);$/gm;
 
 function declaredUniforms(source: string): string[] {
   return [...source.matchAll(DECLARATION)].map((match) => match[1] ?? "");
+}
+
+function declaredSamplers(source: string): string[] {
+  return [...source.matchAll(SAMPLER_DECLARATION)].map((match) => match[1] ?? "");
 }
 
 describe("generated uniform coverage", () => {
@@ -73,6 +78,56 @@ describe("generated uniform coverage", () => {
     for (const [name, path] of samplers) {
       expect(path, name).toMatch(new RegExp(`^${BASE_DIR}tex/.+\\.jpg$`));
     }
+    material.dispose();
+  });
+
+  it("binds_every_sampler_the_real_source_declares_to_a_texture", async () => {
+    const gen = await loadMtlxGenShader(GEN_URL);
+    const shader = await generateEssl(gen, DOCUMENT, "M_King_B", { baseDir: BASE_DIR });
+
+    const loadedPaths: string[] = [];
+    const material = buildMtlxShaderMaterial(shader, shader.uniforms, async (path) => {
+      loadedPaths.push(path);
+      return new THREE.Texture();
+    });
+
+    // The declaration list has to be the real template's, or the checks below
+    // are vacuous: seven samplers, five from the document and two from the
+    // environment block.
+    const samplers = declaredSamplers(shader.fragment);
+    expect(samplers.length).toBe(7);
+    expect(samplers).toContain("mtlximage1_file");
+
+    // Every declared sampler reaches the material as a texture: a name the
+    // builder missed would hold whatever texture unit it was left on, i.e.
+    // black, and no unit test of the sources alone would see it.
+    for (const name of samplers) {
+      expect(material.uniforms[name]?.value, name).toBeInstanceOf(THREE.Texture);
+    }
+
+    // The document's five images are the ones loaded, and they land on the
+    // samplers the source names, not on their string metadata.
+    const images = Object.entries(shader.uniforms).filter(([, value]) => typeof value === "string");
+    expect(loadedPaths).toHaveLength(images.length);
+    // The decoded texture replaces the placeholder on a promise chain.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const bound = samplers.filter((name) => material.uniforms[name]?.value !== PLACEHOLDER);
+    expect(bound.sort()).toEqual(images.map(([name]) => name).sort());
+    material.dispose();
+  });
+
+  it("derives_a_tangent_basis_when_the_mesh_authors_none", async () => {
+    const gen = await loadMtlxGenShader(GEN_URL);
+    const shader = await generateEssl(gen, DOCUMENT, "M_King_B", { baseDir: BASE_DIR });
+    const material = buildMtlxShaderMaterial(shader, shader.uniforms, async () => new THREE.Texture());
+
+    // sceneBuilder builds position/normal/uv/color only, so the tangent the
+    // template reads is all zeros; a zero tangent zeroes the normal-mapped
+    // shading normal and every BSDF response with it, which draws the material
+    // black. The built source has to carry the fallback basis.
+    expect(material.vertexShader).toContain("in vec3 tangent;");
+    expect(material.vertexShader).toContain("tangentWorld = normalize(cross(helper, normalWorld));");
+    expect(material.vertexShader).toContain("abs(normalWorld.y) < 0.99");
     material.dispose();
   });
 });

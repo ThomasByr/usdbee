@@ -111,6 +111,16 @@ describe("buildMtlxShaderMaterial", () => {
     expect(material.uniforms.mtlximage1_file.value).toBe(placeholder);
   });
 
+  it("binds_the_placeholder_to_a_sampler_no_value_answers", () => {
+    // The declaration is the authority, not the value list: a sampler the
+    // document left unanswered must not keep whatever texture unit it was
+    // handed (black), so the builder binds the placeholder itself.
+    const material = buildMtlxShaderMaterial(SOURCES, { base: 1 }, loadNothing);
+
+    expect(material.uniforms.mtlximage1_file?.value).toBe(PLACEHOLDER);
+    expect(material.uniforms.base?.value).toBe(1);
+  });
+
   it("supplies_the_environment_block_at_zero_intensity", () => {
     const material = buildMtlxShaderMaterial(SOURCES, {}, loadNothing);
 
