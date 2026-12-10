@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { applyMtlxResolution } from "./resolve";
+import { applyMtlxResolution, clearMtlxCache } from "./resolve";
 import type { MaterialInfo } from "../stage/types";
 
 const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
@@ -22,6 +22,18 @@ const NOISE = `<materialx version="1.39">
   </standard_surface>
   <surfacematerial name="M_Noise" type="material">
     <input name="surfaceshader" type="surfaceshader" nodename="SR_noise" />
+  </surfacematerial>
+</materialx>`;
+
+// The same material name in a second document, drawing a different node: the
+// two must not merge their ignored lists.
+const RAMP = `<materialx version="1.39">
+  <ramp name="r" type="color3" />
+  <standard_surface name="SR_ramp" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="r" />
+  </standard_surface>
+  <surfacematerial name="M_Noise" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_ramp" />
   </surfacematerial>
 </materialx>`;
 
@@ -95,6 +107,40 @@ describe("applyMtlxResolution", () => {
     expect(fetchDocument).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+
+  it("keeps the same material name of two documents apart", async () => {
+    const { ignored } = await applyMtlxResolution(
+      [info("M_Noise", "/assets/first.mtlx"), info("M_Noise", "/assets/second.mtlx")],
+      {
+        fetchDocument: async (filePath) => (filePath === "/assets/second.mtlx" ? RAMP : NOISE),
+        coreUrl: CORE_URL,
+      },
+    );
+
+    expect(ignored).toHaveLength(2);
+    expect(ignored.map((entry) => entry.material)).toEqual(["M_Noise", "M_Noise"]);
+    expect(ignored.map((entry) => entry.ignored)).toEqual(
+      expect.arrayContaining([
+        ["base_color", "noise"],
+        ["base_color", "ramp"],
+      ]),
+    );
+  });
+
+  it("reads the document again after the cache is cleared", async () => {
+    const fetchDocument = vi.fn(async () => KING);
+    const deps = { fetchDocument, coreUrl: CORE_URL };
+    // A path no earlier case parsed: the cache is per file, as in the app.
+    const filePath = "/assets/cleared/King_mat.mtlx";
+
+    await applyMtlxResolution([info("M_King_B", filePath)], deps);
+    await applyMtlxResolution([info("M_King_B", filePath)], deps);
+    expect(fetchDocument).toHaveBeenCalledTimes(1);
+
+    clearMtlxCache();
+    await applyMtlxResolution([info("M_King_B", filePath)], deps);
+    expect(fetchDocument).toHaveBeenCalledTimes(2);
   });
 
   it("evicts a failed read so a later load retries", async () => {

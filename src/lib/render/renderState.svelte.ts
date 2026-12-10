@@ -25,7 +25,8 @@ import {
 import { loadCachedTexture, clearTextureCache } from "./textureCache";
 import { clearUdimAtlases } from "./materialConverter";
 import { loadTexture } from "./textureLoaders";
-import { applyMtlxResolution } from "../materialx/resolve";
+import { applyMtlxResolution, clearMtlxCache } from "../materialx/resolve";
+import { formatMtlxNotice, type MtlxIgnoredEntry } from "../materialx/notice";
 import * as frameDiag from "../perf/frameDiag";
 import { requestShadowUpdate } from "../three/shadowMapUpdate";
 import {
@@ -131,6 +132,11 @@ export async function getStageCameras(stageId: number): Promise<CameraInfo[]> {
   }
 }
 
+// The approximations the resolver reported during the running load, collected
+// by the fetchers' resolver wrapper; null outside a load, so the per-binding
+// edits of a later pose step add nothing.
+let mtlxIgnored: MtlxIgnoredEntry[] | null = null;
+
 // One pose response (stage.rs::frame_pose): the compact binary frame of a
 // delta manifest (path + material tables, 80-byte node records, then the
 // geometry batch frame). Decoded by poseDecoder (pure, unit-tested apart
@@ -185,11 +191,14 @@ const fetchers: SceneFetchers = {
     ),
   // MaterialX (materialx/resolve.ts): one document read and parse per file,
   // cached there, mapped per material name onto the preview surface.
-  resolveMtlx: (infos: MaterialInfo[]) =>
-    applyMtlxResolution(infos, {
+  resolveMtlx: async (infos: MaterialInfo[]) => {
+    const resolution = await applyMtlxResolution(infos, {
       fetchDocument: (filePath: string) =>
         invoke<string>("get_mtlx_document", { stageId: stageState.activeStageId, filePath }),
-    }),
+    });
+    mtlxIgnored?.push(...resolution.ignored);
+    return resolution;
+  },
   // F6: one decode per file — loadCachedTexture loads through the shared
   // loader on the first reference and clones for every later one. The loader
   // is picked by extension (EXR is a data texture, not an image; KTX2 needs
@@ -697,6 +706,9 @@ export const renderState = $state({
   timeCodes: [] as number[],
   status: "idle" as "idle" | "loading" | "ready" | "error",
   error: null as string | null,
+  // The one-line MaterialX approximation notice of the current load, shown in
+  // the stage messages (materialx/notice.ts); null when nothing was skipped.
+  mtlxNotice: null as string | null,
   // The code the last setStageTime request was HELD on (null when it wrote or
   // was not a playback hold). A hold leaves `time` on the last applied code
   // on purpose; the playback driver reads this to tell that lag apart from an
@@ -737,6 +749,10 @@ export const renderState = $state({
     // UDIM atlases are shared per tile set for one load, so they follow the
     // same lifetime: the materials that sampled them are already gone.
     clearUdimAtlases();
+    // The parsed MaterialX documents follow the load too: a .mtlx edited on
+    // disk must be read again, not served from the first parse.
+    clearMtlxCache();
+    const ignored: MtlxIgnoredEntry[] = (mtlxIgnored = []);
     // A new scene invalidates every looked-ahead pose (other stage, other
     // codes): an in-flight batch lands stale and is dropped.
     frameDiag.onInvalidate("load");
@@ -752,6 +768,7 @@ export const renderState = $state({
     this.onTimeChange?.(startTime);
     this.status = "loading";
     this.error = null;
+    this.mtlxNotice = null;
     try {
       const manifest = await invoke<RenderNode[]>("get_scene_manifest", {
         stageId: stageState.activeStageId,
@@ -774,6 +791,11 @@ export const renderState = $state({
       }
       currentGroup = group;
       currentPaths = indexByPath(group);
+      // The build is the last resolver caller of this load: the collected
+      // approximations are complete here. Written before `ready`, so the
+      // stage-modal effect sees both in one run.
+      this.mtlxNotice = formatMtlxNotice(ignored);
+      mtlxIgnored = null;
       this.status = "ready";
       // Non-blocking: playback stays continuous if it starts before the
       // codes arrive; a superseding load discards the stale reply, and a
@@ -807,6 +829,7 @@ export const renderState = $state({
       return group;
     } catch (e) {
       if (generation !== loadGeneration) return null;
+      mtlxIgnored = null;
       sceneLoading = false;
       queuedTime = null;
       // Nothing applied: a queued edit refresh must still hand its callers

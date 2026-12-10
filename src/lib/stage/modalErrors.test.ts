@@ -57,6 +57,32 @@ describe("stageModalContent", () => {
     expect(content).toEqual({ notices: ["notice"], errors: ["real error"] });
   });
 
+  it("appends the MaterialX line after the composition notices", () => {
+    const content = stageModalContent({
+      ...base,
+      status: "ready",
+      compositionNotices: ["4 files skipped (unsupported format): a.mtlx, b.mtlx"],
+      mtlxNotice: "2 MaterialX materials approximated (noise): M_King_B, M_Queen_W",
+    });
+    expect(content?.notices).toEqual([
+      "4 files skipped (unsupported format): a.mtlx, b.mtlx",
+      "2 MaterialX materials approximated (noise): M_King_B, M_Queen_W",
+    ]);
+  });
+
+  it("shows the MaterialX line on its own when nothing else was skipped", () => {
+    const content = stageModalContent({
+      ...base,
+      status: "ready",
+      mtlxNotice: "1 MaterialX material approximated (noise): M_Noise",
+    });
+    expect(content).toEqual({
+      notices: ["1 MaterialX material approximated (noise): M_Noise"],
+      errors: [],
+    });
+    expect(stageModalContent({ ...base, status: "ready", mtlxNotice: null })).toBeNull();
+  });
+
   it("treats a missing notices field as empty (older backend)", () => {
     const content = stageModalContent({ ...base, status: "ready", compositionErrors: ["boom"] });
     expect(content).toEqual({ notices: [], errors: ["boom"] });

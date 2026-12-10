@@ -7,6 +7,9 @@ export interface StageErrorInput {
   error: string | null;
   compositionErrors: string[];
   compositionNotices?: string[];
+  // The MaterialX approximation line (materialx/notice.ts), appended after
+  // the composition notices; null when every material mapped exactly.
+  mtlxNotice?: string | null;
 }
 
 export interface StageModalContent {
@@ -18,7 +21,8 @@ export function stageModalContent(input: StageErrorInput): StageModalContent | n
   if (input.status === "error" && input.error) {
     return { notices: [], errors: ["Failed to open stage: " + input.error] };
   }
-  const notices = input.compositionNotices ?? [];
+  const notices = [...(input.compositionNotices ?? [])];
+  if (input.mtlxNotice) notices.push(input.mtlxNotice);
   if (notices.length === 0 && input.compositionErrors.length === 0) {
     return null;
   }

@@ -48,6 +48,12 @@ function readMaterials(filePath: string, deps: MtlxResolverDeps): Promise<MtlxMa
   return materials;
 }
 
+// Called at the start of every scene load, beside the texture cache: a
+// document edited on disk must not keep the first parse for the session.
+export function clearMtlxCache(): void {
+  documents.clear();
+}
+
 export async function applyMtlxResolution(
   infos: MaterialInfo[],
   deps: MtlxResolverDeps,
@@ -64,15 +70,15 @@ export async function applyMtlxResolution(
     return materials;
   };
 
-  const ignored = new Map<string, Set<string>>();
+  const ignored = new Map<string, { material: string; names: Set<string> }>();
   const resolved: MaterialInfo[] = [];
   for (const info of infos) {
     resolved.push(await resolveInfo(info, materialsFor, ignored));
   }
   return {
     resolved,
-    ignored: [...ignored]
-      .map(([material, names]) => ({ material, ignored: [...names].sort() }))
+    ignored: [...ignored.values()]
+      .map((entry) => ({ material: entry.material, ignored: [...entry.names].sort() }))
       .sort((a, b) => a.material.localeCompare(b.material)),
   };
 }
@@ -80,7 +86,7 @@ export async function applyMtlxResolution(
 async function resolveInfo(
   info: MaterialInfo,
   materialsFor: (filePath: string) => Promise<MtlxMaterial[] | null>,
-  ignored: Map<string, Set<string>>,
+  ignored: Map<string, { material: string; names: Set<string> }>,
 ): Promise<MaterialInfo> {
   const source = info.mtlx_source;
   if (!source) return info;
@@ -96,9 +102,12 @@ async function resolveInfo(
   const mapping = mapToPreviewSurface(material, documentDir(source.file_path));
   const unrepresented = new Set([...classifyDocument(material, "channels").ignored, ...mapping.ignored]);
   if (unrepresented.size > 0) {
-    const names = ignored.get(source.material_name) ?? new Set<string>();
-    for (const name of unrepresented) names.add(name);
-    ignored.set(source.material_name, names);
+    // Two documents can spell the same material name; the path keeps their
+    // lists apart, while the notice still prints the bare name.
+    const key = `${source.file_path}\0${source.material_name}`;
+    const entry = ignored.get(key) ?? { material: source.material_name, names: new Set<string>() };
+    for (const name of unrepresented) entry.names.add(name);
+    ignored.set(key, entry);
   }
 
   // A copy: the batch prefill shares one info object across every prim bound

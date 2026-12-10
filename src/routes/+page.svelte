@@ -229,6 +229,7 @@
       error: stageState.error,
       compositionErrors: stageState.stageInfo?.composition_errors ?? [],
       compositionNotices: stageState.stageInfo?.composition_notices ?? [],
+      mtlxNotice: renderState.mtlxNotice,
     });
     const changed = JSON.stringify(stageContent) !== prevStageModalKey;
     prevStageModalKey = JSON.stringify(stageContent);

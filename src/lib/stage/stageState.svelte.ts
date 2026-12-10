@@ -42,6 +42,8 @@ export const stageState = $state({
     selectionGeneration += 1;
     this.status = "loading";
     this.error = null;
+    // The previous stage's MaterialX notice belongs to its scene, not this one.
+    renderState.mtlxNotice = null;
     this.selectedPath = null;
     this.details = null;
     this.tree = [];
@@ -77,6 +79,7 @@ export const stageState = $state({
     this.details = null;
     this.status = "idle";
     this.error = null;
+    renderState.mtlxNotice = null;
   },
 
   async adoptOpenedStage(stageInfo: StageInfo): Promise<void> {
@@ -91,6 +94,7 @@ export const stageState = $state({
     this.details = null;
     this.status = "ready";
     this.error = null;
+    renderState.mtlxNotice = null;
   },
 
   // Lazy prim tree: the open flow never walks the stage for it. The panel
