@@ -9,6 +9,7 @@
 // scene builder draws that instead (materialx/shaderMaterial.ts).
 
 import type { MaterialInfo } from "../stage/types";
+import { notificationStore } from "../notifications/notificationStore.svelte";
 import { viewerSettings } from "../state/viewerSettings.svelte";
 import { classifyDocument } from "./classify";
 import { loadMtlxCore } from "./core";
@@ -265,6 +266,16 @@ async function resolveInfo(
     recordIgnored();
     if (error instanceof MtlxUniformError) {
       downgraded.push({ material: material.name, reason: error.message });
+    } else {
+      // No declared uniform explains this one (a numeric abort inside the
+      // generator, an unloaded glue): without a notice the approximation line
+      // reads as the document's own limit. The group coalesces the materials
+      // of one broken document into a single toast.
+      notificationStore.push({
+        kind: "warning",
+        text: "MaterialX shader generation failed: the material keeps the channel approximation",
+        group: "mtlx:shader:failed",
+      });
     }
     console.warn(`usdbee: cannot generate a shader for ${material.name}:`, error);
     return resolved;

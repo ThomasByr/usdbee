@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyMtlxResolution, clearMtlxCache } from "./resolve";
 import { viewerSettings } from "../state/viewerSettings.svelte";
+import { notificationStore } from "../notifications/notificationStore.svelte";
 import type { MaterialInfo } from "../stage/types";
 
 // Generation is the cost the shader cache removes, so the number of calls is the
@@ -210,6 +211,7 @@ describe("applyMtlxResolution", () => {
 
   it("keeps_the_channel_material_when_generation_fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    notificationStore.clearAll();
 
     // The core glue loads but has no generator: a clean rejection, not a crash.
     const { resolved } = await applyMtlxResolution([info("M_Mul", "/assets/unrelated.mtlx")], {
@@ -220,6 +222,27 @@ describe("applyMtlxResolution", () => {
 
     expect(resolved[0].mtlx_shader).toBeUndefined();
     expect(warn).toHaveBeenCalled();
+    // No uniform gate explains this one, so the approximation line alone would
+    // leave the user thinking the channels are all the document needed.
+    expect(notificationStore.toasts).toHaveLength(1);
+    expect(notificationStore.toasts[0].kind).toBe("warning");
+    expect(notificationStore.toasts[0].text).toContain("channel approximation");
+    warn.mockRestore();
+  });
+
+  it("coalesces a repeated generation failure into one warning", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    notificationStore.clearAll();
+
+    // A document with many failing materials must not stack a pile of toasts.
+    await applyMtlxResolution([info("M_Mul", "/assets/repeat.mtlx"), info("M_Mul", "/assets/repeat.mtlx")], {
+      fetchDocument: async () => MULTIPLY,
+      coreUrl: CORE_URL,
+      genUrl: CORE_URL,
+    });
+
+    expect(notificationStore.toasts).toHaveLength(1);
+    expect(notificationStore.toasts[0].count).toBe(2);
     warn.mockRestore();
   });
 

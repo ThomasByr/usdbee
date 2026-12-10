@@ -2575,7 +2575,9 @@ describe("renderState MaterialX notice", () => {
     await renderState.loadRenderScene();
 
     // Two notices, not one joined line: the approximation is information, the
-    // unreadable document is a warning that stays on screen longer.
+    // unreadable document is a warning that stays on screen longer. The third
+    // is the generator's own failure: this build cannot draw the noise, so the
+    // material is approximated and the user is told which line was the cause.
     expect(notificationStore.history).toEqual([
       expect.objectContaining({
         kind: "warning",
@@ -2584,6 +2586,10 @@ describe("renderState MaterialX notice", () => {
       expect.objectContaining({
         kind: "info",
         text: "1 MaterialX material approximated (base_color, noise): M_Noise",
+      }),
+      expect.objectContaining({
+        kind: "warning",
+        text: "MaterialX shader generation failed: the material keeps the channel approximation",
       }),
     ]);
     warn.mockRestore();
