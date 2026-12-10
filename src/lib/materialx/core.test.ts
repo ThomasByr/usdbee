@@ -1,6 +1,9 @@
 // The vendored bindings are loaded from static/, which SvelteKit serves at
 // /materialx/. The emscripten glue resolves its sibling .wasm from
 // import.meta.url, so the test hands it a file URL of the same pair.
+//
+// Every test passes a URL explicitly, so the default one is untested here: a
+// wrong default would still pass. Task 8's GUI check covers the served path.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -17,6 +20,18 @@ describe("loadMtlxCore", () => {
     await core.readFromXmlString(doc, readFileSync(fileURLToPath(FIXTURE), "utf8"));
 
     expect(doc.getNode("King_B")?.getName()).toBe("King_B");
+  });
+
+  it("does not cache a failed load", async () => {
+    const missing = new URL("../../../static/materialx/NoSuchCore.js", import.meta.url).href;
+
+    const first = loadMtlxCore(missing);
+    await expect(first).rejects.toThrow();
+
+    // A poisoned cache would hand back the settled rejection instead.
+    const second = loadMtlxCore(missing);
+    expect(second).not.toBe(first);
+    await expect(second).rejects.toThrow();
   });
 
   it("is memoized", async () => {

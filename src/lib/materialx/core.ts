@@ -18,22 +18,26 @@ export type MtlxDocument = {
 
 export type MtlxCoreModule = {
   createDocument: () => MtlxDocument;
-  // The build returns a promise; awaiting a plain return stays correct.
-  readFromXmlString: (doc: MtlxDocument, text: string) => Promise<void> | void;
+  // Promise-only in this build: a caller that drops the await never parses.
+  readFromXmlString: (doc: MtlxDocument, text: string) => Promise<void>;
 };
 
 const CORE_URL = "/materialx/JsMaterialXCore.js";
 
-// One module instance per URL: instantiating the wasm again would leak a
-// second heap for no gain.
+// One module instance per URL. The map mainly keeps the fixture URL of a test
+// out of the app's default cache.
 const cores = new Map<string, Promise<MtlxCoreModule>>();
 
 export function loadMtlxCore(url: string = CORE_URL): Promise<MtlxCoreModule> {
   let core = cores.get(url);
   if (!core) {
-    core = import(/* @vite-ignore */ url).then((mod: { default: () => Promise<MtlxCoreModule> }) =>
-      mod.default(),
-    );
+    core = import(/* @vite-ignore */ url)
+      .then((mod: { default: () => Promise<MtlxCoreModule> }) => mod.default())
+      // A transient fetch failure must not poison every later call.
+      .catch((error: unknown) => {
+        cores.delete(url);
+        throw error;
+      });
     cores.set(url, core);
   }
   return core;
