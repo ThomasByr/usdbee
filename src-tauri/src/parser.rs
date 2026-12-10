@@ -1,6 +1,6 @@
 use crate::fetcher::{fetch_and_cache_url, get_usdbee_cache_dir};
 use crate::models::UsdDependencyNode;
-use crate::mtlx::{image_paths, read_document};
+use crate::mtlx::{document_paths, image_paths, read_document};
 use crate::omniverse::resolve_omniverse_uri;
 
 use openusd::usd::Stage;
@@ -57,22 +57,17 @@ pub fn dependency_scan_from_stage(stage: &Stage, root: &Path) -> Result<Dependen
     let root_dir = root.parent().unwrap_or(Path::new(""));
     let deps = match all_dependencies(stage, Root::Path(&root_str)) {
         Ok(deps) => deps,
-        // A MaterialX layer is a dependency usdbee reads itself: the document
-        // and the images it names join the layer stack the walk could reach.
-        Err(openusd::Error::UnsupportedFormat(identifier)) if is_materialx(&identifier) => {
-            let mut scan = layer_stack_scan(stage, &root);
-            scan.entries
-                .extend(materialx_entries(&identifier, root_dir));
-            return Ok(scan);
-        }
         // The stage opened this far, so the walk only failed on an asset
         // openusd cannot read: a layer format its registry leaves unregistered
         // (`.mtlx`), or a path it cannot expand (a clip template, a variable
-        // expression). Answer from the layer stack.
-        Err(
-            openusd::Error::UnsupportedFormat(_)
-            | openusd::Error::Dependency(openusd::usd_utils::DependencyError::Unsupported { .. }),
-        ) => return Ok(layer_stack_scan(stage, &root)),
+        // expression). Answer from the layer stack, plus the MaterialX
+        // documents the walk never reached.
+        Err(openusd::Error::UnsupportedFormat(identifier)) => {
+            return Ok(degraded_scan(stage, &root, Some(&identifier)))
+        }
+        Err(openusd::Error::Dependency(openusd::usd_utils::DependencyError::Unsupported {
+            ..
+        })) => return Ok(degraded_scan(stage, &root, None)),
         Err(e) => {
             return Err(format!(
                 "Failed to compute dependencies of {}: {}",
@@ -127,11 +122,11 @@ pub fn dependency_scan_from_stage(stage: &Stage, root: &Path) -> Result<Dependen
 /// layer stack, without the root layer (the full walk leaves it out too) and
 /// without the session layers (bookkeeping, not scene content).
 /// shortcut: assets of healthy layers (e.g. a root-layer PNG) are not
-/// rediscovered, and an asset expansion openusd cannot compute (a clip
-/// template, a variable expression) hides the assets it would have found;
-/// upgrade when openusd's format registry reads MaterialX and its walk
-/// expands these paths (openusd issues #214/#215) and the full walk succeeds
-/// again.
+/// rediscovered when an `.mdl` arc or a clip template stops the walk, and the
+/// assets of a MaterialX document are only the images it names (no UDIM
+/// expansion); upgrade when openusd's format registry reads MaterialX and its
+/// walk expands these paths (openusd issues #214/#215) and the full walk
+/// succeeds again.
 fn layer_stack_scan(stage: &Stage, root: &Path) -> DependencyScan {
     let root_dir = root.parent().unwrap_or(Path::new(""));
     let root_id = clean(&root.to_string_lossy());
@@ -149,6 +144,30 @@ fn layer_stack_scan(stage: &Stage, root: &Path) -> DependencyScan {
         entries,
         degraded: true,
     }
+}
+
+/// The degraded answer to a walk an unreadable asset stopped: the layer stack,
+/// plus every MaterialX document the stage references and the images those
+/// name. Which asset aborted the walk must not decide what the scan reports, so
+/// the documents come from the stage; `unreadable` is added for an arc no
+/// composed prim carries.
+fn degraded_scan(stage: &Stage, root: &Path, unreadable: Option<&str>) -> DependencyScan {
+    let root_dir = root.parent().unwrap_or(Path::new(""));
+    let mut scan = layer_stack_scan(stage, root);
+    let mut documents = document_paths(stage);
+    documents.extend(
+        unreadable
+            .filter(|identifier| is_materialx(identifier))
+            .map(String::from),
+    );
+    for document in documents {
+        for entry in materialx_entries(&document, root_dir) {
+            if !scan.entries.iter().any(|known| known.key == entry.key) {
+                scan.entries.push(entry);
+            }
+        }
+    }
+    scan
 }
 
 /// MaterialX documents are the one layer format the scan reads itself, so its
@@ -173,8 +192,9 @@ fn materialx_entries(document: &str, root_dir: &Path) -> Vec<DependencyEntry> {
 }
 
 /// An asset the walk never probed: a MaterialX image, anchored to its document
-/// but not resolved by openusd. A missing one is a broken reference, as any
-/// other missing asset is.
+/// but not resolved by openusd. A missing one is reported unresolved without an
+/// error, as an MDL library is: a document naming textures usdbee cannot check
+/// is unsupported, not broken.
 fn asset_entry(identifier: &str, root_dir: &Path) -> DependencyEntry {
     let size = fs::metadata(identifier).map(|m| m.len()).ok();
     DependencyEntry {
@@ -184,9 +204,7 @@ fn asset_entry(identifier: &str, root_dir: &Path) -> DependencyEntry {
             resolved: size.is_some(),
             size_bytes: size,
             fallback_color: None,
-            error_msg: size
-                .is_none()
-                .then(|| "File not found at resolved location".to_string()),
+            error_msg: None,
         },
     }
 }

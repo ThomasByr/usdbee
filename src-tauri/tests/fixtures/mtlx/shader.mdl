@@ -1,0 +1,5 @@
+mdl 1.0;
+
+// A shader library no format in the registry reads: the dependency walk stops
+// at this file. It exists so the walk actually tries to open it.
+export module ::shader;

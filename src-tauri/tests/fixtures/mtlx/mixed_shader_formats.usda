@@ -1,0 +1,25 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# An Isaac/Omniverse style export: an MDL shader library and a MaterialX
+# material side by side. Neither layer format opens, so which arc aborts the
+# dependency walk must not decide what the scan reports.
+def Xform "World"
+{
+    def Scope "Looks"
+    {
+        def Scope "A_Mdl" (
+            prepend references = @./shader.mdl@</M>
+        )
+        {
+        }
+
+        def Scope "B_Mtlx" (
+            prepend references = @./with_texture.mtlx@</MaterialX/Materials>
+        )
+        {
+        }
+    }
+}

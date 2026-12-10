@@ -174,6 +174,55 @@ fn scan_includes_mtlx_and_its_textures() {
 }
 
 #[test]
+fn scan_reports_every_materialx_document() {
+    // The walk stops at the first layer it cannot open, so the documents it
+    // never reached must come from the stage itself.
+    let scan = scan_dependencies(&fixture("mtlx/two_documents.usda"))
+        .expect("MaterialX layers must not fail the scan");
+
+    let keys: Vec<&str> = scan.entries.iter().map(|e| e.key.as_str()).collect();
+    for key in ["with_texture.mtlx", "tex/a.jpg", "second.mtlx", "tex/b.jpg"] {
+        assert!(
+            keys.contains(&key),
+            "{key} is a dependency: {:?}",
+            scan.entries
+        );
+    }
+    assert_eq!(
+        keys.iter().filter(|key| key.ends_with(".mtlx")).count(),
+        2,
+        "each document once, though one arc is authored twice: {:?}",
+        scan.entries
+    );
+}
+
+#[test]
+fn scan_reports_materialx_when_a_different_format_aborts() {
+    // The MDL arc is authored first, so it is the one the walk stops at. The
+    // MaterialX document and its image are still scene dependencies.
+    let scan = scan_dependencies(&fixture("mtlx/mixed_shader_formats.usda"))
+        .expect("an unreadable layer format must not fail the scan");
+
+    assert!(scan.degraded, "the walk could not reach every layer");
+    let keys: Vec<&str> = scan.entries.iter().map(|e| e.key.as_str()).collect();
+    assert!(
+        keys.contains(&"with_texture.mtlx"),
+        "the MaterialX document is a dependency: {:?}",
+        scan.entries
+    );
+    assert!(
+        keys.contains(&"tex/a.jpg"),
+        "the image the document names is a dependency too: {:?}",
+        scan.entries
+    );
+    assert!(
+        !keys.contains(&"shader.mdl"),
+        "an MDL library is not a MaterialX document: {:?}",
+        scan.entries
+    );
+}
+
+#[test]
 fn unsupported_layer_format_degrades_the_scan() {
     // F1: a scene whose composition tolerates an unreadable layer format
     // (MaterialX here) must open with a degraded scan, not a failed one.
@@ -210,10 +259,10 @@ fn unsupported_layer_format_degrades_the_scan() {
 }
 
 #[test]
-fn degraded_scan_reports_the_layer_stack_only() {
-    // R1: the degraded scan answers with the stage's layer stack and stops
-    // there. Assets reached through the layers the unsupported format hid
-    // are not discovered.
+fn degraded_scan_reports_the_layer_stack_and_materialx() {
+    // R1: the degraded scan answers with the stage's layer stack, plus the
+    // MaterialX document the walk could not open. Assets of healthy layers
+    // stay undiscovered.
     let dir = tempfile::tempdir().unwrap();
     fs::copy(
         fixture("material_openpbr.mtlx"),

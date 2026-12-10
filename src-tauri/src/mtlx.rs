@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use openusd::sdf;
-use openusd::usd::Stage;
+use openusd::usd::{PrimPredicate, Stage};
 use openusd::vt::Value;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -42,15 +42,43 @@ pub fn source_for(stage: &Stage, target_path: &str) -> Option<MtlxSource> {
     None
 }
 
+/// Every MaterialX document the stage's prims reference, resolved against the
+/// layer that authors each arc, deduplicated and sorted.
+pub(crate) fn document_paths(stage: &Stage) -> Vec<String> {
+    let mut arcs: Vec<(String, Option<PathBuf>)> = Vec::new();
+    let _ = stage.traverse(PrimPredicate::DEFAULT, |path| {
+        arcs.extend(mtlx_arcs(stage, path));
+    });
+    let mut documents: Vec<String> = arcs
+        .iter()
+        .map(|(asset_path, layer_dir)| resolved(asset_path, layer_dir.as_deref()))
+        .collect();
+    documents.sort();
+    documents.dedup();
+    documents
+}
+
 /// The first `.mtlx` asset the prim's reference arcs name, with the directory
 /// of the layer that authors the arc: a relative asset path anchors there.
 fn mtlx_arc(stage: &Stage, path: &sdf::Path) -> Option<(String, Option<PathBuf>)> {
-    let prim = stage.prim(path.clone()).ok()?;
-    if !prim.is_valid().ok()? {
-        return None;
+    mtlx_arcs(stage, path).into_iter().next()
+}
+
+/// Every `.mtlx` asset the prim's own reference arcs name, each with the
+/// directory of the layer that authors it, strongest site first.
+fn mtlx_arcs(stage: &Stage, path: &sdf::Path) -> Vec<(String, Option<PathBuf>)> {
+    let mut arcs = Vec::new();
+    let Ok(prim) = stage.prim(path.clone()) else {
+        return arcs;
+    };
+    if !prim.is_valid().unwrap_or(false) {
+        return arcs;
     }
-    // Strongest spec first, so a stronger layer's arc outranks a weaker one's.
-    for site in prim.prim_stack().ok()? {
+    let Ok(sites) = prim.prim_stack() else {
+        return arcs;
+    };
+    // Strongest spec first, so a stronger layer's arcs outrank a weaker one's.
+    for site in sites {
         let Ok(layer) = site.layer.try_borrow() else {
             continue;
         };
@@ -76,16 +104,16 @@ fn mtlx_arc(stage: &Stage, path: &sdf::Path) -> Option<(String, Option<PathBuf>)
         let deleted = op.deleted_items();
         for reference in items.iter().filter(|item| !deleted.contains(item)) {
             if reference.asset_path.to_ascii_lowercase().ends_with(".mtlx") {
-                return Some((reference.asset_path.clone(), layer_dir(&layer)));
+                arcs.push((reference.asset_path.clone(), layer_dir(&layer)));
             }
         }
         if explicit {
-            // An explicit list naming no MaterialX document replaces every
-            // weaker arc, so none of them composes either.
-            return None;
+            // An explicit list replaces every weaker arc, so none of them
+            // composes either.
+            break;
         }
     }
-    None
+    arcs
 }
 
 /// The directory of the layer that authors an arc, `None` for an anonymous
@@ -145,19 +173,21 @@ pub fn image_paths(text: &str, base_dir: &Path) -> Vec<String> {
     paths
 }
 
-/// The `value` of an element carrying `<input name="file">` attributes.
+/// The `value` of an `<input name="file">` element's attributes.
 fn file_input(element: &BytesStart) -> Option<String> {
+    if element.name().as_ref() != "input" {
+        return None;
+    }
     let mut names_a_file = false;
     let mut value = None;
     for attribute in element.attributes().flatten() {
+        // An attribute the parser cannot normalize says nothing about the rest.
+        let Ok(normalized) = attribute.normalized_value(XmlVersion::Explicit1_0) else {
+            continue;
+        };
         match attribute.key.as_ref() {
-            "name" if attribute.normalized_value(XmlVersion::Explicit1_0).ok()? == "file" => {
-                names_a_file = true
-            }
-            "value" => {
-                let normalized = attribute.normalized_value(XmlVersion::Explicit1_0).ok()?;
-                value = Some(normalized.to_string());
-            }
+            "name" if normalized == "file" => names_a_file = true,
+            "value" => value = Some(normalized.to_string()),
             _ => {}
         }
     }
@@ -214,7 +244,7 @@ pub async fn get_mtlx_document(
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{image_paths, read_document, resolved};
+    use super::{document_paths, image_paths, read_document, resolved};
     use crate::materials::material_info;
     use crate::stage::open_stage;
 
@@ -338,6 +368,11 @@ mod tests {
             vec!["scene/tex/missing.jpg".to_string()],
             "an absent image keeps the authored spelling, anchored to the document"
         );
+        assert_eq!(
+            image_paths(text, Path::new("")),
+            vec!["tex/missing.jpg".to_string()],
+            "no directory to anchor to keeps the authored spelling"
+        );
     }
 
     #[test]
@@ -369,6 +404,70 @@ mod tests {
             vec![expected],
             "one entry for a file two nodes share"
         );
+    }
+
+    #[test]
+    fn image_paths_finds_nested_inputs_whatever_the_attribute_order() {
+        // Single quotes, an attribute authored before the one naming the file,
+        // and an input deep inside a nodegraph are all ordinary MaterialX.
+        // A sibling attribute the parser cannot normalize must not hide the
+        // file it sits beside.
+        let text = r#"<materialx version="1.39">
+  <nodegraph name="Graph">
+    <image name="base" type="color3">
+      <input value='tex/nested.jpg' name="file" colorspace="&unknown;" />
+    </image>
+  </nodegraph>
+</materialx>"#;
+        assert_eq!(
+            image_paths(text, Path::new("")),
+            vec!["tex/nested.jpg".to_string()]
+        );
+    }
+
+    #[test]
+    fn image_paths_ignores_a_file_attribute_on_another_element() {
+        let text = r#"<materialx version="1.39">
+  <parameter name="file" value="tex/parameter.jpg" />
+  <image name="base" type="color3">
+    <input name="file" value="tex/input.jpg" />
+  </image>
+</materialx>"#;
+        assert_eq!(
+            image_paths(text, Path::new("")),
+            vec!["tex/input.jpg".to_string()],
+            "only an input names a file"
+        );
+    }
+
+    #[test]
+    fn document_paths_reports_each_document_once_in_order() {
+        let (stage, _) = open_stage(&fixture("two_documents.usda")).expect("stage opens");
+
+        let documents = document_paths(&stage);
+
+        let names: Vec<String> = documents
+            .iter()
+            .map(|document| {
+                Path::new(document)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            vec!["second.mtlx", "with_texture.mtlx"],
+            "one entry per document, sorted, though one arc is authored twice"
+        );
+        for document in &documents {
+            assert!(
+                Path::new(document).is_file(),
+                "an existing document is reported by its path: {}",
+                document
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <image name="roughness" type="float">
+    <input name="file" type="filename" value="tex/b.jpg" />
+  </image>
+  <surfacematerial name="M_Rough" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="roughness" />
+  </surfacematerial>
+</materialx>
