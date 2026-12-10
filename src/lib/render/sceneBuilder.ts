@@ -327,6 +327,10 @@ async function fetchMaterial(
   // A document the channel path cannot draw answers its generated ESSL: it
   // renders through the raw shader material instead of the converter.
   if (materialInfo.mtlx_shader && allowGeneratedShader) {
+    // shortcut: the generated ESSL samples the scene's lights but no shadow
+    // map, so a generated material casts and receives nothing while the
+    // channel materials around it do; upstream has no PCF shadow node, so this
+    // needs a shadow term spliced into the generated shader.
     return buildMtlxShaderMaterial(
       materialInfo.mtlx_shader,
       materialInfo.mtlx_uniforms ?? {},

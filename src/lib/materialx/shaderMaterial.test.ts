@@ -6,7 +6,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
-import { setMtlxLightRig } from "../render/lightUniforms";
+import { mtlxEnvUniforms, setMtlxLightRig } from "../render/lightUniforms";
 import { buildMtlxShaderMaterial, PLACEHOLDER } from "./shaderMaterial";
 
 const VERTEX = `precision highp float;
@@ -32,16 +32,19 @@ void main()
 }
 `;
 
+// The final statement mirrors the generator's own: the material's surface
+// struct written to `out1`, which is where the output transform goes.
 const FRAGMENT = `precision highp float;
 
 uniform sampler2D mtlximage1_file;
 uniform float base;
 
-layout(location = 0) out vec4 outColor;
+out vec4 out1;
 
 void main()
 {
-    outColor = vec4(1.0);
+    surfaceshader shader_out = surfaceshader(vec3(0.5), vec3(0.0));
+    out1 = vec4(shader_out.color, 1.0);
 }
 `;
 
@@ -58,7 +61,7 @@ describe("buildMtlxShaderMaterial", () => {
 
     expect(material).toBeInstanceOf(THREE.RawShaderMaterial);
     expect(material.glslVersion).toBe(THREE.GLSL3);
-    expect(material.fragmentShader).toBe(FRAGMENT);
+    expect(material.fragmentShader).toContain("uniform sampler2D mtlximage1_file;");
 
     // MaterialX writes `texcoord_0 = i_texcoord_0;` and puts the image origin
     // bottom-left; three uploads images top-down.
@@ -121,15 +124,34 @@ describe("buildMtlxShaderMaterial", () => {
     expect(material.uniforms.base?.value).toBe(1);
   });
 
-  it("supplies_the_environment_block_at_zero_intensity", () => {
+  it("shares_the_environment_block_with_every_generated_material", () => {
     const material = buildMtlxShaderMaterial(SOURCES, {}, loadNothing);
 
-    // shortcut: no environment map reaches the generated path yet, so the
-    // samplers are a white 1x1 at zero intensity and the indirect term is 0.
-    expect(material.uniforms.u_envLightIntensity.value).toBe(0);
-    expect(material.uniforms.u_envRadianceSamples.value).toBe(0);
-    expect(material.uniforms.u_envRadiance.value).toBe(PLACEHOLDER);
-    expect(material.uniforms.u_envIrradiance.value).toBe(PLACEHOLDER);
+    // One record, like the light rig: the ambient setting writes one value.
+    expect(material.uniforms.u_envRadiance).toBe(mtlxEnvUniforms.u_envRadiance);
+    expect(material.uniforms.u_envIrradiance).toBe(mtlxEnvUniforms.u_envIrradiance);
+    expect(material.uniforms.u_envLightIntensity).toBe(mtlxEnvUniforms.u_envLightIntensity);
+  });
+
+  it("tone_maps_and_encodes_the_final_write", () => {
+    const material = buildMtlxShaderMaterial(SOURCES, {}, loadNothing);
+    const fragment = material.fragmentShader;
+
+    // The renderer tone maps ACES and encodes the output colour space inside
+    // each material shader; a RawShaderMaterial gets neither chunk, so linear
+    // values would reach the drawing buffer untouched.
+    expect(fragment).toContain(
+      "out1 = sRGBTransferOETF(vec4(ACESFilmicToneMapping(shader_out.color), 1.0));",
+    );
+    // three's own curve, not a copy: the ACES input matrix is its fingerprint.
+    expect(fragment).toContain("0.59719");
+    expect(fragment.indexOf("vec3 ACESFilmicToneMapping")).toBeLessThan(fragment.indexOf("void main()"));
+    // The renderer writes this uniform into every program it draws
+    // (WebGLRenderer.setProgram); the declaration is what it writes into.
+    expect(fragment).toContain("uniform float toneMappingExposure;");
+    // Supplying it here would overwrite the renderer's value: material
+    // uniforms upload after that write.
+    expect(material.uniforms.toneMappingExposure).toBeUndefined();
   });
 
   it("shares_the_light_rig_with_every_generated_material", () => {

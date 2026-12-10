@@ -112,7 +112,10 @@ describe("generated uniform coverage", () => {
     // The decoded texture replaces the placeholder on a promise chain.
     await new Promise((resolve) => setTimeout(resolve, 0));
     const bound = samplers.filter((name) => material.uniforms[name]?.value !== PLACEHOLDER);
-    expect(bound.sort()).toEqual(images.map(([name]) => name).sort());
+    // The environment block holds the shared fill texture rather than the
+    // placeholder, so the document's images are the ones a decode replaced.
+    const expected = [...images.map(([name]) => name), "u_envIrradiance", "u_envRadiance"];
+    expect(bound.sort()).toEqual(expected.sort());
     material.dispose();
   });
 
@@ -128,6 +131,22 @@ describe("generated uniform coverage", () => {
     expect(material.vertexShader).toContain("in vec3 tangent;");
     expect(material.vertexShader).toContain("tangentWorld = normalize(cross(helper, normalWorld));");
     expect(material.vertexShader).toContain("abs(normalWorld.y) < 0.99");
+    material.dispose();
+  });
+
+  it("tone_maps_the_final_write_of_the_real_generated_fragment", async () => {
+    const gen = await loadMtlxGenShader(GEN_URL);
+    const shader = await generateEssl(gen, DOCUMENT, "M_King_B", { baseDir: BASE_DIR });
+
+    // The final write is the generator's own last statement, and the material
+    // variable name is the document's: the splice has to survive both.
+    expect(shader.fragment).toContain("    out1 = vec4(King_B_out.color, 1.0);");
+
+    const material = buildMtlxShaderMaterial(shader, shader.uniforms, async () => new THREE.Texture());
+
+    expect(material.fragmentShader).toContain(
+      "out1 = sRGBTransferOETF(vec4(ACESFilmicToneMapping(King_B_out.color), 1.0));",
+    );
     material.dispose();
   });
 });

@@ -8,7 +8,14 @@
 
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { buildLightUniforms, mtlxLightUniforms, setMtlxLightRig, type MtlxRigLight } from "./lightUniforms";
+import {
+  buildLightUniforms,
+  mtlxEnvUniforms,
+  mtlxLightUniforms,
+  setMtlxAmbientFill,
+  setMtlxLightRig,
+  type MtlxRigLight,
+} from "./lightUniforms";
 
 function rigLight(intensity = 2): MtlxRigLight {
   return {
@@ -67,5 +74,31 @@ describe("buildLightUniforms", () => {
     setMtlxLightRig([]);
     expect(material.uniforms.u_numActiveLightSources.value).toBe(0);
     expect(material.uniforms.u_lightData.value).toEqual([]);
+  });
+});
+
+describe("setMtlxAmbientFill", () => {
+  it("lights_the_environment_block_from_the_ambient_intensity", () => {
+    // The generated path has no AmbientLight: its indirect fill is the
+    // environment block, so the channel path's ambient setting drives it.
+    setMtlxAmbientFill(0.4);
+
+    expect(mtlxEnvUniforms.u_envLightIntensity.value).toBe(0.4);
+    // Zero samples short-circuits the radiance integral to black, so an
+    // intensity alone would still draw nothing.
+    expect(mtlxEnvUniforms.u_envRadianceSamples.value).toBeGreaterThan(0);
+    expect(mtlxEnvUniforms.u_envRadiance.value).toBeInstanceOf(THREE.Texture);
+    expect(mtlxEnvUniforms.u_envIrradiance.value).toBe(mtlxEnvUniforms.u_envRadiance.value);
+
+    setMtlxAmbientFill(0);
+    expect(mtlxEnvUniforms.u_envLightIntensity.value).toBe(0);
+  });
+
+  it("reaches_a_material_built_before_the_setting_changed", () => {
+    const material = { uniforms: { ...mtlxEnvUniforms } };
+
+    setMtlxAmbientFill(1.5);
+
+    expect(material.uniforms.u_envLightIntensity.value).toBe(1.5);
   });
 });

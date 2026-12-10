@@ -6,7 +6,7 @@
 
 import * as THREE from "three";
 import type { MaterialTextureLoader } from "../render/materialConverter";
-import { mtlxLightUniforms } from "../render/lightUniforms";
+import { mtlxEnvUniforms, mtlxLightUniforms } from "../render/lightUniforms";
 
 export interface MtlxShaderSources {
   vertex: string;
@@ -51,6 +51,23 @@ const SAMPLER_DECLARATION = /^uniform sampler2D (\w+);$/gm;
 export const PLACEHOLDER = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 PLACEHOLDER.needsUpdate = true;
 
+// three's own output transform, spliced into the generated source: the renderer
+// tone maps ACES and converts the output colour space inside each material
+// shader, and a RawShaderMaterial receives neither chunk. Without them linear
+// values reach the drawing buffer untouched, so the same albedo draws far
+// darker than the channel path draws it. Both chunks are self-contained
+// global-scope GLSL that declares the exposure uniform the renderer writes into
+// every program it draws (WebGLRenderer.setProgram); a competing value in
+// material.uniforms would upload over it.
+const TONE_MAPPING = THREE.ShaderChunk.tonemapping_pars_fragment;
+const COLOR_SPACE = THREE.ShaderChunk.colorspace_pars_fragment;
+
+// The generator's last pixel-stage statement, the same shape for every
+// document: `out1 = vec4(<material struct>.color, 1.0);`. Only the struct name
+// follows the document.
+const MAIN_ENTRY = /^void main\(\)$/m;
+const FINAL_WRITE = /^(\s*)out1 = vec4\((.+), ([\d.]+)\);$/m;
+
 export function buildMtlxShaderMaterial(
   sources: MtlxShaderSources,
   uniforms: MtlxShaderUniforms,
@@ -59,6 +76,7 @@ export function buildMtlxShaderMaterial(
   const uniformValues: Record<string, THREE.IUniform> = {
     ...supportUniforms(),
     ...mtlxLightUniforms,
+    ...mtlxEnvUniforms,
     ...valueUniforms(uniforms, loadTexture),
   };
   // A sampler the source declares and no value answers is left on whatever
@@ -69,7 +87,7 @@ export function buildMtlxShaderMaterial(
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: bindAttributes(deriveTangent(flipTexcoords(sources.vertex))),
-    fragmentShader: sources.fragment,
+    fragmentShader: toneMap(sources.fragment),
     uniforms: uniformValues,
   });
   // The generated template names its matrices itself, so three's automatic
@@ -96,17 +114,26 @@ function supportUniforms(): Record<string, THREE.IUniform> {
     // A closed surface refracted from behind: the reference viewer's own
     // default, and what the channel path draws.
     u_refractionTwoSided: { value: 0 },
-    // shortcut: the app has no environment map for the generated path, so the
-    // env block is a white 1x1 at zero intensity and the indirect term is zero;
-    // upgrade to the scene environment (or a prefiltered studio probe) when
-    // generated materials must carry ambient light.
+    // Unrotated: the stand-in fill (render/lightUniforms.ts) is uniform.
     u_envMatrix: { value: new THREE.Matrix4() },
-    u_envRadiance: { value: PLACEHOLDER },
-    u_envIrradiance: { value: PLACEHOLDER },
-    u_envLightIntensity: { value: 0 },
-    u_envRadianceMips: { value: 1 },
-    u_envRadianceSamples: { value: 0 },
   };
+}
+
+// The renderer's output transform, at the one statement the generated pixel
+// stage writes its result to.
+function toneMap(fragment: string): string {
+  return (
+    fragment
+      // Global scope, before the first use: the curve functions and the exposure
+      // uniform they read.
+      .replace(MAIN_ENTRY, () => `${TONE_MAPPING}${COLOR_SPACE}\nvoid main()`)
+      // Tone map first, then encode, as the renderer's own shaders do.
+      .replace(
+        FINAL_WRITE,
+        (_match, indent: string, color: string, alpha: string) =>
+          `${indent}out1 = sRGBTransferOETF(vec4(ACESFilmicToneMapping(${color}), ${alpha}));`,
+      )
+  );
 }
 
 function flipTexcoords(vertex: string): string {

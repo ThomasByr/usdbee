@@ -18,7 +18,7 @@ import {
   poseBufferAnchoredAt,
 } from "$lib/render/posePrefetch";
 import { disposeScene } from "$lib/render/sceneBuilder";
-import { setMtlxLightRig, type MtlxRigLight } from "$lib/render/lightUniforms";
+import { setMtlxAmbientFill, setMtlxLightRig, type MtlxRigLight } from "$lib/render/lightUniforms";
 import { clearTextureCache } from "$lib/render/textureCache";
 import { isExrPath } from "$lib/render/textureLoaders";
 import { upAxisRotation } from "$lib/stage/upAxis";
@@ -494,11 +494,14 @@ export function syncLightRig(viewer: RendererKit, lightAzimuth: number, lightEle
     viewer.dirLight.target.updateMatrixWorld();
     setMtlxLightRig([rigLight(viewer.dirLight)]);
   }
+  // The generated path cannot see an AmbientLight: its fill is the environment
+  // block, so the same setting drives both.
+  setMtlxAmbientFill(viewerSettings.ambientIntensity);
 }
 
 // The rig as a generated shader sees it: one directional light travelling from
-// the light toward its target. The ambient fill has no counterpart in the
-// generated ESSL (no environment block is supplied), so it is not packed.
+// the light toward its target. The ambient fill is not a light here: it goes to
+// the environment block (setMtlxAmbientFill).
 function rigLight(light: THREE.DirectionalLight): MtlxRigLight {
   const direction = light.target.position.clone().sub(light.position);
   return {
