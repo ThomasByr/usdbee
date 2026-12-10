@@ -166,6 +166,20 @@ describe("notificationStore", () => {
     expect(historyTexts()).toEqual(["That prim is instanced"]);
   });
 
+  it("re-arms the full lifetime when a grouped notice coalesces", () => {
+    notificationStore.push({ kind: "warning", text: "That prim is instanced", group: "gizmo-gate" });
+    // One second in, still inside the coalescing window.
+    vi.advanceTimersByTime(1000);
+    notificationStore.push({ kind: "warning", text: "That prim is instanced", group: "gizmo-gate" });
+
+    // Past the first push's deadline, the re-armed timer still holds the toast.
+    vi.advanceTimersByTime(WARNING_LIFETIME_MS - 999);
+    expect(texts()).toEqual(["That prim is instanced"]);
+
+    vi.advanceTimersByTime(1000);
+    expect(texts()).toEqual([]);
+  });
+
   it("stacks the same text again once the window has passed", () => {
     notificationStore.push({ kind: "warning", text: "That prim is instanced", group: "gizmo-gate" });
     vi.advanceTimersByTime(COALESCE_MS + 1);

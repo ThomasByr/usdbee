@@ -37,8 +37,14 @@ afterEach(() => {
 });
 
 describe("NotificationToast", () => {
-  it("renders nothing while there is no notice", () => {
+  it("keeps the live region in place while there is no notice", () => {
     render();
+
+    // The region must exist before its first content, or screen readers miss it.
+    const stack = host.querySelector<HTMLElement>(".notice-stack")!;
+    expect(stack.getAttribute("role")).toBe("status");
+    expect(stack.getAttribute("aria-live")).toBe("polite");
+    expect(stack.textContent!.trim()).toBe("");
     expect(cards()).toEqual([]);
   });
 

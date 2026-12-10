@@ -3,35 +3,35 @@
 
   // Corner stack of the live notices. It never dismisses anything by itself:
   // the store's lifetimes do, and this component only reports the pointer.
+  // The stack is always in the DOM so the live region exists before its first
+  // content: a region created with its first message is commonly missed.
 </script>
 
-{#if notificationStore.toasts.length > 0}
-  <div class="notice-stack" role="status" aria-live="polite">
-    {#each notificationStore.toasts as notice (notice.id)}
-      <div
-        class="notice-toast"
-        class:is-warning={notice.kind === "warning"}
-        class:is-error={notice.kind === "error"}
-        role="group"
-        onmouseenter={() => notificationStore.pause(notice.id)}
-        onmouseleave={() => notificationStore.resume(notice.id)}
+<div class="notice-stack" role="status" aria-live="polite">
+  {#each notificationStore.toasts as notice (notice.id)}
+    <div
+      class="notice-toast"
+      class:is-warning={notice.kind === "warning"}
+      class:is-error={notice.kind === "error"}
+      role="group"
+      onmouseenter={() => notificationStore.pause(notice.id)}
+      onmouseleave={() => notificationStore.resume(notice.id)}
+    >
+      <span class="notice-text">{notice.text}</span>
+      {#if notice.count > 1}
+        <span class="notice-count" title="Repeated {notice.count} times">{notice.count}</span>
+      {/if}
+      <button
+        class="notice-close"
+        aria-label="Dismiss notification"
+        title="Dismiss"
+        onclick={() => notificationStore.dismiss(notice.id)}
       >
-        <span class="notice-text">{notice.text}</span>
-        {#if notice.count > 1}
-          <span class="notice-count" title="Repeated {notice.count} times">{notice.count}</span>
-        {/if}
-        <button
-          class="notice-close"
-          aria-label="Dismiss notification"
-          title="Dismiss"
-          onclick={() => notificationStore.dismiss(notice.id)}
-        >
-          &#215;
-        </button>
-      </div>
-    {/each}
-  </div>
-{/if}
+        &#215;
+      </button>
+    </div>
+  {/each}
+</div>
 
 <style>
   /* Bottom-right, stacking upward: the DOM is newest-first, so column-reverse

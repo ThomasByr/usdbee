@@ -176,6 +176,9 @@ export class RendererKit {
     this.stats.dom.style.top = "10px";
     this.stats.dom.style.right = "10px";
     this.stats.dom.style.left = "auto";
+    // three's Stats ships z-index 10000; demote the readout under the app's
+    // chrome so overlays the user opened (bell panel, command palette) win.
+    this.stats.dom.style.zIndex = "5";
     if (this.canvas && this.canvas?.parentElement) {
       this.canvas?.parentElement.appendChild(this.stats.dom);
     }

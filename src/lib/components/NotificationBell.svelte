@@ -135,7 +135,9 @@
     position: absolute;
     top: 100%;
     right: 0;
-    z-index: 20;
+    /* Above the in-app overlays (20/30) and, with the perf readout demoted in
+       RendererKit, below the command palette and modal overlays. */
+    z-index: 40;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -195,6 +197,10 @@
   }
 
   .notice-entry-text {
+    /* A flex item refuses to shrink below its content without these two, and
+       the long MaterialX line then runs past the panel's right edge. */
+    flex: 1;
+    min-width: 0;
     overflow-wrap: anywhere;
   }
 

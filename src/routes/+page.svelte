@@ -40,7 +40,7 @@
   import { layerTextState } from "$lib/state/layerTextState.svelte";
   import { renderState, toAbsoluteTime } from "$lib/render/renderState.svelte";
   import type { GizmoMode } from "$lib/render/xformOps";
-  import { stageNotices } from "$lib/stage/modalErrors";
+  import { publishStageNotices } from "$lib/stage/modalErrors";
   import { notificationStore } from "$lib/notifications/notificationStore.svelte";
   import NotificationToast from "$lib/components/NotificationToast.svelte";
   import Viewport from "$lib/components/Viewport.svelte";
@@ -216,18 +216,20 @@
   }
 
   // The stage's composition messages and notices go to the app's notice
-  // channel (corner toasts + bell). A failure of an action the user just took
-  // (usd-load-error, Three.js catch, export, dependency errors) keeps the
-  // blocking modal: it must not fade away.
+  // channel (corner toasts + bell). A failed open keeps the blocking modal:
+  // that is the failure of the action the user just took, and the tree only
+  // carries the generic text.
   $effect(() => {
-    for (const notice of stageNotices({
-      status: stageState.status,
-      error: stageState.error,
-      compositionErrors: stageState.stageInfo?.composition_errors ?? [],
-      compositionNotices: stageState.stageInfo?.composition_notices ?? [],
-    })) {
-      notificationStore.push(notice);
-    }
+    publishStageNotices(
+      {
+        status: stageState.status,
+        error: stageState.error,
+        compositionErrors: stageState.stageInfo?.composition_errors ?? [],
+        compositionNotices: stageState.stageInfo?.composition_notices ?? [],
+      },
+      (notice) => notificationStore.push(notice),
+      (text) => loadOrchestrator.openErrorModal(text),
+    );
   });
 
   $effect(() => {

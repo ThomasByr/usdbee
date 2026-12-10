@@ -31,3 +31,19 @@ export function stageNotices(input: StageNoticeInput): StageNotice[] {
     ...input.compositionErrors.map((text) => notice("error", text)),
   ];
 }
+
+// A failed open is the failure of an action the user just took, so it keeps the
+// blocking modal: a corner toast would fade while the eye is at the file picker.
+// Everything else the stage reports is a notice.
+export function publishStageNotices(
+  input: StageNoticeInput,
+  push: (notice: StageNotice) => void,
+  fail: (text: string) => void,
+): void {
+  const notices = stageNotices(input);
+  if (input.status === "error" && input.error) {
+    fail(notices[0].text);
+    return;
+  }
+  for (const entry of notices) push(entry);
+}
