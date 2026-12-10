@@ -19,6 +19,7 @@ function material(nodeTypes: string[]): MtlxMaterial {
     constants: new Map(),
     images: [],
     normalMaps: [],
+    authoredInputs: [],
     nodeTypes,
     unresolved: [],
   };

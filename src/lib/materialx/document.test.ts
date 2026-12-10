@@ -69,6 +69,17 @@ describe("readDocument", () => {
     expect(black.constants.get("subsurface_scale")).toEqual({ value: [0.003], type: "float" });
     expect(black.nodeTypes).toEqual(["image", "normalmap", "standard_surface"]);
     expect(black.unresolved).toEqual([]);
+    // Three of these reach the same image element, so the image list names one.
+    expect(black.authoredInputs).toEqual([
+      "base_color",
+      "metalness",
+      "normal",
+      "specular_roughness",
+      "subsurface",
+      "subsurface_color",
+      "subsurface_radius",
+      "subsurface_scale",
+    ]);
 
     expect(white.images[0]).toEqual({
       name: "base_color",
@@ -98,6 +109,7 @@ describe("readDocument", () => {
     ]);
     expect(nested.nodeTypes).toEqual(["image", "open_pbr_surface"]);
     expect(nested.unresolved).toEqual([]);
+    expect(nested.authoredInputs).toEqual(["base_color"]);
   });
 
   it("terminates on a self-referential input and records it", async () => {
@@ -106,6 +118,7 @@ describe("readDocument", () => {
     expect(materials).toHaveLength(1);
     const [cyclic] = materials;
     expect(cyclic.unresolved).toEqual(["base_color"]);
+    expect(cyclic.authoredInputs).toEqual(["base_color"]);
     expect(cyclic.images).toEqual([]);
     expect(cyclic.nodeTypes).toEqual(["mix", "standard_surface"]);
   });

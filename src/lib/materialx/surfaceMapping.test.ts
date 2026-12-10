@@ -1,7 +1,7 @@
 // The mapper is pure, so the hand-built materials below carry exactly the
 // MaterialX inputs each rule needs. The chess document is the one real case:
 // it fixes the shape of a mapped surface against a file that ships with the
-// repo.
+// repo, and its shared image is what forces the authored-input report.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ function material(overrides: Partial<MtlxMaterial> = {}): MtlxMaterial {
     constants: new Map(),
     images: [],
     normalMaps: [],
+    authoredInputs: [],
     nodeTypes: ["standard_surface"],
     unresolved: [],
     ...overrides,
@@ -52,7 +53,26 @@ describe("mapToPreviewSurface", () => {
       "/assets/king/tex/king_black_normal.jpg",
     ]);
     expect(mapped.surface?.normal).toBeNull();
-    expect(mapped.ignored).toEqual(["subsurface", "subsurface_scale"]);
+    expect(mapped.ignored).toEqual([
+      "subsurface",
+      "subsurface_color",
+      "subsurface_radius",
+      "subsurface_scale",
+    ]);
+  });
+
+  it("every_authored_input_is_mapped_or_ignored", async () => {
+    // The four inputs the channel path draws; any other authored input must be
+    // named in ignored, or the user-facing notice loses it.
+    const drawn = ["base_color", "metalness", "normal", "specular_roughness"];
+
+    for (const name of ["M_King_B", "M_King_W"]) {
+      const chess = await chessMaterial(name);
+      const mapped = mapToPreviewSurface(chess, "/assets/king");
+      const reported = new Set([...mapped.ignored, ...drawn]);
+
+      expect(chess.authoredInputs.filter((input) => !reported.has(input))).toEqual([]);
+    }
   });
 
   it("float_image_gets_raw_colour_space_and_colour_image_gets_srgb", () => {
@@ -62,6 +82,7 @@ describe("mapToPreviewSurface", () => {
           { name: "base_color", file_path: "/tex/base.jpg", color_space: "sRGB" },
           { name: "metalness", file_path: "/tex/metal.jpg", color_space: "raw" },
         ],
+        authoredInputs: ["base_color", "metalness"],
       }),
       "",
     );
@@ -93,6 +114,7 @@ describe("mapToPreviewSurface", () => {
           ["specular", { value: [1], type: "float" }],
         ]),
         images: [{ name: "subsurface_color", file_path: "/tex/scatter.jpg", color_space: "raw" }],
+        authoredInputs: ["base_color", "specular", "subsurface", "subsurface_color", "subsurface_scale"],
       }),
       "",
     );
@@ -102,10 +124,79 @@ describe("mapToPreviewSurface", () => {
     expect(mapped.ignored).toEqual(["specular", "subsurface", "subsurface_color", "subsurface_scale"]);
   });
 
+  it("an_input_the_walk_cannot_resolve_is_reported", () => {
+    // A constant or multiply node is a channel node, so no image and no
+    // constant reaches the mapper: the name must still surface.
+    const mapped = mapToPreviewSurface(material({ authoredInputs: ["base_color"] }), "");
+
+    expect(mapped.surface).toBeNull();
+    expect(mapped.ignored).toEqual(["base_color"]);
+  });
+
+  it("unrepresentable_textures_are_reported_by_input_name", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        images: [
+          { name: "coat", file_path: "/tex/coat.png", color_space: "raw" },
+          { name: "occlusion", file_path: "/tex/ao.png", color_space: "raw" },
+        ],
+        authoredInputs: ["coat", "occlusion"],
+      }),
+      "",
+    );
+
+    expect(mapped.surface).toBeNull();
+    expect(mapped.ignored).toEqual(["coat", "occlusion"]);
+  });
+
+  it("two_images_on_one_channel_share_a_slot", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        images: [
+          { name: "base_color", file_path: "/tex/first.png", color_space: "sRGB" },
+          { name: "base_color", file_path: "/tex/second.png", color_space: "sRGB" },
+        ],
+        authoredInputs: ["base_color"],
+      }),
+      "",
+    );
+
+    expect(mapped.surface?.textures.map((texture) => texture.file_path)).toEqual(["/tex/first.png"]);
+    expect(mapped.ignored).toEqual([]);
+  });
+
+  it("a_direct_normal_image_is_raw", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        images: [{ name: "normal", file_path: "/tex/normal.jpg", color_space: "sRGB" }],
+        authoredInputs: ["normal"],
+      }),
+      "",
+    );
+
+    expect(mapped.surface?.textures.map((texture) => [texture.input, texture.color_space])).toEqual([
+      ["normal", "raw"],
+    ]);
+  });
+
+  it("an_empty_texture_path_makes_no_slot", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        images: [{ name: "base_color", file_path: "", color_space: "sRGB" }],
+        authoredInputs: ["base_color"],
+      }),
+      "",
+    );
+
+    expect(mapped.surface).toBeNull();
+    expect(mapped.ignored).toEqual(["base_color"]);
+  });
+
   it("missing_texture_file_still_maps_the_slot", () => {
     const mapped = mapToPreviewSurface(
       material({
         images: [{ name: "specular_roughness", file_path: "tex/absent.png", color_space: "raw" }],
+        authoredInputs: ["specular_roughness"],
       }),
       "/elsewhere/king",
     );
@@ -133,6 +224,7 @@ describe("mapToPreviewSurface", () => {
           ["subsurface", { value: [0.5], type: "float" }],
           ["transmission_weight", { value: [1], type: "float" }],
         ]),
+        authoredInputs: ["spectrum", "subsurface", "transmission_weight"],
         unresolved: ["spectrum"],
       }),
       "",

@@ -22,6 +22,10 @@ export interface MtlxMaterial {
   constants: Map<string, { value: number[]; type: string }>;
   images: MtlxImageInput[];
   normalMaps: MtlxNormalInput[];
+  // Every surface input the document spells out, sorted. The image list keys by
+  // element, so several inputs can share one entry; this field is the
+  // input-level truth the mapper reports the unrepresentable ones from.
+  authoredInputs: string[];
   nodeTypes: string[];
   unresolved: string[];
 }
@@ -71,10 +75,14 @@ function readMaterial(
   const images = new Map<string, MtlxImageInput>();
   const normalMaps = new Map<string, MtlxNormalInput>();
   const constants = new Map<string, { value: number[]; type: string }>();
+  const authoredInputs = new Set<string>();
   const unresolved: string[] = [];
 
   for (const input of surface.getInputs()) {
     const name = input.getName();
+    if (input.hasValue() || input.hasNodeName() || input.hasNodeGraphString()) {
+      authoredInputs.add(name);
+    }
     if (input.hasValue() && input.getValueString() !== "") {
       constants.set(name, { value: parseValue(input.getValueString()), type: input.getType() });
     }
@@ -88,6 +96,7 @@ function readMaterial(
     constants,
     images: [...images.values()],
     normalMaps: [...normalMaps.values()],
+    authoredInputs: [...authoredInputs].sort(),
     nodeTypes: [...nodeTypes].sort(),
     unresolved,
   };

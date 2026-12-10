@@ -33,7 +33,11 @@ export type MtlxPort = MtlxElement & {
   getOutputString: () => string;
   // Null when the named node or graph does not exist.
   getConnectedNode: () => MtlxNode | null;
+  // Authored-ness: true only for an input the document spells out, so an
+  // input left to the node definition answers false on all three.
   hasValue: () => boolean;
+  hasNodeName: () => boolean;
+  hasNodeGraphString: () => boolean;
   getValueString: () => string;
 };
 

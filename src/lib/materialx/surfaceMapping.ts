@@ -62,39 +62,41 @@ const COLOR_COMPONENTS = 3;
 
 export function mapToPreviewSurface(material: MtlxMaterial, baseDir: string): SurfaceMapping {
   const surface = unauthoredSurface();
-  const ignored = new Set(material.unresolved);
-  let mapped = false;
+  // Names this mapping represents; everything else the document authored has to
+  // be reported, so no channel and no texture vanishes without a word.
+  const represented = new Set<string>();
+  const slots = new Set<string>();
 
   for (const [name, constant] of material.constants) {
-    if (applyConstant(surface, name, constant)) mapped = true;
-    else ignored.add(name);
+    if (applyConstant(surface, name, constant)) represented.add(name);
   }
 
   for (const image of material.images) {
-    const input = image.name;
-    const channel = INPUT_CHANNELS[input];
-    const texture = channel ? TEXTURE_INPUTS[channel] : undefined;
-    if (!texture) {
-      ignored.add(input);
-      continue;
-    }
-    surface.textures.push(textureInput(texture, image.file_path, image.color_space, baseDir));
-    mapped = true;
+    const channel = INPUT_CHANNELS[image.name];
+    const slot = channel ? TEXTURE_INPUTS[channel] : undefined;
+    // An empty path fills no slot; the input is still authored, so the report
+    // below names it.
+    if (!slot || !image.file_path || slots.has(slot)) continue;
+    slots.add(slot);
+    const colorSpace = channel === "normal" ? "raw" : image.color_space;
+    surface.textures.push(textureInput(slot, image.file_path, colorSpace, baseDir));
+    represented.add(image.name);
   }
 
   // document.ts already lists only the normalmap-fed images here; a graph that
   // reached the input by another name is not this channel.
   for (const normalMap of material.normalMaps) {
-    if (INPUT_CHANNELS[normalMap.name] !== "normal") {
-      ignored.add(normalMap.name);
-      continue;
-    }
-    if (surface.textures.some((texture) => texture.input === "normal")) continue;
+    if (INPUT_CHANNELS[normalMap.name] !== "normal" || !normalMap.file_path) continue;
+    if (slots.has("normal")) continue;
+    slots.add("normal");
     surface.textures.push(textureInput("normal", normalMap.file_path, "raw", baseDir));
-    mapped = true;
+    represented.add(normalMap.name);
   }
 
-  return { surface: mapped ? surface : null, ignored: [...ignored].sort() };
+  const ignored = [...new Set([...material.authoredInputs, ...material.unresolved])]
+    .filter((name) => !represented.has(name))
+    .sort();
+  return { surface: represented.size > 0 ? surface : null, ignored };
 }
 
 // Unauthored channels stay null: the converter already knows what null means
