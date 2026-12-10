@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMtlxFailureNotice, formatMtlxNotice } from "./notice";
+import { formatMtlxDowngradeNotice, formatMtlxFailureNotice, formatMtlxNotice } from "./notice";
 
 describe("formatMtlxNotice", () => {
   it("empty_input_answers_null", () => {
@@ -49,6 +49,33 @@ describe("formatMtlxNotice", () => {
         { material: "M_B", ignored: ["noise", "base_color"] },
       ]),
     ).toBe("2 MaterialX materials approximated (base_color, noise, ramp): M_A, M_B");
+  });
+});
+
+describe("formatMtlxDowngradeNotice", () => {
+  it("empty_input_answers_null", () => {
+    expect(formatMtlxDowngradeNotice([])).toBeNull();
+  });
+
+  it("names_the_material_and_the_uniform_it_could_not_answer", () => {
+    expect(
+      formatMtlxDowngradeNotice([
+        { material: "M_Gate", reason: "M_Gate declares no image for mtlximage1_file" },
+      ]),
+    ).toBe(
+      "1 MaterialX material kept on the channel approximation (M_Gate declares no image for mtlximage1_file): M_Gate",
+    );
+  });
+
+  it("dedupes_materials_and_reasons", () => {
+    expect(
+      formatMtlxDowngradeNotice([
+        { material: "M_B", reason: "cannot answer mtlximage1_file" },
+        { material: "M_A", reason: "cannot answer mtlximage1_file" },
+      ]),
+    ).toBe(
+      "2 MaterialX materials kept on the channel approximation (cannot answer mtlximage1_file): M_A, M_B",
+    );
   });
 });
 

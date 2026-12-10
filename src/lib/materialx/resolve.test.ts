@@ -53,6 +53,48 @@ const RAMP = `<materialx version="1.39">
   </surfacematerial>
 </materialx>`;
 
+// Escalates (the multiply) with an image behind it: the generated uniforms must
+// carry the image path joined against the document's folder.
+const MIXED = `<materialx version="1.39">
+  <nodegraph name="NG_Mixed">
+    <image name="mtlximage1" type="color3">
+      <input name="file" type="filename" value="tex/base.jpg" colorspace="srgb_texture" />
+    </image>
+    <multiply name="m" type="color3">
+      <input name="in1" type="color3" nodename="mtlximage1" />
+      <input name="in2" type="color3" value="0.5, 0.5, 0.5" />
+    </multiply>
+    <output name="base_color_output" type="color3" nodename="m" />
+  </nodegraph>
+  <standard_surface name="SR_Mixed" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_Mixed" output="base_color_output" />
+  </standard_surface>
+  <surfacematerial name="M_Mixed" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_Mixed" />
+  </surfacematerial>
+</materialx>`;
+
+// Escalates, but its only image declares no file: the generator publishes the
+// sampler with no value, so the gate keeps the channel material.
+const NO_IMAGE = `<materialx version="1.39">
+  <nodegraph name="NG_Gate">
+    <image name="mtlximage1" type="color3">
+      <input name="file" type="filename" value="" />
+    </image>
+    <multiply name="m" type="color3">
+      <input name="in1" type="color3" nodename="mtlximage1" />
+      <input name="in2" type="color3" value="0.5, 0.5, 0.5" />
+    </multiply>
+    <output name="base_color_output" type="color3" nodename="m" />
+  </nodegraph>
+  <standard_surface name="SR_Gate" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_Gate" output="base_color_output" />
+  </standard_surface>
+  <surfacematerial name="M_Gate" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_Gate" />
+  </surfacematerial>
+</materialx>`;
+
 function info(materialName: string, filePath = FILE_PATH): MaterialInfo {
   return { name: "Mat", surface: null, mtlx_source: { file_path: filePath, material_name: materialName } };
 }
@@ -100,7 +142,7 @@ describe("applyMtlxResolution", () => {
   it("escalates_a_document_the_channels_cannot_draw_to_a_generated_shader", async () => {
     // The effective fidelity is auto: a node the channel path does not fold
     // asks the generator for ESSL, and the scene builder draws that instead.
-    const { resolved } = await applyMtlxResolution([info("M_Mul", "/assets/multiply.mtlx")], {
+    const { resolved, ignored } = await applyMtlxResolution([info("M_Mul", "/assets/multiply.mtlx")], {
       fetchDocument: async () => MULTIPLY,
       coreUrl: CORE_URL,
       genUrl: GEN_URL,
@@ -111,6 +153,45 @@ describe("applyMtlxResolution", () => {
     // The channel payload has nothing to draw here (the whole base colour is
     // the folded node), so the fallback stays the backend's gray.
     expect(resolved[0].surface).toBeNull();
+    // A generated material is not approximated: the notice must not say it is.
+    expect(ignored).toEqual([]);
+  });
+
+  it("answers_the_generated_uniforms_with_the_document_relative_images", async () => {
+    const { resolved } = await applyMtlxResolution([info("M_Mixed", "/assets/mixed/m.mtlx")], {
+      fetchDocument: async () => MIXED,
+      coreUrl: CORE_URL,
+      genUrl: GEN_URL,
+    });
+
+    // The image uniform is named after its node, and its path is joined the way
+    // the channel path joins it.
+    expect(resolved[0].mtlx_uniforms?.mtlximage1_file).toBe("/assets/mixed/tex/base.jpg");
+    // A nodedef default, not three's zero: `base` at 0 would black out the base
+    // colour the image feeds.
+    expect(resolved[0].mtlx_uniforms?.base).toBe(1);
+    expect(resolved[0].mtlx_uniforms?.mtlximage1_uv_scale).toEqual([1, 1]);
+  });
+
+  it("keeps_the_channel_material_when_a_uniform_has_no_value", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { resolved, downgraded, ignored } = await applyMtlxResolution(
+      [info("M_Gate", "/assets/gate/g.mtlx")],
+      { fetchDocument: async () => NO_IMAGE, coreUrl: CORE_URL, genUrl: GEN_URL },
+    );
+
+    // A shader that samples nothing is worse than the approximation: the gate
+    // keeps the channels and names the uniform it could not answer.
+    expect(resolved[0].mtlx_shader).toBeUndefined();
+    expect(resolved[0].mtlx_uniforms).toBeUndefined();
+    expect(downgraded).toHaveLength(1);
+    expect(downgraded[0]?.material).toBe("M_Gate");
+    expect(downgraded[0]?.reason).toContain("mtlximage1_file");
+    // It is drawn by the channels, so it does belong in the approximation line.
+    expect(ignored).toEqual([{ material: "M_Gate", ignored: ["base_color", "multiply"] }]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it("keeps_the_channel_material_when_generation_fails", async () => {

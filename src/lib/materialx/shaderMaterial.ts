@@ -6,6 +6,7 @@
 
 import * as THREE from "three";
 import type { MaterialTextureLoader } from "../render/materialConverter";
+import { mtlxLightUniforms } from "../render/lightUniforms";
 
 export interface MtlxShaderSources {
   vertex: string;
@@ -32,8 +33,9 @@ const ATTRIBUTE_BINDINGS: Record<string, string> = {
 const TEXCOORD_ENTRY = /^(\s*)(\w+) = (i_texcoord_\d+);$/gm;
 
 // Drawn until a texture decodes, and instead of one that fails: a sampler the
-// shader declares is never left unbound.
-const PLACEHOLDER = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+// shader declares is never left unbound. Shared by every generated material, so
+// disposal must skip it.
+export const PLACEHOLDER = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 PLACEHOLDER.needsUpdate = true;
 
 export function buildMtlxShaderMaterial(
@@ -45,7 +47,11 @@ export function buildMtlxShaderMaterial(
     glslVersion: THREE.GLSL3,
     vertexShader: bindAttributes(flipTexcoords(sources.vertex)),
     fragmentShader: sources.fragment,
-    uniforms: { ...cameraUniforms(), ...valueUniforms(uniforms, loadTexture) },
+    uniforms: {
+      ...supportUniforms(),
+      ...mtlxLightUniforms,
+      ...valueUniforms(uniforms, loadTexture),
+    },
   });
   // The generated template names its matrices itself, so three's automatic
   // camera uniforms never reach it: this is the one place they are written.
@@ -59,14 +65,28 @@ export function buildMtlxShaderMaterial(
   return material;
 }
 
-// The world and camera matrices the generated vertex template multiplies by.
-// Every generated ESSL declares them in its private uniform block.
-function cameraUniforms(): Record<string, THREE.IUniform> {
+// The uniforms the generated ESSL declares but no document answers: the world
+// and camera matrices (every generated vertex shader declares them) and the
+// private support block of its pixel shader.
+function supportUniforms(): Record<string, THREE.IUniform> {
   return {
     u_worldMatrix: { value: new THREE.Matrix4() },
     u_worldInverseTransposeMatrix: { value: new THREE.Matrix4() },
     u_viewProjectionMatrix: { value: new THREE.Matrix4() },
     u_viewPosition: { value: new THREE.Vector3() },
+    // A closed surface refracted from behind: the reference viewer's own
+    // default, and what the channel path draws.
+    u_refractionTwoSided: { value: 0 },
+    // shortcut: the app has no environment map for the generated path, so the
+    // env block is a white 1x1 at zero intensity and the indirect term is zero;
+    // upgrade to the scene environment (or a prefiltered studio probe) when
+    // generated materials must carry ambient light.
+    u_envMatrix: { value: new THREE.Matrix4() },
+    u_envRadiance: { value: PLACEHOLDER },
+    u_envIrradiance: { value: PLACEHOLDER },
+    u_envLightIntensity: { value: 0 },
+    u_envRadianceMips: { value: 1 },
+    u_envRadianceSamples: { value: 0 },
   };
 }
 

@@ -31,6 +31,7 @@ import { loadOrchestrator } from "../state/loadOrchestrator.svelte";
 import { stageState } from "../stage/stageState.svelte";
 import { viewerSettings } from "../state/viewerSettings.svelte";
 import { consumeShadowUpdate } from "../three/shadowMapUpdate";
+import { mtlxLightUniforms } from "./lightUniforms";
 import type { RendererKit } from "../three/RendererKit.svelte";
 import { encodePoseBatch, encodePoseFrame, emptyPoseBatch } from "./poseFrameFixture";
 
@@ -954,6 +955,25 @@ describe("syncLightRig", () => {
     syncLightRig(kit, 45, 45);
 
     expect(consumeShadowUpdate()).toBe(true);
+  });
+
+  it("feeds_the_rig_to_the_generated_shaders", () => {
+    const kit = integrateKit();
+    kit.renderer = { toneMappingExposure: 1 } as unknown as RendererKit["renderer"];
+    kit.dirLight = new THREE.DirectionalLight(0xffffff, 2);
+    kit.sceneCenter = new THREE.Vector3(0, 1, 0);
+    kit.sceneSize = 10;
+
+    syncLightRig(kit, 45, 45);
+
+    // The studio rig has one directional light; the generated ESSL takes it as
+    // one LightData entry travelling toward the target.
+    expect(mtlxLightUniforms.u_numActiveLightSources.value).toBe(1);
+    const entry = mtlxLightUniforms.u_lightData.value[0]!;
+    expect(entry.type).toBe(1);
+    expect(entry.intensity).toBe(2);
+    const towardTarget = kit.sceneCenter.clone().sub(kit.dirLight.position).normalize();
+    expect(entry.direction.toArray()).toEqual(towardTarget.toArray());
   });
 });
 

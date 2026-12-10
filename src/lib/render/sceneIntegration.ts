@@ -18,6 +18,7 @@ import {
   poseBufferAnchoredAt,
 } from "$lib/render/posePrefetch";
 import { disposeScene } from "$lib/render/sceneBuilder";
+import { setMtlxLightRig, type MtlxRigLight } from "$lib/render/lightUniforms";
 import { clearTextureCache } from "$lib/render/textureCache";
 import { isExrPath } from "$lib/render/textureLoaders";
 import { upAxisRotation } from "$lib/stage/upAxis";
@@ -491,7 +492,23 @@ export function syncLightRig(viewer: RendererKit, lightAzimuth: number, lightEle
     viewer.dirLight.position.copy(viewer.sceneCenter).add(new THREE.Vector3(x, y, z));
     viewer.dirLight.target.position.copy(viewer.sceneCenter);
     viewer.dirLight.target.updateMatrixWorld();
+    setMtlxLightRig([rigLight(viewer.dirLight)]);
   }
+}
+
+// The rig as a generated shader sees it: one directional light travelling from
+// the light toward its target. The ambient fill has no counterpart in the
+// generated ESSL (no environment block is supplied), so it is not packed.
+function rigLight(light: THREE.DirectionalLight): MtlxRigLight {
+  const direction = light.target.position.clone().sub(light.position);
+  return {
+    kind: "directional",
+    color: light.color,
+    intensity: light.intensity,
+    // A light sitting on its own target has no direction: aim it at the scene,
+    // as the fallback anchor does.
+    direction: direction.lengthSq() > 0 ? direction.normalize() : new THREE.Vector3(0, -1, 0),
+  };
 }
 
 // ---- F4: stage lights ---------------------------------------------------

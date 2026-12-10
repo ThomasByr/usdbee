@@ -12,8 +12,8 @@ import type { MaterialInfo } from "../stage/types";
 import { classifyDocument, type MaterialFidelity } from "./classify";
 import { loadMtlxCore } from "./core";
 import { readDocument, type MtlxMaterial } from "./document";
-import { generateEssl, loadMtlxGenShader } from "./genShader";
-import type { MtlxShaderSources } from "./shaderMaterial";
+import { generateEssl, loadMtlxGenShader, MtlxUniformError, type MtlxShaderBundle } from "./genShader";
+import type { MtlxShaderSources, MtlxShaderUniforms } from "./shaderMaterial";
 import { mapToPreviewSurface } from "./surfaceMapping";
 
 // The effective fidelity: the user-facing setting is Task 10's, so until it
@@ -27,12 +27,19 @@ export interface MtlxResolution {
   // The documents that could not be read or parsed, by basename, for the
   // notice: without it a missing `.mtlx` is silent.
   failed: string[];
+  // A generated shader was chosen but its declared uniforms could not all be
+  // answered from the document: the material keeps the channel approximation,
+  // and the notice says which uniform was missing.
+  downgraded: { material: string; reason: string }[];
 }
 
 export type ResolvedMaterial = MaterialInfo & {
   // Present when the channel path cannot draw the material: the scene builder
   // then builds a RawShaderMaterial from these sources.
   mtlx_shader?: MtlxShaderSources;
+  // The values that shader's declared uniforms expect, keyed by their
+  // generated names; a texture entry is a file path.
+  mtlx_uniforms?: MtlxShaderUniforms;
 };
 
 export interface MtlxResolverDeps {
@@ -74,18 +81,20 @@ function readMaterials(filePath: string, deps: MtlxResolverDeps): Promise<MtlxDo
 
 // One generation per material between two loads: a node refresh rebuilds a few
 // materials through the same resolver, and each generation costs ~85 ms.
-const shaders = new Map<string, Promise<MtlxShaderSources>>();
+const shaders = new Map<string, Promise<MtlxShaderBundle>>();
 
 function generatedShader(
   deps: MtlxResolverDeps,
   filePath: string,
   document: MtlxDocument,
   name: string,
-): Promise<MtlxShaderSources> {
+): Promise<MtlxShaderBundle> {
   const key = `${filePath}\0${name}`;
   let shader = shaders.get(key);
   if (!shader) {
-    shader = loadMtlxGenShader(deps.genUrl).then((gen) => generateEssl(gen, document.text, name));
+    shader = loadMtlxGenShader(deps.genUrl).then((gen) =>
+      generateEssl(gen, document.text, name, { baseDir: documentDir(filePath) }),
+    );
     shader.catch(() => shaders.delete(key));
     shaders.set(key, shader);
   }
@@ -112,9 +121,10 @@ export async function applyMtlxResolution(
   }
 
   const ignored = new Map<string, { material: string; names: Set<string> }>();
+  const downgraded: { material: string; reason: string }[] = [];
   const resolved: ResolvedMaterial[] = [];
   for (const info of infos) {
-    resolved.push(await resolveInfo(info, session.materialsFor, ignored, deps));
+    resolved.push(await resolveInfo(info, session.materialsFor, ignored, downgraded, deps));
   }
   return {
     resolved,
@@ -122,6 +132,7 @@ export async function applyMtlxResolution(
       .map((entry) => ({ material: entry.material, ignored: [...entry.names].sort() }))
       .sort((a, b) => a.material.localeCompare(b.material)),
     failed: [...session.failed].sort(),
+    downgraded,
   };
 }
 
@@ -130,7 +141,7 @@ export async function applyMtlxResolution(
 // is not parsed again.
 export async function resolveOne(info: MaterialInfo, deps: MtlxResolverDeps): Promise<ResolvedMaterial> {
   const session = readSession(deps);
-  return resolveInfo(info, session.materialsFor, new Map(), deps);
+  return resolveInfo(info, session.materialsFor, new Map(), [], deps);
 }
 
 interface ReadSession {
@@ -161,6 +172,7 @@ async function resolveInfo(
   info: MaterialInfo,
   materialsFor: (filePath: string) => Promise<MtlxDocument | null>,
   ignored: Map<string, { material: string; names: Set<string> }>,
+  downgraded: { material: string; reason: string }[],
   deps: MtlxResolverDeps,
 ): Promise<ResolvedMaterial> {
   const source = info.mtlx_source;
@@ -175,17 +187,18 @@ async function resolveInfo(
   }
 
   const mapping = mapToPreviewSurface(material, documentDir(source.file_path));
-  // The notice speaks about the channel path, so it lists what the channels
-  // lose even where a generated shader draws the material exactly.
-  const unrepresented = new Set([...classifyDocument(material, "channels").ignored, ...mapping.ignored]);
-  if (unrepresented.size > 0) {
+  // Only a material the channels actually draw may be described as
+  // approximated: a generated one draws what it lost through the channels.
+  const recordIgnored = () => {
+    const unrepresented = new Set([...classifyDocument(material, "channels").ignored, ...mapping.ignored]);
+    if (unrepresented.size === 0) return;
     // Two documents can spell the same material name; the path keeps their
     // lists apart, while the notice still prints the bare name.
     const key = `${source.file_path}\0${source.material_name}`;
     const entry = ignored.get(key) ?? { material: source.material_name, names: new Set<string>() };
     for (const name of unrepresented) entry.names.add(name);
     ignored.set(key, entry);
-  }
+  };
 
   // A copy: the batch prefill shares one info object across every prim bound
   // to that material. The document names the material it draws (the backend
@@ -196,16 +209,25 @@ async function resolveInfo(
     name: material.name,
     surface: mapping.surface ?? info.surface,
   };
-  if (!classifyDocument(material, FIDELITY).useGenerated) return resolved;
+  if (!classifyDocument(material, FIDELITY).useGenerated) {
+    recordIgnored();
+    return resolved;
+  }
 
   try {
+    const shader = await generatedShader(deps, source.file_path, document, material.name);
     return {
       ...resolved,
-      mtlx_shader: await generatedShader(deps, source.file_path, document, material.name),
+      mtlx_shader: { vertex: shader.vertex, fragment: shader.fragment },
+      mtlx_uniforms: shader.uniforms,
     };
   } catch (error) {
     // Fail-soft: a document the generator cannot draw keeps the channel
     // approximation instead of failing the load.
+    recordIgnored();
+    if (error instanceof MtlxUniformError) {
+      downgraded.push({ material: material.name, reason: error.message });
+    }
     console.warn(`usdbee: cannot generate a shader for ${material.name}:`, error);
     return resolved;
   }

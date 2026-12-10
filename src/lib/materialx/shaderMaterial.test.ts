@@ -6,7 +6,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
-import { buildMtlxShaderMaterial } from "./shaderMaterial";
+import { setMtlxLightRig } from "../render/lightUniforms";
+import { buildMtlxShaderMaterial, PLACEHOLDER } from "./shaderMaterial";
 
 const VERTEX = `precision highp float;
 
@@ -108,6 +109,40 @@ describe("buildMtlxShaderMaterial", () => {
     await flush();
 
     expect(material.uniforms.mtlximage1_file.value).toBe(placeholder);
+  });
+
+  it("supplies_the_environment_block_at_zero_intensity", () => {
+    const material = buildMtlxShaderMaterial(SOURCES, {}, loadNothing);
+
+    // shortcut: no environment map reaches the generated path yet, so the
+    // samplers are a white 1x1 at zero intensity and the indirect term is 0.
+    expect(material.uniforms.u_envLightIntensity.value).toBe(0);
+    expect(material.uniforms.u_envRadianceSamples.value).toBe(0);
+    expect(material.uniforms.u_envRadiance.value).toBe(PLACEHOLDER);
+    expect(material.uniforms.u_envIrradiance.value).toBe(PLACEHOLDER);
+  });
+
+  it("shares_the_light_rig_with_every_generated_material", () => {
+    setMtlxLightRig([
+      {
+        kind: "directional",
+        color: new THREE.Color(1, 1, 1),
+        intensity: 2,
+        direction: new THREE.Vector3(0, -1, 0),
+      },
+    ]);
+    const early = buildMtlxShaderMaterial(SOURCES, {}, loadNothing);
+    const late = buildMtlxShaderMaterial(SOURCES, {}, loadNothing);
+
+    expect(early.uniforms.u_numActiveLightSources.value).toBe(1);
+    expect(early.uniforms.u_lightData.value[0]?.type).toBe(1);
+
+    // One write reaches materials built before it, and all of them at once.
+    setMtlxLightRig([]);
+    for (const material of [early, late]) {
+      expect(material.uniforms.u_numActiveLightSources.value).toBe(0);
+      expect(material.uniforms.u_lightData.value).toEqual([]);
+    }
   });
 
   it("matrices_follow_the_object_and_the_camera", () => {

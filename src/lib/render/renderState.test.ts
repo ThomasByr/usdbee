@@ -2435,6 +2435,7 @@ describe("renderState MaterialX notice", () => {
       resolved: infos,
       ignored: infos.map((info) => ({ material: info.mtlx_source!.material_name, ignored: ["noise"] })),
       failed: [],
+      downgraded: [],
     }));
   });
 
@@ -2586,6 +2587,46 @@ describe("renderState MaterialX notice", () => {
       }),
     ]);
     warn.mockRestore();
+  });
+
+  it("a_material_kept_on_channels_by_the_gate_gets_a_warning", async () => {
+    // The resolver keeps the channel material when a declared uniform has no
+    // value; the user asked for exact output, so the line is a warning and it
+    // names the uniform.
+    mtlxResolver.mockImplementation(async (infos: MaterialInfo[]) => ({
+      resolved: infos,
+      ignored: [],
+      failed: [],
+      downgraded: [{ material: "M_Gate", reason: "M_Gate declares no image for mtlximage1_file" }],
+    }));
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") {
+        return [
+          node({
+            path: "/Scene/Shape",
+            name: "Shape",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/Looks/Gate",
+          }),
+        ];
+      }
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+      if (cmd === "get_material_batch") {
+        return materialBatch([sourcedInfo("M_Gate", "/looks/gate.mtlx", "M_Gate")]);
+      }
+      if (cmd === "get_time_codes") return [];
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+
+    await renderState.loadRenderScene();
+
+    expect(notificationStore.history).toEqual([
+      expect.objectContaining({
+        kind: "warning",
+        text: "1 MaterialX material kept on the channel approximation (M_Gate declares no image for mtlximage1_file): M_Gate",
+      }),
+    ]);
   });
 
   it("a_load_with_only_a_failure_still_reports_it", async () => {

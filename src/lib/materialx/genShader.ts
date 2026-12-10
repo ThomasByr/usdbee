@@ -11,6 +11,9 @@
 
 // Names discovered by inspecting the v1.39.6 build at runtime. Only what is
 // called here: the module exposes ~205 bindings.
+import { joinPath } from "./document";
+import type { MtlxShaderSources, MtlxShaderUniforms } from "./shaderMaterial";
+
 export type MtlxGenElement = {
   getName: () => string;
   getNamePath: () => string;
@@ -23,6 +26,7 @@ export type MtlxGenElement = {
 
 export type MtlxGenDocument = MtlxGenElement & {
   getMaterialNodes: () => MtlxGenElement[];
+  getNodeDef: (name: string) => MtlxGenElement | null;
 };
 
 export type MtlxGenContext = {
@@ -36,10 +40,19 @@ export type MtlxGenGenerator = {
   generate: (name: string, element: MtlxGenElement, context: MtlxGenContext) => MtlxShader;
 };
 
+// The generated stage publishes one port per uniform it declares. Its value is
+// the authored value, else the nodedef default the generator applied — the
+// source `getUniformValues` reads upstream.
+export type MtlxTypedValue = { getValueString: () => string };
+export type MtlxShaderPort = { getValue: () => MtlxTypedValue | null };
+export type MtlxUniformBlock = { get: (name: string) => MtlxShaderPort | null };
+export type MtlxShaderStage = { getUniformBlocks: () => Record<string, MtlxUniformBlock> };
+
 export type MtlxShader = {
   // "vertex" and "pixel" are MaterialX's stage names; the pixel stage is the
   // fragment shader.
   getSourceCode: (stage: "vertex" | "pixel") => string;
+  getStage: (stage: "vertex" | "pixel", index?: number) => MtlxShaderStage;
   delete: () => void;
 };
 
@@ -53,6 +66,10 @@ export interface MtlxGenModule {
   standardLibraries: MtlxGenDocument;
   generator: MtlxGenGenerator;
   context: MtlxGenContext;
+  // Binds a light shader to a light type id (HwShaderGenerator's static): the
+  // generated LightData struct and sampleLightSource follow the bound set.
+  bindLightShader: (nodeDef: MtlxGenElement, lightTypeId: number) => void;
+  unbindLightShaders: () => void;
 }
 
 type MtlxGenBindings = {
@@ -63,6 +80,10 @@ type MtlxGenBindings = {
   loadStandardLibraries: (context: MtlxGenContext) => MtlxGenDocument | null;
   EsslShaderGenerator: { create: () => MtlxGenGenerator };
   GenContext: new (generator: MtlxGenGenerator) => MtlxGenContext;
+  HwShaderGenerator: {
+    bindLightShader: (nodeDef: MtlxGenElement, lightTypeId: number, context: MtlxGenContext) => void;
+    unbindLightShaders: (context: MtlxGenContext) => void;
+  };
 };
 
 const GEN_URL = "/materialx/JsMaterialXGenShader.js";
@@ -112,8 +133,28 @@ async function create(url: string): Promise<MtlxGenModule> {
     standardLibraries,
     generator,
     context,
+    bindLightShader: (nodeDef, lightTypeId) =>
+      mx.HwShaderGenerator.bindLightShader(nodeDef, lightTypeId, context),
+    unbindLightShaders: () => mx.HwShaderGenerator.unbindLightShaders(context),
   };
 }
+
+// A document the generator can draw but whose declared uniforms it cannot
+// answer: the resolver then keeps the channel material instead of escalating
+// to a shader that would sample nothing.
+export class MtlxUniformError extends Error {}
+
+export interface MtlxShaderBundle extends MtlxShaderSources {
+  // One value per uniform the pixel stage publishes, keyed by its generated
+  // name. Texture uniforms hold the image path, joined against `baseDir`.
+  uniforms: MtlxShaderUniforms;
+}
+
+// The generated LightData struct and sampleLightSource are empty until a light
+// shader is bound (HwShaderGenerator::bindLightShader). Type id 1 is the one
+// directional sampler the rig maps onto (render/lightUniforms.ts).
+export const DIRECTIONAL_LIGHT_TYPE_ID = 1;
+const DIRECTIONAL_LIGHT_DEF = "ND_directional_light";
 
 // Answers GLSL ES 3.0 for one material. three.js manages the #version
 // directive itself (glslVersion: GLSL3), so both sources drop it the way the
@@ -124,8 +165,8 @@ export async function generateEssl(
   gen: MtlxGenModule,
   text: string,
   materialName: string,
-  opts: { lightCount?: number } = {},
-): Promise<{ vertex: string; fragment: string }> {
+  opts: { lightCount?: number; baseDir?: string } = {},
+): Promise<MtlxShaderBundle> {
   const doc = gen.createDocument();
   try {
     doc.importLibrary(gen.standardLibraries);
@@ -141,20 +182,82 @@ export async function generateEssl(
     }
 
     gen.context.getOptions().hwMaxActiveLightSources = opts.lightCount ?? 1;
-    const shader = gen.generator.generate(shaderNode.getNamePath(), shaderNode, gen.context);
+    const lightDef = doc.getNodeDef(DIRECTIONAL_LIGHT_DEF);
+    if (!lightDef) {
+      throw new Error(`The standard libraries define no ${DIRECTIONAL_LIGHT_DEF}`);
+    }
+    // Bound and unbound around a synchronous generate: the context is shared by
+    // every material, and a leak would add the light functions to the next one.
+    gen.bindLightShader(lightDef, DIRECTIONAL_LIGHT_TYPE_ID);
     try {
-      const vertex = shader.getSourceCode("vertex").replace(VERSION_LINE, "");
-      const fragment = shader.getSourceCode("pixel").replace(VERSION_LINE, "");
-      // Generation never returns empty sources today. A silent "" would hand
-      // three.js a shader that links to nothing and fails far from here.
-      if (!vertex || !fragment) {
-        throw new Error(`Generated empty shader sources for material "${materialName}"`);
+      const shader = gen.generator.generate(shaderNode.getNamePath(), shaderNode, gen.context);
+      try {
+        const vertex = shader.getSourceCode("vertex").replace(VERSION_LINE, "");
+        const fragment = shader.getSourceCode("pixel").replace(VERSION_LINE, "");
+        // Generation never returns empty sources today. A silent "" would hand
+        // three.js a shader that links to nothing and fails far from here.
+        if (!vertex || !fragment) {
+          throw new Error(`Generated empty shader sources for material "${materialName}"`);
+        }
+        const uniforms = uniformValues(shader, materialName, opts.baseDir ?? "");
+        return { vertex, fragment, uniforms };
+      } finally {
+        shader.delete();
       }
-      return { vertex, fragment };
     } finally {
-      shader.delete();
+      gen.unbindLightShaders();
     }
   } finally {
     doc.delete();
   }
+}
+
+const PUBLIC_BLOCK = "// Uniform block: PublicUniforms";
+const DECLARATION = /^uniform\s+(\w+)\s+(\w+);$/gm;
+const SAMPLER = "sampler2D";
+
+// The declared type drives the parse: the port answers a stringified value
+// ("1, 1", "false", a file path), the declaration says what shape to hand
+// three.js. A sampler answers its image path.
+function uniformValues(shader: MtlxShader, materialName: string, baseDir: string): MtlxShaderUniforms {
+  const props = shader.getStage("pixel", 0).getUniformBlocks().PublicUniforms;
+  const uniforms: MtlxShaderUniforms = {};
+  for (const [type, name] of declarations(publicBlock(shader.getSourceCode("pixel")))) {
+    const value = props.get(name)?.getValue()?.getValueString() ?? null;
+    if (type === SAMPLER && !value) {
+      throw new MtlxUniformError(`${materialName} declares no image for ${name}`);
+    }
+    uniforms[name] = type === SAMPLER ? joinPath(baseDir, value ?? "") : coerce(type, value);
+  }
+  return uniforms;
+}
+
+// The generator writes the public block last, before the stage inputs; a blank
+// line closes it. Both markers are its own template, not this file's invention.
+function publicBlock(fragment: string): string {
+  const start = fragment.indexOf(PUBLIC_BLOCK);
+  if (start < 0) return "";
+  const body = fragment.slice(start + PUBLIC_BLOCK.length);
+  const end = body.search(/\n\s*\n/);
+  return end < 0 ? body : body.slice(0, end);
+}
+
+function declarations(block: string): [string, string][] {
+  return [...block.matchAll(DECLARATION)].map((match) => [match[1] ?? "", match[2] ?? ""]);
+}
+
+const VECTOR_SIZES: Record<string, number> = { vec2: 2, vec3: 3, vec4: 4, mat4: 16 };
+
+// MaterialX's boolean is a GLSL bool; three uploads an int for it.
+function coerce(type: string, raw: string | null): number | number[] | string {
+  if (type === "bool") return raw === "true" ? 1 : 0;
+  const numbers = (raw ?? "")
+    .split(/[,\s]+/)
+    .filter((token) => token !== "")
+    .map(Number)
+    .filter((value) => Number.isFinite(value));
+  if (type === "float" || type === "int") return numbers[0] ?? 0;
+  const size = VECTOR_SIZES[type];
+  if (size === undefined) return raw ?? "";
+  return Array.from({ length: size }, (_, index) => numbers[index] ?? 0);
 }
