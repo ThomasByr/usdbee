@@ -9,6 +9,7 @@ import type {
 } from "./types";
 import { renderState } from "../render/renderState.svelte";
 import { resolveOne } from "../materialx/resolve";
+import { mtlxDeps } from "../materialx/deps";
 
 let loadGeneration = 0;
 let selectionGeneration = 0;
@@ -265,10 +266,7 @@ export const stageState = $state({
         path,
       });
       if (!info.mtlx_source) return info;
-      return await resolveOne(info, {
-        fetchDocument: (filePath: string) =>
-          invoke<string>("get_mtlx_document", { stageId: this.activeStageId, filePath }),
-      }).catch(() => info);
+      return await resolveOne(info, mtlxDeps(this.activeStageId)).catch(() => info);
     } catch {
       return null;
     }

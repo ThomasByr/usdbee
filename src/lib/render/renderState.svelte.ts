@@ -26,6 +26,7 @@ import { loadCachedTexture, clearTextureCache } from "./textureCache";
 import { clearUdimAtlases } from "./materialConverter";
 import { loadTexture } from "./textureLoaders";
 import { applyMtlxResolution, clearMtlxCache } from "../materialx/resolve";
+import { mtlxDeps } from "../materialx/deps";
 import { formatMtlxFailureNotice, formatMtlxNotice, type MtlxIgnoredEntry } from "../materialx/notice";
 import * as frameDiag from "../perf/frameDiag";
 import { requestShadowUpdate } from "../three/shadowMapUpdate";
@@ -137,10 +138,7 @@ export async function getStageCameras(stageId: number): Promise<CameraInfo[]> {
 // The load path wraps it per load to collect its `ignored` lists; pose-step
 // builds use it as is and collect nothing.
 function resolveMtlx(infos: MaterialInfo[]) {
-  return applyMtlxResolution(infos, {
-    fetchDocument: (filePath: string) =>
-      invoke<string>("get_mtlx_document", { stageId: stageState.activeStageId, filePath }),
-  });
+  return applyMtlxResolution(infos, mtlxDeps(stageState.activeStageId));
 }
 
 // The two MaterialX lines share the one notice slot of the stage messages: the

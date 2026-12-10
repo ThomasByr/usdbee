@@ -2431,6 +2431,7 @@ describe("renderState MaterialX notice", () => {
     mtlxResolver.mockImplementation(async (infos: MaterialInfo[]) => ({
       resolved: infos,
       ignored: infos.map((info) => ({ material: info.mtlx_source!.material_name, ignored: ["noise"] })),
+      failed: [],
     }));
   });
 
