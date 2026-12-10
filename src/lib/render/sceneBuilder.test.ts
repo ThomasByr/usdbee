@@ -13,7 +13,7 @@ import {
   toBufferGeometry,
 } from "./sceneBuilder";
 import * as materialConverter from "./materialConverter";
-import type { MaterialInfo, RenderNode } from "../stage/types";
+import type { MaterialInfo, PreviewSurface, RenderNode } from "../stage/types";
 
 // A valid packed geometry payload for one triangle (layout: geometryDecoder).
 // `y` parameterizes the third vertex's height so tests can tell payloads apart.
@@ -91,6 +91,27 @@ function fetchers(overrides: Partial<Parameters<typeof buildScene>[1]> = {}) {
     getMaterial: vi.fn(async () => ({ name: "Mat", surface: null })),
     loadTexture: vi.fn(async () => new THREE.Texture()),
     ...overrides,
+  };
+}
+
+// A binding the backend reports as unresolved but which points into a
+// MaterialX document; the resolver's answer for it.
+function mtlxInfo(materialName: string): MaterialInfo {
+  return {
+    name: "Mat",
+    surface: null,
+    mtlx_source: { file_path: "/assets/king/King_mat.mtlx", material_name: materialName },
+  };
+}
+
+function greenSurface(): PreviewSurface {
+  return {
+    diffuse_color: { type: "color3f", data: [0, 1, 0] },
+    roughness: null,
+    metallic: null,
+    opacity: null,
+    normal: null,
+    textures: [],
   };
 }
 
@@ -650,6 +671,143 @@ describe("buildScene", () => {
     const material = mesh.material as THREE.MeshPhysicalMaterial;
     expect(material.color.getHex()).toBe(new THREE.Color(0, 1, 0).getHex());
     material.dispose();
+  });
+
+  it("preload_resolves_mtlx_sources_through_the_fetcher", async () => {
+    const manifest = [
+      node({
+        path: "/World",
+        children: [
+          node({
+            path: "/World/King",
+            name: "King",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/World/Looks/King",
+          }),
+        ],
+      }),
+    ];
+    const batchInfo = mtlxInfo("M_King_B");
+    const getMaterialBatch = vi.fn(async () => [batchInfo]);
+    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
+      resolved: infos.map((info) => ({ ...info, surface: greenSurface() })),
+      ignored: [{ material: "M_King_B", ignored: ["subsurface"] }],
+    }));
+    const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
+
+    // One resolution per slice, carrying only the sourcing binding, and its
+    // answer reached convertMaterial before the mesh was built.
+    expect(resolveMtlx).toHaveBeenCalledTimes(1);
+    expect(resolveMtlx.mock.calls[0][0].map((info) => info.mtlx_source?.material_name)).toEqual(["M_King_B"]);
+    const mesh = group.getObjectByName("/World/King")!.children[0] as THREE.Mesh;
+    const material = mesh.material as THREE.MeshPhysicalMaterial;
+    expect(material.color.getHex()).toBe(new THREE.Color(0, 1, 0).getHex());
+    // The backend's object is shared by every prim of that binding, so it is
+    // never mutated in place.
+    expect(batchInfo.surface).toBeNull();
+    material.dispose();
+  });
+
+  it("fetch_material_resolves_a_source_the_batch_missed", async () => {
+    const manifest = [
+      node({
+        path: "/World",
+        children: [
+          node({
+            path: "/World/King",
+            name: "King",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/World/Looks/King",
+          }),
+        ],
+      }),
+    ];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const getMaterialBatch = vi.fn(async () => {
+      throw new Error("no stage open");
+    });
+    const getMaterial = vi.fn(async () => mtlxInfo("M_King_B"));
+    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
+      resolved: infos.map((info) => ({ ...info, surface: greenSurface() })),
+      ignored: [],
+    }));
+    const group = await buildScene(manifest, {
+      ...fetchers(),
+      getMaterial,
+      getMaterialBatch,
+      resolveMtlx,
+    });
+
+    // The batch never saw the binding, so the per-binding fetch owns the
+    // resolution — otherwise this path renders gray while the batch does not.
+    expect(getMaterial).toHaveBeenCalledWith("/World/Looks/King");
+    expect(resolveMtlx).toHaveBeenCalledTimes(1);
+    const mesh = group.getObjectByName("/World/King")!.children[0] as THREE.Mesh;
+    const material = mesh.material as THREE.MeshPhysicalMaterial;
+    expect(material.color.getHex()).toBe(new THREE.Color(0, 1, 0).getHex());
+    material.dispose();
+    warn.mockRestore();
+  });
+
+  it("preload_keeps_the_gray_material_when_the_resolver_throws", async () => {
+    const manifest = [
+      node({
+        path: "/World",
+        children: [
+          node({
+            path: "/World/King",
+            name: "King",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/World/Looks/King",
+          }),
+        ],
+      }),
+    ];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const getMaterialBatch = vi.fn(async () => [
+      {
+        ...mtlxInfo("M_King_B"),
+        surface: { ...greenSurface(), diffuse_color: { type: "color3f", data: [0, 0, 1] } },
+      },
+    ]);
+    const resolveMtlx = vi.fn(async () => {
+      throw new Error("unreadable document");
+    });
+    const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
+
+    // Fail-soft: the backend's own answer still draws.
+    const mesh = group.getObjectByName("/World/King")!.children[0] as THREE.Mesh;
+    const material = mesh.material as THREE.MeshPhysicalMaterial;
+    expect(material.color.getHex()).toBe(new THREE.Color(0, 0, 1).getHex());
+    expect(warn).toHaveBeenCalled();
+    material.dispose();
+    warn.mockRestore();
+  });
+
+  it("preload_skips_materials_without_a_source", async () => {
+    const manifest = [
+      node({
+        path: "/World",
+        children: [
+          node({
+            path: "/World/Plain",
+            name: "Plain",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/World/Looks/Plain",
+          }),
+        ],
+      }),
+    ];
+    const getMaterialBatch = vi.fn(async () => [{ name: "Plain", surface: greenSurface() }]);
+    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({ resolved: infos, ignored: [] }));
+    await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
+
+    // No MTLX source: no call, no parse.
+    expect(resolveMtlx).not.toHaveBeenCalled();
   });
 
   it("skips the material lookup entirely for unbound prims", async () => {

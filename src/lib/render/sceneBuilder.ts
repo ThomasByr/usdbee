@@ -9,6 +9,7 @@
 // Object3D so selection and branch toggles still find it.
 import * as THREE from "three";
 import type { MaterialInfo, RenderNode } from "../stage/types";
+import type { MtlxResolution } from "../materialx/resolve";
 import { decodeGeometry, type DecodedGeometry } from "./geometryDecoder";
 import { convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 
@@ -37,6 +38,11 @@ export interface SceneFetchers {
   // builder then falls back to getMaterial, which stays the single-binding
   // refetch path.
   getMaterialBatch?: (paths: string[]) => Promise<(MaterialInfo | null)[]>;
+  // MaterialX resolution (materialx/resolve.ts), run on the bindings whose
+  // `mtlx_source` points into a document: one batched call after the prefill,
+  // one per-binding call on the fallback path below. Absent in tests that do
+  // not exercise MTLX, which then keep the backend's gray materials.
+  resolveMtlx?: (infos: MaterialInfo[]) => Promise<MtlxResolution>;
   // Playback pose (Task 2 of the pose-latency plan): ONE invoke returns the
   // delta manifest plus its animated-geometry slots, already decoded and
   // keyed by path in slot order. Playback only — loads and edit refreshes
@@ -224,6 +230,24 @@ async function preloadGeometry(
   return prefetched;
 }
 
+// The MaterialX answer for the prefilled bindings that name a document. One
+// call for the whole slice, fail-soft: a throwing resolver leaves the backend's
+// materials in place.
+async function resolveMaterials(prefetched: PrefetchedMaterials, fetchers: SceneFetchers): Promise<void> {
+  const resolveMtlx = fetchers.resolveMtlx;
+  if (!resolveMtlx) return;
+  // A binding with no MaterialX source needs no call and no parse.
+  const sourced: [string, MaterialInfo][] = [];
+  for (const [path, info] of prefetched) if (info?.mtlx_source) sourced.push([path, info]);
+  if (sourced.length === 0) return;
+  try {
+    const { resolved } = await resolveMtlx(sourced.map(([, info]) => info));
+    sourced.forEach(([path, original], slot) => prefetched.set(path, resolved[slot] ?? original));
+  } catch (e) {
+    console.warn("usdbee: MaterialX resolution failed; keeping the backend materials:", e);
+  }
+}
+
 async function preloadMaterials(
   manifest: RenderNode[],
   fetchers: SceneFetchers,
@@ -250,6 +274,7 @@ async function preloadMaterials(
       break;
     }
   }
+  await resolveMaterials(prefetched, fetchers);
   return prefetched;
 }
 
@@ -281,19 +306,39 @@ async function fetchMaterial(
   if (binding !== null) {
     // Shared by every prim bound to this material, so the prefill is read,
     // never consumed; a null slot falls through to the per-binding fetch,
-    // which stays fail-soft.
+    // which stays fail-soft. The preload already resolved its infos.
     const prefill = prefetched.get(binding);
-    info = prefill ?? (await fetchers.getMaterial(binding).catch(() => null));
-    // A PointInstancer prototype root can carry a binding that only
-    // resolves on the prototype stage; the backend still resolves the
-    // node's own path, so retry once there before the local fallback.
-    if (info === null) info = await fetchers.getMaterial(node.path).catch(() => null);
+    info = prefill === undefined || prefill === null ? null : prefill;
+    if (info === null) {
+      info = await fetchers.getMaterial(binding).catch(() => null);
+      // A PointInstancer prototype root can carry a binding that only
+      // resolves on the prototype stage; the backend still resolves the
+      // node's own path, so retry once there before the local fallback.
+      if (info === null) info = await fetchers.getMaterial(node.path).catch(() => null);
+      // The batch never saw this binding, so this path owns its MaterialX
+      // resolution too — otherwise it renders gray where the prefill does not.
+      if (info) info = await resolveMaterialInfo(info, fetchers);
+    }
   }
   const materialInfo = info ?? { name: node.name, surface: null };
   // Textures attach asynchronously onto this same material, so the mesh below
   // is built and shown with the authored constants and upgrades in place
   // when the decodes land — buildScene never waits on an image.
   return convertMaterial(materialInfo, fallbackColorFor(materialInfo, dependencies), fetchers.loadTexture);
+}
+
+// The per-binding MaterialX answer for one info; a throwing resolver keeps the
+// backend's material.
+async function resolveMaterialInfo(info: MaterialInfo, fetchers: SceneFetchers): Promise<MaterialInfo> {
+  const resolveMtlx = fetchers.resolveMtlx;
+  if (!resolveMtlx || !info.mtlx_source) return info;
+  try {
+    const { resolved } = await resolveMtlx([info]);
+    return resolved[0] ?? info;
+  } catch (e) {
+    console.warn(`usdbee: keeping ${info.name} unresolved:`, e);
+    return info;
+  }
 }
 
 // Per-instance drawing below an instanced prototype root: `instances` are

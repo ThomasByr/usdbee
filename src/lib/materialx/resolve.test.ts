@@ -1,0 +1,114 @@
+// Load-time resolution: one read + parse per document path (shared by every
+// material of that file), mapped per material name onto the preview surface,
+// and fail-soft when the document cannot be read. The real core parses the
+// fixture text, the same way document.test.ts reads it.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
+import { applyMtlxResolution } from "./resolve";
+import type { MaterialInfo } from "../stage/types";
+
+const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
+const KING = readFileSync(fileURLToPath(new URL("./fixtures/King_mat.mtlx", import.meta.url)), "utf8");
+const FILE_PATH = "/assets/king/King_mat.mtlx";
+
+// A document whose base colour is fed by a node type the channel path cannot
+// draw: the node type and the input name both have to reach `ignored`.
+const NOISE = `<materialx version="1.39">
+  <noise name="n" type="color3" />
+  <standard_surface name="SR_noise" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="n" />
+  </standard_surface>
+  <surfacematerial name="M_Noise" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_noise" />
+  </surfacematerial>
+</materialx>`;
+
+function info(materialName: string, filePath = FILE_PATH): MaterialInfo {
+  return { name: "Mat", surface: null, mtlx_source: { file_path: filePath, material_name: materialName } };
+}
+
+describe("applyMtlxResolution", () => {
+  it("resolve_mtlx_file_reads_and_parses_once", async () => {
+    const fetchDocument = vi.fn(async () => KING);
+    const first = info("M_King_B");
+    const second = info("M_King_W");
+
+    const { resolved } = await applyMtlxResolution([first, second], { fetchDocument, coreUrl: CORE_URL });
+
+    expect(fetchDocument).toHaveBeenCalledTimes(1);
+    expect(fetchDocument).toHaveBeenCalledWith(FILE_PATH);
+    expect(resolved[0].surface?.textures.map((texture) => texture.input)).toEqual([
+      "diffuseColor",
+      "metallic",
+      "roughness",
+      "normal",
+    ]);
+    expect(resolved[0].surface?.textures[0].file_path).toBe("/assets/king/tex/king_black_base_color.jpg");
+    expect(resolved[1].surface?.textures.length).toBeGreaterThan(0);
+    // A copy: the batch prefill shares one info object across every prim bound
+    // to that material.
+    expect(resolved[0]).not.toBe(first);
+    expect(first.surface).toBeNull();
+  });
+
+  it("reports the node types and input names the channel path cannot represent", async () => {
+    const { ignored } = await applyMtlxResolution([info("M_Noise", "/assets/noise.mtlx")], {
+      fetchDocument: async () => NOISE,
+      coreUrl: CORE_URL,
+    });
+
+    expect(ignored).toEqual([{ material: "M_Noise", ignored: ["base_color", "noise"] }]);
+  });
+
+  it("keeps a material the document does not spell", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { resolved, ignored } = await applyMtlxResolution([info("M_Absent")], {
+      fetchDocument: async () => KING,
+      coreUrl: CORE_URL,
+    });
+
+    expect(resolved[0].surface).toBeNull();
+    expect(ignored).toEqual([]);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("keeps the backend material when the document cannot be read, and warns once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchDocument = vi.fn(async () => {
+      throw new Error("missing document");
+    });
+    // A path no earlier case parsed: the cache is per file, as in the app.
+    const filePath = "/assets/missing/King_mat.mtlx";
+
+    const { resolved, ignored } = await applyMtlxResolution(
+      [info("M_King_B", filePath), info("M_King_W", filePath)],
+      { fetchDocument, coreUrl: CORE_URL },
+    );
+
+    expect(resolved.map((material) => material.surface)).toEqual([null, null]);
+    expect(ignored).toEqual([]);
+    // One read per distinct file even on failure, and one warn for it.
+    expect(fetchDocument).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("evicts a failed read so a later load retries", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchDocument = vi.fn(async () => {
+      throw new Error("missing document");
+    });
+    const deps = { fetchDocument, coreUrl: CORE_URL };
+    const filePath = "/assets/evict/King_mat.mtlx";
+
+    await applyMtlxResolution([info("M_King_B", filePath)], deps);
+    await applyMtlxResolution([info("M_King_B", filePath)], deps);
+
+    expect(fetchDocument).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
+  });
+});

@@ -25,6 +25,7 @@ import {
 import { loadCachedTexture, clearTextureCache } from "./textureCache";
 import { clearUdimAtlases } from "./materialConverter";
 import { loadTexture } from "./textureLoaders";
+import { applyMtlxResolution } from "../materialx/resolve";
 import * as frameDiag from "../perf/frameDiag";
 import { requestShadowUpdate } from "../three/shadowMapUpdate";
 import {
@@ -182,6 +183,13 @@ const fetchers: SceneFetchers = {
         paths,
       }),
     ),
+  // MaterialX (materialx/resolve.ts): one document read and parse per file,
+  // cached there, mapped per material name onto the preview surface.
+  resolveMtlx: (infos: MaterialInfo[]) =>
+    applyMtlxResolution(infos, {
+      fetchDocument: (filePath: string) =>
+        invoke<string>("get_mtlx_document", { stageId: stageState.activeStageId, filePath }),
+    }),
   // F6: one decode per file — loadCachedTexture loads through the shared
   // loader on the first reference and clones for every later one. The loader
   // is picked by extension (EXR is a data texture, not an image; KTX2 needs
