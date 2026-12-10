@@ -26,6 +26,89 @@ function bridgeUrl(): string {
 // dropped rather than run twice.
 const inFlight = new Set<number>();
 
+const LABEL_CAP = 500;
+
+export interface UiActionResult {
+  ok: boolean;
+  matched: number;
+  label?: string;
+  value?: string;
+  error?: string;
+}
+
+function elementLabel(el: Element): string {
+  const text = (el.textContent ?? "").trim();
+  const fallback = el.getAttribute("title") ?? el.getAttribute("aria-label") ?? "";
+  return (text || fallback).slice(0, LABEL_CAP);
+}
+
+function elementValue(el: Element): string | undefined {
+  const value = (el as HTMLInputElement).value;
+  return typeof value === "string" ? value : undefined;
+}
+
+// The one DOM seam an agent gets: three kinds, no script. Screenshots cannot
+// reach a hover-only control, so this clicks and fills through the DOM the
+// way a user would. It sits in this dev-only module, never in the shared
+// command set.
+export function uiAction(args: Record<string, unknown>): UiActionResult {
+  const kind = String(args.kind ?? "");
+  const selector = typeof args.selector === "string" && args.selector.trim() !== "" ? args.selector : null;
+  const text = typeof args.text === "string" ? args.text.trim() : "";
+  const scope = typeof args.scope === "string" && args.scope.trim() !== "" ? args.scope : null;
+  if (!selector && !text)
+    return { ok: false, matched: 0, error: "ui_action needs a selector or a text target" };
+
+  let candidates: Element[];
+  try {
+    const roots = scope ? Array.from(document.querySelectorAll(scope)) : [document.documentElement];
+    candidates = roots.flatMap((root) => Array.from(root.querySelectorAll(selector ?? "*")));
+  } catch (e) {
+    return {
+      ok: false,
+      matched: 0,
+      error: `invalid selector: ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+
+  const element = (
+    text
+      ? candidates.filter((el) =>
+          [el.textContent ?? "", el.getAttribute("title") ?? "", el.getAttribute("aria-label") ?? ""].some(
+            (candidate) => candidate.trim() === text,
+          ),
+        )
+      : candidates
+  )[0];
+  if (!element) return { ok: false, matched: 0, error: "no element matched" };
+
+  const label = elementLabel(element);
+  switch (kind) {
+    case "read":
+      return { ok: true, matched: 1, label, value: elementValue(element) };
+    case "click":
+      if (!element.isConnected)
+        return { ok: false, matched: 1, error: "element is detached from the document" };
+      // Svelte handlers listen on click; pointer events come first so a
+      // control that acts on pointerdown sees the same sequence as a user's.
+      for (const type of ["pointerdown", "pointerup"]) {
+        element.dispatchEvent(new PointerEvent(type, { bubbles: true }));
+      }
+      (element as HTMLElement).click();
+      return { ok: true, matched: 1, label };
+    case "fill": {
+      if (typeof args.value !== "string") return { ok: false, matched: 1, error: "kind fill needs a value" };
+      const field = element as HTMLInputElement;
+      field.value = args.value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+      return { ok: true, matched: 1, label, value: elementValue(element) };
+    }
+    default:
+      return { ok: false, matched: 1, error: `unknown kind: ${kind}` };
+  }
+}
+
 // One wire frame in, one envelope out (null for an unusable frame).
 export async function handleMessage(viewer: BridgeViewer, raw: string): Promise<string | null> {
   let request: { id?: unknown; cmd?: unknown; args?: unknown };
@@ -44,7 +127,12 @@ export async function handleMessage(viewer: BridgeViewer, raw: string): Promise<
     // The keep-alive's own invoke, timed from the app side: what an idle
     // transport charges the next caller. It measures this dev transport, so
     // it is answered here rather than in the shared command set.
-    const result = cmd === "ping" ? { ms: await pingTransport() } : await dispatchCommand(viewer, cmd, args);
+    const result =
+      cmd === "ping"
+        ? { ms: await pingTransport() }
+        : cmd === "ui_action"
+          ? uiAction(args)
+          : await dispatchCommand(viewer, cmd, args);
     return JSON.stringify({ id, ok: true, result });
   } catch (e) {
     return JSON.stringify({ id, ok: false, error: e instanceof Error ? e.message : String(e) });

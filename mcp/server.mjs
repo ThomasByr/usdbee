@@ -53,6 +53,24 @@ export const TOOLS = [
     description: "Start the app in dev mode when nothing is running, and wait for its bridge to connect.",
     args: {},
   },
+  // Dev verification only: the palette must not offer a DOM action, so this
+  // is absent from the registry on purpose.
+  {
+    name: "ui_action",
+    description:
+      "Click, fill or read one DOM element in the running app by CSS selector or exact text (dev verification; no script).",
+    args: {
+      kind: z
+        .enum(["click", "fill", "read"])
+        .describe(
+          "click dispatches a real click; fill sets value and fires input/change; read returns text and value.",
+        ),
+      selector: z.string().optional().describe("CSS selector, e.g. 'button[title^=\"Appearance\"]'."),
+      text: z.string().optional().describe("Exact trimmed text, title or aria-label of the target."),
+      value: z.string().optional().describe("The value to write; kind fill only."),
+      scope: z.string().optional().describe("CSS selector that restricts the search, e.g. one tree row."),
+    },
+  },
 ];
 
 export function spawnApp(port = DEFAULT_PORT, spawn = spawnChild) {

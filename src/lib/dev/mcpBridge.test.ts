@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 // Dev MCP bridge: the WS contract (request/response envelope, command set)
 // and the hard dev gate. The bridge only calls existing seams, so every
 // command test pins WHICH seam it routes through.
@@ -680,5 +681,104 @@ describe("close_app", () => {
     expect(destroy).not.toHaveBeenCalled();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(destroy).toHaveBeenCalled();
+  });
+});
+
+describe("ui_action", () => {
+  type Answer = {
+    id: number;
+    ok: boolean;
+    result: { ok: boolean; matched: number; label?: string; value?: string; error?: string };
+  };
+
+  async function act(args: Record<string, unknown>): Promise<Answer> {
+    const reply = await handleMessage(viewer(), JSON.stringify({ id: 90, cmd: "ui_action", args }));
+    return JSON.parse(reply!) as Answer;
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  it("ui_action_clicks_the_first_text_match", async () => {
+    document.body.innerHTML = "<button>Appearance</button><button>Appearance</button>";
+    const clicks: Element[] = [];
+    for (const button of document.querySelectorAll("button")) {
+      button.addEventListener("click", () => clicks.push(button));
+    }
+
+    const answer = await act({ kind: "click", text: "Appearance" });
+
+    expect(answer).toMatchObject({ ok: true, result: { ok: true, matched: 1 } });
+    expect(answer.result.label).toBe("Appearance");
+    expect(clicks).toEqual([document.querySelector("button")]);
+  });
+
+  it("ui_action_fill_drives_a_svelte_binding", async () => {
+    document.body.innerHTML = '<input type="text" />';
+    const input = document.querySelector("input")!;
+    const seen: string[] = [];
+    input.addEventListener("input", () => seen.push(input.value));
+
+    const answer = await act({ kind: "fill", selector: "input", value: "ChessSet" });
+
+    expect(seen).toEqual(["ChessSet"]);
+    expect(answer.result).toMatchObject({ ok: true, matched: 1, value: "ChessSet" });
+  });
+
+  it("ui_action_read_answers_text_and_value", async () => {
+    document.body.innerHTML = '<div class="row"><span>King</span><input value="4" /></div>';
+
+    const row = await act({ kind: "read", selector: ".row" });
+    expect(row.result).toMatchObject({ ok: true, matched: 1, label: "King" });
+
+    const field = await act({ kind: "read", selector: ".row input" });
+    expect(field.result).toMatchObject({ ok: true, matched: 1, value: "4" });
+  });
+
+  it("ui_action_answers_matched_zero_for_an_unknown_selector", async () => {
+    document.body.innerHTML = "<button>Appearance</button>";
+
+    expect((await act({ kind: "read", selector: ".missing" })).result).toMatchObject({
+      ok: false,
+      matched: 0,
+    });
+    expect((await act({ kind: "click", text: "Nope" })).result).toMatchObject({ ok: false, matched: 0 });
+  });
+
+  it("ui_action_rejects_a_bad_selector_without_throwing", async () => {
+    document.body.innerHTML = "<button>Appearance</button>";
+
+    const answer = await act({ kind: "read", selector: "button[" });
+
+    expect(answer.ok).toBe(true);
+    expect(answer.result.ok).toBe(false);
+    expect(answer.result.error).toMatch(/selector/i);
+  });
+
+  it("ui_action_scope_restricts_the_search", async () => {
+    document.body.innerHTML =
+      '<div data-scope="a"><button>Appearance</button></div>' +
+      '<div data-scope="b"><button>Appearance</button></div>';
+    const clicks: string[] = [];
+    for (const button of document.querySelectorAll("button")) {
+      button.addEventListener("click", () =>
+        clicks.push(button.closest("[data-scope]")!.getAttribute("data-scope")!),
+      );
+    }
+
+    const answer = await act({
+      kind: "click",
+      selector: "button",
+      text: "Appearance",
+      scope: '[data-scope="b"]',
+    });
+
+    expect(answer.result).toMatchObject({ ok: true, matched: 1 });
+    expect(clicks).toEqual(["b"]);
   });
 });

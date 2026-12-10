@@ -35,6 +35,13 @@ const CONTRACT = {
   release_camera: {},
   close_app: {},
   open_app: {},
+  ui_action: {
+    kind: "string",
+    "selector?": "string",
+    "text?": "string",
+    "value?": "string",
+    "scope?": "string",
+  },
 };
 
 /** @param {any} schema json schema from tools/list */
@@ -130,6 +137,20 @@ describe("tool table", () => {
       });
     }
     expect(TOOLS).toHaveLength(Object.keys(CONTRACT).length);
+  });
+
+  it("ui_action_is_registered_with_its_schema", async () => {
+    const { host } = await makeHost();
+    hosts.push(host);
+    const client = await connectMcp(host);
+    const { tools } = await client.listTools();
+    const tool = /** @type {any} */ (tools.find((entry) => entry.name === "ui_action"));
+    expect(tool).toBeDefined();
+    expect(tool.description).toMatch(/DOM/);
+    expect(project(tool.inputSchema)).toEqual({
+      props: { kind: "string", selector: "string", text: "string", value: "string", scope: "string" },
+      required: ["kind"],
+    });
   });
 });
 
