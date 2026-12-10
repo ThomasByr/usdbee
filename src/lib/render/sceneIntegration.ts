@@ -25,6 +25,7 @@ import { upAxisRotation } from "$lib/stage/upAxis";
 import * as frameDiag from "$lib/perf/frameDiag";
 import { requestShadowUpdate } from "$lib/three/shadowMapUpdate";
 import { viewerSettings } from "$lib/state/viewerSettings.svelte";
+import { tabsState } from "$lib/state/tabsState.svelte";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
 import type { LightInfo } from "$lib/stage/types";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -230,34 +231,46 @@ export async function loadRustScene(viewer: RendererKit) {
 // An edit landed: renderState re-fetches the affected prims' transforms
 // and geometry IN PLACE (one manifest + one batched geometry fetch, same
 // generation guards as playback). Structural changes (variant swaps
-// adding/removing children) still fall back to the full rebuild.
-export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]) {
-  if (!viewer.scene) return;
+// adding/removing children) still fall back to the full rebuild. True means
+// the scene was rebuilt, so a caller can tell a refresh from a no-op.
+export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]): Promise<boolean> {
+  if (!viewer.scene) return false;
   let needsRebuild = true;
   try {
     needsRebuild = paths.length > 0 ? await renderState.refreshAfterEdit(paths) : true;
   } catch (e) {
     console.warn("usdbee: edit refresh failed; rebuilding the scene:", e);
   }
-  if (!needsRebuild) return;
+  if (!needsRebuild) return false;
   resetLoadedScene(viewer);
   const group = await renderState.loadRenderScene(renderState.time ?? 0, loadOrchestrator.dependencies ?? {});
-  if (group) integrateScene(viewer, group);
+  if (!group) return false;
+  integrateScene(viewer, group);
+  return true;
 }
 
 // A fidelity change picks a different material builder, so the whole scene is
 // built again through the edit-refresh path: it re-reads the manifest and
 // resolves every material again. The generated sources stay in the resolver's
-// cache, so only the channel build is paid twice. The rebuild reframes the
-// camera like any other rebuild; it never leaves two fidelity modes on screen.
+// cache, so only the channel build is paid twice. The rebuild keeps the view
+// the user had: a material setting is an edit, not an open, so the automatic
+// framing would throw away the shot they were composing.
 export function reloadMaterialsForFidelity(viewer: RendererKit): void {
   // A load in flight resolves the materials after this point anyway: a second
   // build here would only race it for the load generation.
   if (!viewer.loadedGroup || renderState.status === "loading") return;
+  // A pinned view (dev bridge) and a look-through USD camera own the camera
+  // themselves; restoring a captured view over them would fight that owner.
+  const view = viewer.pinnedCamera || viewer.activeCameraIndex >= 0 ? null : tabsState.readCamera();
   // Nothing in this path reports progress of its own, so the bar names the
   // wait: the viewport is empty until the new build lands.
   loadOrchestrator.loadingProgress = { stage: "Rebuilding Materials", percent: 0 };
   void refreshSceneAfterEdit(viewer, [])
+    .then((rebuilt) => {
+      // A failed rebuild leaves the viewport empty: the old view must not land
+      // on a scene that never came back.
+      if (rebuilt && view) tabsState.applyCamera(view);
+    })
     .catch((error: unknown) => console.warn("usdbee: material rebuild failed:", error))
     .finally(() => {
       // A stage load may have replaced the bar with its own in the meantime.

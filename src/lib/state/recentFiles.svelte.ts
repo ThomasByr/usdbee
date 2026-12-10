@@ -46,7 +46,10 @@ function persist(entries: RecentFileEntry[]): void {
 }
 
 export const recentFiles = $state({
-  entries: parseStoredRecent(localStorage.getItem(RECENT_STORAGE_KEY)),
+  // A unit test imports this module with no localStorage: nothing is stored.
+  entries: parseStoredRecent(
+    typeof localStorage === "undefined" ? null : localStorage.getItem(RECENT_STORAGE_KEY),
+  ),
 
   // Dedupe by path: an existing entry moves to the front.
   add(path: string): void {

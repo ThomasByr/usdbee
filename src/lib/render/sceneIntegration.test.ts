@@ -29,6 +29,8 @@ import { renderState, prefetchPoses } from "./renderState.svelte";
 import { invalidatePoseBuffer, isPrefetchDead, poseCoverage, takePose } from "./posePrefetch";
 import * as frameDiag from "../perf/frameDiag";
 import { loadOrchestrator } from "../state/loadOrchestrator.svelte";
+import { tabsState } from "../state/tabsState.svelte";
+import type { TabCameraView } from "../state/tabsState.svelte";
 import { stageState } from "../stage/stageState.svelte";
 import { viewerSettings } from "../state/viewerSettings.svelte";
 import { consumeShadowUpdate } from "../three/shadowMapUpdate";
@@ -1622,6 +1624,61 @@ describe("syncSceneLights", () => {
 });
 
 describe("material fidelity rebuild", () => {
+  const VIEW: TabCameraView = { position: [1, 2, 3], target: [0, 1, 0], fov: 40 };
+
+  afterEach(() => {
+    tabsState.readCamera = () => null;
+    tabsState.applyCamera = () => {};
+  });
+
+  it("keeps the composed view across the rebuild", async () => {
+    // A fidelity switch is an edit, not an open: reframing throws away the
+    // view the user was composing.
+    const applyCamera = vi.fn();
+    tabsState.readCamera = vi.fn(() => VIEW);
+    tabsState.applyCamera = applyCamera;
+    const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(new THREE.Group());
+    const kit = integrateKit();
+    kit.loadedGroup = new THREE.Group();
+
+    reloadMaterialsForFidelity(kit);
+
+    await vi.waitFor(() => expect(applyCamera).toHaveBeenCalledWith(VIEW));
+    spy.mockRestore();
+  });
+
+  it("does not put the old view over a scene that did not rebuild", async () => {
+    const applyCamera = vi.fn();
+    tabsState.readCamera = vi.fn(() => VIEW);
+    tabsState.applyCamera = applyCamera;
+    const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(null);
+    const kit = integrateKit();
+    kit.loadedGroup = new THREE.Group();
+
+    reloadMaterialsForFidelity(kit);
+    await vi.waitFor(() => expect(loadOrchestrator.loadingProgress).toBeNull());
+
+    expect(spy).toHaveBeenCalled();
+    expect(applyCamera).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it("leaves a pinned view to the rebuild that restores it", async () => {
+    const applyCamera = vi.fn();
+    tabsState.readCamera = vi.fn(() => VIEW);
+    tabsState.applyCamera = applyCamera;
+    const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(new THREE.Group());
+    const kit = integrateKit();
+    kit.loadedGroup = new THREE.Group();
+    kit.pinnedCamera = { position: new THREE.Vector3(9, 8, 7), target: new THREE.Vector3(0, 0, 0) };
+
+    reloadMaterialsForFidelity(kit);
+
+    await vi.waitFor(() => expect(kit.camera.position.x).toBe(9));
+    expect(applyCamera).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
   it("rebuilds the scene so the new setting is resolved", async () => {
     let seen: unknown = null;
     const spy = vi.spyOn(renderState, "loadRenderScene").mockImplementation(async () => {
