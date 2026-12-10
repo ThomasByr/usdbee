@@ -33,7 +33,7 @@ pub fn source_for(stage: &Stage, target_path: &str) -> Option<MtlxSource> {
             continue;
         };
         return Some(MtlxSource {
-            file_path: resolved(&asset_path, &layer_dir),
+            file_path: resolved(&asset_path, layer_dir.as_deref()),
             material_name,
         });
     }
@@ -42,7 +42,7 @@ pub fn source_for(stage: &Stage, target_path: &str) -> Option<MtlxSource> {
 
 /// The first `.mtlx` asset the prim's reference arcs name, with the directory
 /// of the layer that authors the arc: a relative asset path anchors there.
-fn mtlx_arc(stage: &Stage, path: &sdf::Path) -> Option<(String, PathBuf)> {
+fn mtlx_arc(stage: &Stage, path: &sdf::Path) -> Option<(String, Option<PathBuf>)> {
     let prim = stage.prim(path.clone()).ok()?;
     if !prim.is_valid().ok()? {
         return None;
@@ -60,42 +60,56 @@ fn mtlx_arc(stage: &Stage, path: &sdf::Path) -> Option<(String, PathBuf)> {
         };
         // Composition order: an explicit list replaces the weaker opinions,
         // otherwise prepends, adds and appends follow it.
+        let explicit = op.is_explicit();
         let mut items = Vec::new();
-        if op.is_explicit() {
+        if explicit {
             items.extend(op.explicit_items());
         } else {
             items.extend(op.prepended_items());
             items.extend(op.added_items());
             items.extend(op.appended_items());
         }
+        // A delete removes the reference it equals in full (asset, prim path,
+        // layer offset, custom data), as C++ `SdfReference::operator==` does.
         let deleted = op.deleted_items();
         for reference in items.iter().filter(|item| !deleted.contains(item)) {
             if reference.asset_path.to_ascii_lowercase().ends_with(".mtlx") {
                 return Some((reference.asset_path.clone(), layer_dir(&layer)));
             }
         }
+        if explicit {
+            // An explicit list naming no MaterialX document replaces every
+            // weaker arc, so none of them composes either.
+            return None;
+        }
     }
     None
 }
 
-/// The directory of the layer that authors an arc: where its relative asset
-/// paths anchor.
-fn layer_dir(layer: &sdf::Layer) -> PathBuf {
-    let identifier = layer.resolved_path().unwrap_or(layer.identifier());
-    Path::new(identifier)
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_default()
+/// The directory of the layer that authors an arc, `None` for an anonymous
+/// layer: it has no location for a relative asset path to anchor to.
+fn layer_dir(layer: &sdf::Layer) -> Option<PathBuf> {
+    let identifier = layer.resolved_path()?;
+    Some(
+        Path::new(identifier)
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .to_path_buf(),
+    )
 }
 
-/// `asset_path` anchored to `layer_dir`, when that file exists. A missing file
-/// keeps the authored spelling, as `materials::texture_file` does.
-fn resolved(asset_path: &str, layer_dir: &Path) -> String {
+/// `asset_path` anchored to `layer_dir`, when that file exists. A missing file,
+/// or no anchor at all, keeps the authored spelling, as `materials::texture_file`
+/// does.
+fn resolved(asset_path: &str, layer_dir: Option<&Path>) -> String {
     let authored = Path::new(asset_path);
     let anchored: PathBuf = if authored.is_absolute() {
         authored.to_path_buf()
     } else {
-        layer_dir.join(authored)
+        match layer_dir {
+            Some(layer_dir) if !layer_dir.as_os_str().is_empty() => layer_dir.join(authored),
+            _ => return asset_path.to_string(),
+        }
     };
     let anchored: PathBuf = anchored.components().collect();
     if anchored.is_file() {
@@ -109,6 +123,7 @@ fn resolved(asset_path: &str, layer_dir: &Path) -> String {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    use super::resolved;
     use crate::materials::material_info;
     use crate::stage::open_stage;
 
@@ -183,5 +198,58 @@ mod tests {
             "got {}",
             source.file_path
         );
+    }
+
+    #[test]
+    fn nearest_ancestor_arc_wins() {
+        let source = source("nearest.usda", "/World/Mesh");
+        assert_eq!(source.material_name, "M_Foo");
+        assert!(
+            source
+                .file_path
+                .replace('\\', "/")
+                .ends_with("sub/look.mtlx"),
+            "the inner scope carries the nearest arc, not the outer one: {}",
+            source.file_path
+        );
+    }
+
+    #[test]
+    fn explicit_reference_list_without_mtlx_answers_no_source() {
+        let (stage, _) = open_stage(&fixture("explicit.usda")).expect("stage opens");
+        let info = material_info(&stage, "/World/Mesh").expect("material data");
+        assert_eq!(
+            info.mtlx_source, None,
+            "an explicit list on a stronger layer replaces the weaker layer's arc"
+        );
+    }
+
+    #[test]
+    fn deleted_arc_is_not_a_source() {
+        let (stage, _) = open_stage(&fixture("deleted.usda")).expect("stage opens");
+        let info = material_info(&stage, "/World/Mesh").expect("material data");
+        assert_eq!(
+            info.mtlx_source, None,
+            "the layer deletes the reference it prepends"
+        );
+    }
+
+    /// An anonymous layer has no anchor directory, so the authored spelling
+    /// stands instead of a path resolved against the process working
+    /// directory.
+    #[test]
+    fn empty_anchor_keeps_the_authored_spelling() {
+        let dir = tempfile::tempdir_in(".").expect("a scratch directory beside the CWD");
+        std::fs::write(dir.path().join("look.mtlx"), b"x").expect("a file to find");
+        let authored = format!(
+            "{}/./look.mtlx",
+            dir.path().file_name().unwrap().to_string_lossy()
+        );
+        assert_eq!(
+            resolved(&authored, Some(Path::new(""))),
+            authored,
+            "an empty anchor keeps the spelling instead of statting the CWD"
+        );
+        assert_eq!(resolved(&authored, None), authored, "no layer, no anchor");
     }
 }

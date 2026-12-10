@@ -1,0 +1,23 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# The layer that prepends the arc also deletes the very reference it names.
+def Xform "World"
+{
+    def Mesh "Mesh"
+    {
+        rel material:binding = </World/Looks/Materials/M_Foo>
+    }
+
+    def Scope "Looks"
+    {
+        def Scope "Materials" (
+            prepend references = @./King_mat.mtlx@</MaterialX/Materials>
+            delete references = @./King_mat.mtlx@</MaterialX/Materials>
+        )
+        {
+        }
+    }
+}

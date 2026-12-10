@@ -1,0 +1,27 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# Two ancestors carry a MaterialX arc: the nearest one to the target wins.
+def Xform "World"
+{
+    def Mesh "Mesh"
+    {
+        rel material:binding = </World/Looks/Outer/Inner/M_Foo>
+    }
+
+    def Scope "Looks"
+    {
+        def Scope "Outer" (
+            prepend references = @./King_mat.mtlx@</MaterialX/Materials>
+        )
+        {
+            def Scope "Inner" (
+                prepend references = @./sub/look.mtlx@</MaterialX/Materials>
+            )
+            {
+            }
+        }
+    }
+}

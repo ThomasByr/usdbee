@@ -1,0 +1,23 @@
+#usda 1.0
+(
+    subLayers = [@./sub/explicit_layer.usda@]
+)
+
+# The stronger layer states its reference list explicitly, naming no MaterialX
+# document: the weaker layer's arc is replaced, not inherited.
+def Xform "World"
+{
+    def Mesh "Mesh"
+    {
+        rel material:binding = </World/Looks/Materials/M_Foo>
+    }
+
+    def Scope "Looks"
+    {
+        def Scope "Materials" (
+            references = [@./usda_look_layer.usda@</Materials>]
+        )
+        {
+        }
+    }
+}
