@@ -9,6 +9,15 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => `asset://${path}`,
 }));
 
+// The resolver itself is covered by materialx/*; here it is stubbed so the
+// wiring around it (collect per load -> notice -> stage messages) runs without
+// the wasm core.
+const mtlxResolver = vi.hoisted(() => vi.fn());
+vi.mock("../materialx/resolve", () => ({
+  applyMtlxResolution: mtlxResolver,
+  clearMtlxCache: () => {},
+}));
+
 import { invoke } from "@tauri-apps/api/core";
 import * as THREE from "three";
 import {
@@ -26,6 +35,7 @@ import * as frameDiag from "../perf/frameDiag";
 import { disposeScene, GEOMETRY_BATCH_SIZE } from "./sceneBuilder";
 import type { MaterialInfo, RenderNode } from "../stage/types";
 import { stageState } from "../stage/stageState.svelte";
+import { stageModalContent } from "../stage/modalErrors";
 import { consumeShadowUpdate } from "../three/shadowMapUpdate";
 import { encodePoseBatch, encodePoseFrame, type PoseFixtureNode } from "./poseFrameFixture";
 
@@ -343,9 +353,16 @@ function packedBatchGeometry(y = 1, count = 1): ArrayBuffer {
 
 // Material batch slots share the frame but carry MaterialInfo JSON bytes.
 function packedBatchMaterials(count = 1): ArrayBuffer {
-  const bytes = new TextEncoder().encode(JSON.stringify({ name: "Mat", surface: null }));
-  const slot = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  return packedBatch(Array.from({ length: count }, () => slot));
+  return materialBatch(Array.from({ length: count }, () => ({ name: "Mat", surface: null })));
+}
+
+// One material slot per info, in order (the batch frame layout).
+function materialBatch(infos: MaterialInfo[]): ArrayBuffer {
+  const slots = infos.map((info) => {
+    const bytes = new TextEncoder().encode(JSON.stringify(info));
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  });
+  return packedBatch(slots);
 }
 
 // Batch response with one ok slot per frame passed in.
@@ -2398,3 +2415,76 @@ function frameWithBadVisibility(): ArrayBuffer {
   view.setUint8(at + 11, 2); // node record: visibility byte
   return frame;
 }
+
+// Item 4 wiring: the resolver's ignored lists reach the stage messages through
+// one accumulator per load. A superseded build keeps running (guardedProgress
+// says so), and its late resolver answer must not land in the live load's line.
+describe("renderState MaterialX notice", () => {
+  const mtlxInfo = (materialName: string): MaterialInfo => ({
+    name: materialName,
+    surface: null,
+    mtlx_source: { file_path: `/${materialName}.mtlx`, material_name: materialName },
+  });
+
+  beforeEach(() => {
+    mtlxResolver.mockReset();
+    mtlxResolver.mockImplementation(async (infos: MaterialInfo[]) => ({
+      resolved: infos,
+      ignored: infos.map((info) => ({ material: info.mtlx_source!.material_name, ignored: ["noise"] })),
+    }));
+  });
+
+  it("does not let a superseded load contribute approximations", async () => {
+    const staleMaterials = deferred<ArrayBuffer>();
+    const liveMaterials = deferred<ArrayBuffer>();
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") {
+        const material = args.time === 1 ? "/Looks/A" : "/Looks/B";
+        return [
+          node({
+            path: "/Scene/Shape",
+            name: "Shape",
+            type_name: "Mesh",
+            has_geometry: true,
+            material,
+          }),
+        ];
+      }
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+      if (cmd === "get_material_batch") {
+        return args.paths[0] === "/Looks/A" ? staleMaterials.promise : liveMaterials.promise;
+      }
+      if (cmd === "get_time_codes") return [];
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+
+    const stale = renderState.loadRenderScene(1);
+    // The superseded build must be past its manifest fetch and inside the
+    // build, or the load generation drops it before it resolves anything.
+    await vi.waitFor(() => {
+      expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_material_batch")).toHaveLength(1);
+    });
+    const live = renderState.loadRenderScene(2);
+    await vi.waitFor(() => {
+      expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_material_batch")).toHaveLength(2);
+    });
+
+    // The superseded build's materials resolve first: its entry must be
+    // dropped, not merged into the live load's array.
+    staleMaterials.resolve(materialBatch([mtlxInfo("M_A")]));
+    await stale;
+    expect(renderState.mtlxNotice).toBeNull();
+
+    liveMaterials.resolve(materialBatch([mtlxInfo("M_B")]));
+    await live;
+
+    expect(renderState.mtlxNotice).toBe("1 MaterialX material approximated (noise): M_B");
+    const content = stageModalContent({
+      status: renderState.status,
+      error: renderState.error,
+      compositionErrors: [],
+      mtlxNotice: renderState.mtlxNotice,
+    });
+    expect(content?.notices).toEqual(["1 MaterialX material approximated (noise): M_B"]);
+  });
+});

@@ -1720,23 +1720,40 @@ pub struct StageSummary {
 
 /// Users read one repeated format error per file as a failed open, and the
 /// scene did open, so unsupported-format reports collapse into one notice
-/// and leave `errors` holding real composition failures only.
+/// and leave `errors` holding real composition failures only. MaterialX
+/// documents have no registered format either, but the frontend resolver
+/// reads them, so their format errors are dropped instead of grouped: the
+/// approximation notice reports what it could not map.
 fn split_composition_messages(errors: Vec<String>) -> (Vec<String>, Vec<String>) {
     const MARKER: &str = "no file format registered for ";
     let mut files: Vec<String> = Vec::new();
-    for error in &errors {
-        if let Some(at) = error.rfind(MARKER) {
-            let path = error[at + MARKER.len()..].trim();
-            let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-            if !files.iter().any(|seen| seen == name) {
-                files.push(name.to_owned());
-            }
+    let mut handled = vec![false; errors.len()];
+    for (index, error) in errors.iter().enumerate() {
+        let Some(at) = error.rfind(MARKER) else {
+            continue;
+        };
+        let path = error[at + MARKER.len()..].trim();
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+        if is_mtlx_document(name) {
+            handled[index] = true;
+            continue;
+        }
+        if !files.iter().any(|seen| seen == name) {
+            files.push(name.to_owned());
         }
     }
     // A lone unreadable file keeps its own message: grouping it would add
     // nothing and hide the path that says which file it was.
-    if files.len() < 2 {
-        return (Vec::new(), errors);
+    let grouped = files.len() >= 2;
+    let mut kept = Vec::with_capacity(errors.len());
+    for (index, error) in errors.into_iter().enumerate() {
+        if handled[index] || (grouped && error.contains(MARKER)) {
+            continue;
+        }
+        kept.push(error);
+    }
+    if !grouped {
+        return (Vec::new(), kept);
     }
     let mut named = files.iter().take(6).cloned().collect::<Vec<_>>().join(", ");
     if files.len() > 6 {
@@ -1747,13 +1764,11 @@ fn split_composition_messages(errors: Vec<String>) -> (Vec<String>, Vec<String>)
         files.len(),
         named
     );
-    let mut kept = Vec::with_capacity(errors.len());
-    for error in errors {
-        if !error.contains(MARKER) {
-            kept.push(error);
-        }
-    }
     (vec![notice], kept)
+}
+
+fn is_mtlx_document(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".mtlx")
 }
 
 fn normalized_up_axis(token: &str) -> String {
@@ -6416,9 +6431,9 @@ mod composition_error_grouping_tests {
         )
     }
 
-    fn shader_ball() -> Vec<String> {
-        // The four MaterialX files the StandardShaderBall scene references, in
-        // the order the crate reports them.
+    fn shader_ball(extension: &str) -> Vec<String> {
+        // The four files the StandardShaderBall scene references, in the order
+        // the crate reports them.
         [
             "plastic_openpbr",
             "gold_openpbr",
@@ -6428,8 +6443,8 @@ mod composition_error_grouping_tests {
         .iter()
         .map(|name| {
             unsupported(&format!(
-                "/assets/full_assets/StandardShaderBall/example_materials/{}.mtlx",
-                name
+                "/assets/full_assets/StandardShaderBall/example_materials/{}.{}",
+                name, extension
             ))
         })
         .collect()
@@ -6439,13 +6454,13 @@ mod composition_error_grouping_tests {
     // opened; one notice replaces them, and only real errors stay errors.
     #[test]
     fn four_unsupported_files_collapse_into_one_notice() {
-        let mut errors = shader_ball();
+        let mut errors = shader_ball("mdl");
         errors.push("unresolved reference prim </missing> in @/a.usda@".to_string());
         let (notices, kept) = split(errors);
         assert_eq!(
             notices,
             vec![
-                "4 files skipped (unsupported format): plastic_openpbr.mtlx, gold_openpbr.mtlx, glass_openpbr.mtlx, bubblegum_openpbr.mtlx"
+                "4 files skipped (unsupported format): plastic_openpbr.mdl, gold_openpbr.mdl, glass_openpbr.mdl, bubblegum_openpbr.mdl"
                     .to_string()
             ]
         );
@@ -6456,18 +6471,47 @@ mod composition_error_grouping_tests {
         );
     }
 
+    // MaterialX documents have no registered format either, but the frontend
+    // resolver reads them: the notice reports what it could not map, so the
+    // crate's format error must not claim the file was skipped.
+    #[test]
+    fn mtlx_files_are_not_reported_as_skipped() {
+        let mut errors = shader_ball("mtlx");
+        errors.push(unsupported("/deep/model.mdl"));
+        errors.push(unsupported("/deep/texture.tx"));
+        errors.push("unresolved reference prim </missing> in @/a.usda@".to_string());
+        let (notices, kept) = split(errors);
+        assert_eq!(
+            notices,
+            vec!["2 files skipped (unsupported format): model.mdl, texture.tx".to_string()]
+        );
+        assert_eq!(
+            kept,
+            vec!["unresolved reference prim </missing> in @/a.usda@".to_string()]
+        );
+    }
+
+    // Nothing else unreadable: no notice at all, and the MaterialX format
+    // errors do not surface as errors either.
+    #[test]
+    fn only_mtlx_format_errors_leave_no_message() {
+        let (notices, kept) = split(shader_ball("mtlx"));
+        assert!(notices.is_empty(), "{:?}", notices);
+        assert!(kept.is_empty(), "{:?}", kept);
+    }
+
     // Basenames only: four long absolute paths make the notice unreadable.
     #[test]
     fn notice_names_basenames_and_counts_distinct_files() {
         let errors = vec![
-            unsupported("/deep/a.mtlx"),
-            unsupported("/deep/b.mtlx"),
-            unsupported("/deep/a.mtlx"),
+            unsupported("/deep/a.mdl"),
+            unsupported("/deep/b.mdl"),
+            unsupported("/deep/a.mdl"),
         ];
         let (notices, kept) = split(errors);
         assert_eq!(
             notices,
-            vec!["2 files skipped (unsupported format): a.mtlx, b.mtlx".to_string()]
+            vec!["2 files skipped (unsupported format): a.mdl, b.mdl".to_string()]
         );
         assert!(kept.is_empty(), "{:?}", kept);
     }
@@ -6476,7 +6520,7 @@ mod composition_error_grouping_tests {
     // stays an error rather than a notice.
     #[test]
     fn a_single_unsupported_file_stays_verbatim() {
-        let errors = vec![unsupported("/deep/only.mtlx")];
+        let errors = vec![unsupported("/deep/only.mdl")];
         let (notices, kept) = split(errors.clone());
         assert!(notices.is_empty(), "{:?}", notices);
         assert_eq!(kept, errors);
@@ -6485,10 +6529,7 @@ mod composition_error_grouping_tests {
     // The same file reported twice is one file, so nothing is grouped.
     #[test]
     fn a_file_reported_twice_is_not_grouped() {
-        let errors = vec![
-            unsupported("/deep/same.mtlx"),
-            unsupported("/deep/same.mtlx"),
-        ];
+        let errors = vec![unsupported("/deep/same.mdl"), unsupported("/deep/same.mdl")];
         let (notices, kept) = split(errors.clone());
         assert!(notices.is_empty(), "{:?}", notices);
         assert_eq!(kept, errors);
@@ -6498,13 +6539,13 @@ mod composition_error_grouping_tests {
     #[test]
     fn seven_files_list_six_names_then_an_ellipsis() {
         let errors: Vec<String> = (1..=7)
-            .map(|i| unsupported(&format!("/deep/{}.mtlx", i)))
+            .map(|i| unsupported(&format!("/deep/{}.mdl", i)))
             .collect();
         let (notices, kept) = split(errors);
         assert_eq!(
             notices,
             vec![
-                "7 files skipped (unsupported format): 1.mtlx, 2.mtlx, 3.mtlx, 4.mtlx, 5.mtlx, 6.mtlx, …"
+                "7 files skipped (unsupported format): 1.mdl, 2.mdl, 3.mdl, 4.mdl, 5.mdl, 6.mdl, …"
                     .to_string()
             ]
         );

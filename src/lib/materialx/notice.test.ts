@@ -21,6 +21,16 @@ describe("formatMtlxNotice", () => {
     );
   });
 
+  it("three_materials_fit_without_an_ellipsis", () => {
+    expect(
+      formatMtlxNotice([
+        { material: "M_C", ignored: ["noise"] },
+        { material: "M_A", ignored: ["noise"] },
+        { material: "M_B", ignored: ["ramp"] },
+      ]),
+    ).toBe("3 MaterialX materials approximated (noise, ramp): M_A, M_B, M_C");
+  });
+
   it("caps_at_three_names_and_three_node_types", () => {
     expect(
       formatMtlxNotice([

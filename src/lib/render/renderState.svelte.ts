@@ -132,10 +132,16 @@ export async function getStageCameras(stageId: number): Promise<CameraInfo[]> {
   }
 }
 
-// The approximations the resolver reported during the running load, collected
-// by the fetchers' resolver wrapper; null outside a load, so the per-binding
-// edits of a later pose step add nothing.
-let mtlxIgnored: MtlxIgnoredEntry[] | null = null;
+// One MaterialX resolution pass: one read and parse per document, cached in
+// materialx/resolve.ts, mapped per material name onto the preview surface.
+// The load path wraps it per load to collect its `ignored` lists; pose-step
+// builds use it as is and collect nothing.
+function resolveMtlx(infos: MaterialInfo[]) {
+  return applyMtlxResolution(infos, {
+    fetchDocument: (filePath: string) =>
+      invoke<string>("get_mtlx_document", { stageId: stageState.activeStageId, filePath }),
+  });
+}
 
 // One pose response (stage.rs::frame_pose): the compact binary frame of a
 // delta manifest (path + material tables, 80-byte node records, then the
@@ -191,14 +197,7 @@ const fetchers: SceneFetchers = {
     ),
   // MaterialX (materialx/resolve.ts): one document read and parse per file,
   // cached there, mapped per material name onto the preview surface.
-  resolveMtlx: async (infos: MaterialInfo[]) => {
-    const resolution = await applyMtlxResolution(infos, {
-      fetchDocument: (filePath: string) =>
-        invoke<string>("get_mtlx_document", { stageId: stageState.activeStageId, filePath }),
-    });
-    mtlxIgnored?.push(...resolution.ignored);
-    return resolution;
-  },
+  resolveMtlx,
   // F6: one decode per file — loadCachedTexture loads through the shared
   // loader on the first reference and clones for every later one. The loader
   // is picked by extension (EXR is a data texture, not an image; KTX2 needs
@@ -752,7 +751,18 @@ export const renderState = $state({
     // The parsed MaterialX documents follow the load too: a .mtlx edited on
     // disk must be read again, not served from the first parse.
     clearMtlxCache();
-    const ignored: MtlxIgnoredEntry[] = (mtlxIgnored = []);
+    // Only this load's resolver answers may reach its notice: its own fetcher
+    // compares the generation before it collects, so a superseded build's
+    // late answer is dropped instead of merging into this array.
+    const ignored: MtlxIgnoredEntry[] = [];
+    const loadFetchers: SceneFetchers = {
+      ...fetchers,
+      resolveMtlx: async (infos: MaterialInfo[]) => {
+        const resolution = await resolveMtlx(infos);
+        if (generation === loadGeneration) ignored.push(...resolution.ignored);
+        return resolution;
+      },
+    };
     // A new scene invalidates every looked-ahead pose (other stage, other
     // codes): an in-flight batch lands stale and is dropped.
     frameDiag.onInvalidate("load");
@@ -784,7 +794,7 @@ export const renderState = $state({
             if (generation === loadGeneration) onProgress(stage, percent);
           }
         : undefined;
-      const group = await buildScene(manifest, fetchers, fallbackColors, startTime, guardedProgress);
+      const group = await buildScene(manifest, loadFetchers, fallbackColors, startTime, guardedProgress);
       if (generation !== loadGeneration) {
         disposeScene(group);
         return null;
@@ -795,7 +805,6 @@ export const renderState = $state({
       // approximations are complete here. Written before `ready`, so the
       // stage-modal effect sees both in one run.
       this.mtlxNotice = formatMtlxNotice(ignored);
-      mtlxIgnored = null;
       this.status = "ready";
       // Non-blocking: playback stays continuous if it starts before the
       // codes arrive; a superseding load discards the stale reply, and a
@@ -829,7 +838,6 @@ export const renderState = $state({
       return group;
     } catch (e) {
       if (generation !== loadGeneration) return null;
-      mtlxIgnored = null;
       sceneLoading = false;
       queuedTime = null;
       // Nothing applied: a queued edit refresh must still hand its callers

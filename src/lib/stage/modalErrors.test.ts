@@ -30,7 +30,7 @@ describe("stageModalContent", () => {
   });
 
   it("keeps notices only, with no errors", () => {
-    const notices = ["4 files skipped (unsupported format): a.mtlx, b.mtlx"];
+    const notices = ["4 files skipped (unsupported format): a.mdl, b.mdl"];
     const content = stageModalContent({ ...base, status: "ready", compositionNotices: notices });
     expect(content?.notices).toEqual(notices);
     expect(content?.errors).toEqual([]);
@@ -61,11 +61,11 @@ describe("stageModalContent", () => {
     const content = stageModalContent({
       ...base,
       status: "ready",
-      compositionNotices: ["4 files skipped (unsupported format): a.mtlx, b.mtlx"],
+      compositionNotices: ["4 files skipped (unsupported format): a.mdl, b.mdl"],
       mtlxNotice: "2 MaterialX materials approximated (noise): M_King_B, M_Queen_W",
     });
     expect(content?.notices).toEqual([
-      "4 files skipped (unsupported format): a.mtlx, b.mtlx",
+      "4 files skipped (unsupported format): a.mdl, b.mdl",
       "2 MaterialX materials approximated (noise): M_King_B, M_Queen_W",
     ]);
   });
