@@ -17,7 +17,9 @@
 //! spheres.
 //! Authored `normals`, `primvars:st` and `primvars:displayColor` are read
 //! at the queried time code; for meshes unauthored normals are generated
-//! as per-vertex area-weighted face-normal averages.
+//! as per-vertex area-weighted face-normal averages. A Mesh with
+//! `orientation = "leftHanded"` has its emitted triangle winding reversed
+//! so the renderer's right-handed front faces match USD's.
 
 use openusd::gf::{Vec2f, Vec3f};
 use openusd::usd::{Prim, SchemaBase, TimeCode};
@@ -25,9 +27,10 @@ use openusd::vt;
 use openusd_schemas::geom::{
     AttributeMetadata, Axis, Capsule, CapsuleSchema, Capsule_1, Capsule_1Schema, Cone, ConeSchema,
     Cube, CubeSchema, Curves, CurvesSchema, Cylinder, CylinderSchema, Cylinder_1, Cylinder_1Schema,
-    Interpolation, Mesh, NurbsCurves, NurbsCurvesSchema, Plane, PlaneSchema, Points, Primvar,
+    Interpolation, Mesh, NurbsCurves, NurbsCurvesSchema, Orientation, Plane, PlaneSchema, Points,
+    Primvar,
 };
-use openusd_schemas::geom::{MeshSchema, PointBasedSchema};
+use openusd_schemas::geom::{GprimSchema, MeshSchema, PointBasedSchema};
 use openusd_schemas::SchemaError;
 
 use crate::skinning;
@@ -159,6 +162,14 @@ fn mesh_data(
 ) -> Result<Option<MeshData>, String> {
     let mesh = Mesh::from_prim_unchecked(prim.clone());
 
+    // Left-handed USD faces wind clockwise; reverse them so the triangle
+    // soup follows the renderer's right-handed front-face convention.
+    let left_handed = mesh
+        .orientation_attr()
+        .get_at::<Orientation>(time_code)
+        .map_err(|e| context(path, e))?
+        == Some(Orientation::LeftHanded);
+
     let mut points: Vec<Vec3f> = expect_value(mesh.points_at(time_code), "points", path)?;
     let counts: Vec<i32> = expect_value(
         mesh.face_vertex_counts_at(time_code),
@@ -271,7 +282,10 @@ fn mesh_data(
     for &(start, count) in &face_ranges {
         let face = &corner_new[start..start + count];
         for i in 1..count - 1 {
-            let triangle = [face[0], face[i], face[i + 1]];
+            let mut triangle = [face[0], face[i], face[i + 1]];
+            if left_handed {
+                triangle.swap(1, 2);
+            }
             let (a, b, c) = (
                 positions[triangle[0] as usize],
                 positions[triangle[1] as usize],

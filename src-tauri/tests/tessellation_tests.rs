@@ -308,6 +308,63 @@ fn generated_normals_average_face_normals_per_vertex() {
 }
 
 #[test]
+fn orientation_reverses_left_handed_winding_and_generates_outward_normals() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let path = dir.path().join("orientations.usda");
+    std::fs::write(
+        &path,
+        concat!(
+            "#usda 1.0\n\n",
+            "def Xform \"Scene\"\n{\n",
+            "    def Mesh \"Right\"\n    {\n",
+            "        uniform token orientation = \"rightHanded\"\n",
+            "        int[] faceVertexCounts = [4]\n",
+            "        int[] faceVertexIndices = [0, 1, 2, 3]\n",
+            "        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 0, -1), (0, 0, -1)]\n",
+            "    }\n",
+            "    def Mesh \"Left\"\n    {\n",
+            "        uniform token orientation = \"leftHanded\"\n",
+            "        int[] faceVertexCounts = [4]\n",
+            "        int[] faceVertexIndices = [0, 1, 2, 3]\n",
+            "        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 0, -1), (0, 0, -1)]\n",
+            "    }\n",
+            "    def Mesh \"LeftOutward\"\n    {\n",
+            "        uniform token orientation = \"leftHanded\"\n",
+            "        int[] faceVertexCounts = [4]\n",
+            "        int[] faceVertexIndices = [0, 3, 2, 1]\n",
+            "        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 0, -1), (0, 0, -1)]\n",
+            "    }\n",
+            "    def Mesh \"Default\"\n    {\n",
+            "        int[] faceVertexCounts = [4]\n",
+            "        int[] faceVertexIndices = [0, 1, 2, 3]\n",
+            "        point3f[] points = [(0, 0, 0), (1, 0, 0), (1, 0, -1), (0, 0, -1)]\n",
+            "    }\n",
+            "}\n",
+        ),
+    )
+    .expect("test stage should be written");
+
+    let (stage, _info) = open_stage(&path).expect("stage should open");
+    let right = tessellate(&stage, "/Scene/Right").expect("right mesh should tessellate");
+    let left = tessellate(&stage, "/Scene/Left").expect("left mesh should tessellate");
+    let left_outward =
+        tessellate(&stage, "/Scene/LeftOutward").expect("leftOutward mesh should tessellate");
+    let default = tessellate(&stage, "/Scene/Default").expect("default mesh should tessellate");
+
+    assert_eq!(right.indices, vec![0, 1, 2, 0, 2, 3]);
+    assert_eq!(left.indices, vec![0, 2, 1, 0, 3, 2]);
+    assert_eq!(left_outward.indices, vec![0, 2, 3, 0, 1, 2]);
+    assert_eq!(default.indices, right.indices);
+
+    let up = Some(vec![[0.0, 1.0, 0.0]; 4]);
+    let down = Some(vec![[0.0, -1.0, 0.0]; 4]);
+    assert_eq!(right.normals, up);
+    assert_eq!(left.normals, down, "same authored winding flips the face");
+    assert_eq!(left_outward.normals, up);
+    assert_eq!(default.normals, up);
+}
+
+#[test]
 fn sphere_tessellates_with_fixed_density_unit_normals_and_uvs() {
     let (stage, _) = open_stage(&fixture("variants.usda")).expect("variants stage should open");
     let sphere = tessellate(&stage, "/Prop/Shape").expect("Sphere should tessellate");
