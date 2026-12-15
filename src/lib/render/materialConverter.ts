@@ -75,6 +75,12 @@ export function convertMaterial(
   // No map has landed yet, so the textured case renders as the untextured one
   // until its clone arrives (attachSlot re-runs this rule with hasMap = true).
   applyFallbackColor(material, info, surface, false, fallbackColor);
+  // Bases for the global material scales: kept per material so repeated
+  // syncs never compound and a map slot can reset its base on arrival.
+  material.userData.authoredRoughness = material.roughness;
+  material.userData.authoredMetalness = material.metalness;
+  material.userData.authoredClearcoat = material.clearcoat;
+  material.userData.authoredClearcoatRoughness = material.clearcoatRoughness;
   return material;
 }
 
@@ -166,15 +172,19 @@ function neutralizeSlot(material: THREE.MeshPhysicalMaterial, slot: TextureSlot)
       break;
     case "roughnessMap":
       material.roughness = NEUTRAL.roughness;
+      material.userData.authoredRoughness = material.roughness;
       break;
     case "metalnessMap":
       material.metalness = NEUTRAL.metalness;
+      material.userData.authoredMetalness = material.metalness;
       break;
     case "clearcoatMap":
       material.clearcoat = NEUTRAL.clearcoat;
+      material.userData.authoredClearcoat = material.clearcoat;
       break;
     case "clearcoatRoughnessMap":
       material.clearcoatRoughness = NEUTRAL.clearcoatRoughness;
+      material.userData.authoredClearcoatRoughness = material.clearcoatRoughness;
       break;
   }
 }
@@ -503,6 +513,9 @@ function buildAtlas(sources: AtlasSource[], input: TextureInput): BuiltAtlas | n
   atlas.generateMipmaps = false;
   atlas.minFilter = type === THREE.UnsignedByteType ? THREE.LinearFilter : THREE.NearestFilter;
   atlas.magFilter = atlas.minFilter;
+  // Marks the atlas for the live mipmap toggle, which restores this filter.
+  atlas.userData.isUdimAtlas = true;
+  atlas.userData.udimBaseMinFilter = atlas.minFilter;
   // shortcut: one sampler state serves every layer, so sampling clamps at a
   // tile's edge — a per-tile wrap mode is not modelled
   atlas.wrapS = THREE.ClampToEdgeWrapping;
@@ -567,6 +580,7 @@ function applyAtlas(
 ): void {
   neutralizeSlot(material, "map");
   material.map = UDIM_STAND_IN;
+  material.userData.udimAtlas = built.atlas;
   applyValueScale(material, "map", input);
   applyFallbackColor(material, info, surface, true, fallbackColor);
 

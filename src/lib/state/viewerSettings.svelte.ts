@@ -18,6 +18,13 @@ export const viewerSettings = $state({
   transmissionMode: "screen-space" as "screen-space" | "opaque",
   transmissionQuality: 1.0,
   normalMapStrength: 1.0,
+  normalMapFlipGreen: false,
+  clearcoatScale: 1.0,
+  clearcoatRoughnessScale: 1.0,
+  roughnessScale: 1.0,
+  metalnessScale: 1.0,
+  udimMipmaps: false,
+  shadowBiasScale: 1.0,
 });
 
 export function saveGraphicsPreferences() {
@@ -36,6 +43,13 @@ export function saveGraphicsPreferences() {
       transmissionMode: viewerSettings.transmissionMode,
       transmissionQuality: viewerSettings.transmissionQuality,
       normalMapStrength: viewerSettings.normalMapStrength,
+      normalMapFlipGreen: viewerSettings.normalMapFlipGreen,
+      clearcoatScale: viewerSettings.clearcoatScale,
+      clearcoatRoughnessScale: viewerSettings.clearcoatRoughnessScale,
+      roughnessScale: viewerSettings.roughnessScale,
+      metalnessScale: viewerSettings.metalnessScale,
+      udimMipmaps: viewerSettings.udimMipmaps,
+      shadowBiasScale: viewerSettings.shadowBiasScale,
     }),
   );
 }
@@ -58,6 +72,15 @@ export function loadGraphicsPreferences() {
       if (parsed.transmissionQuality !== undefined)
         viewerSettings.transmissionQuality = parsed.transmissionQuality;
       if (parsed.normalMapStrength !== undefined) viewerSettings.normalMapStrength = parsed.normalMapStrength;
+      if (parsed.normalMapFlipGreen !== undefined)
+        viewerSettings.normalMapFlipGreen = parsed.normalMapFlipGreen;
+      if (parsed.clearcoatScale !== undefined) viewerSettings.clearcoatScale = parsed.clearcoatScale;
+      if (parsed.clearcoatRoughnessScale !== undefined)
+        viewerSettings.clearcoatRoughnessScale = parsed.clearcoatRoughnessScale;
+      if (parsed.roughnessScale !== undefined) viewerSettings.roughnessScale = parsed.roughnessScale;
+      if (parsed.metalnessScale !== undefined) viewerSettings.metalnessScale = parsed.metalnessScale;
+      if (parsed.udimMipmaps !== undefined) viewerSettings.udimMipmaps = parsed.udimMipmaps;
+      if (parsed.shadowBiasScale !== undefined) viewerSettings.shadowBiasScale = parsed.shadowBiasScale;
     } catch (e) {
       console.warn("Failed to load graphics preferences", e);
     }

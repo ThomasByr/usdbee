@@ -22,7 +22,7 @@ import { clearTextureCache } from "$lib/render/textureCache";
 import { isExrPath } from "$lib/render/textureLoaders";
 import { upAxisRotation } from "$lib/stage/upAxis";
 import * as frameDiag from "$lib/perf/frameDiag";
-import { requestShadowUpdate } from "$lib/three/shadowMapUpdate";
+import { requestShadowUpdate, SHADOW_BASE_BIAS } from "$lib/three/shadowMapUpdate";
 import { viewerSettings } from "$lib/state/viewerSettings.svelte";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
 import type { LightInfo } from "$lib/stage/types";
@@ -87,6 +87,37 @@ export function resetLoadedScene(viewer: RendererKit) {
 // not the flat bias, is what keeps a double-sided plane off itself.
 function shadowNormalBias(reach: number, mapSize: number): number {
   return ((2 * reach) / mapSize) * 1.5;
+}
+
+// Multiplies a converted material's recorded base constant, never the last
+// written value, so repeated syncs do not compound.
+function applyMaterialScale(m: any, baseKey: string, prop: string, scale: number): boolean {
+  const base = m.userData?.[baseKey];
+  if (typeof base !== "number") return false;
+  const value = base * scale;
+  if (m[prop] === value) return false;
+  m[prop] = value;
+  return true;
+}
+
+// Applies the bias scale to the rig and scene lights from the base values.
+function applyShadowBiasScale(viewer: RendererKit, scale: number): boolean {
+  let changed = false;
+  const reach = viewer.sceneSize * 1.2;
+  const lights: THREE.Light[] = [...(viewer.sceneLights ?? [])];
+  if (viewer.dirLight) lights.push(viewer.dirLight);
+  for (const light of lights) {
+    const shadow = (light as THREE.DirectionalLight).shadow;
+    if (!shadow) continue;
+    const bias = SHADOW_BASE_BIAS * scale;
+    const normalBias = shadowNormalBias(reach, shadow.mapSize.width) * scale;
+    if (shadow.bias !== bias || shadow.normalBias !== normalBias) {
+      shadow.bias = bias;
+      shadow.normalBias = normalBias;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // Camera fit / grid / light framing for the rust scene (no skinned
@@ -183,7 +214,8 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
     viewer.dirLight.shadow.camera.near = 0.1;
     viewer.dirLight.shadow.camera.far = size * 4;
     viewer.dirLight.shadow.camera.updateProjectionMatrix();
-    viewer.dirLight.shadow.normalBias = shadowNormalBias(d, viewer.dirLight.shadow.mapSize.width);
+    viewer.dirLight.shadow.normalBias =
+      shadowNormalBias(d, viewer.dirLight.shadow.mapSize.width) * viewerSettings.shadowBiasScale;
   }
 
   viewer.scene!.add(group);
@@ -382,6 +414,13 @@ export function syncGraphicsSettings(viewer: RendererKit) {
   const eIntensity = viewerSettings.envMapIntensity;
   const transmissionMode = viewerSettings.transmissionMode;
   const normalStrength = viewerSettings.normalMapStrength;
+  const normalFlipGreen = viewerSettings.normalMapFlipGreen;
+  const clearcoatScale = viewerSettings.clearcoatScale;
+  const clearcoatRoughnessScale = viewerSettings.clearcoatRoughnessScale;
+  const roughnessScale = viewerSettings.roughnessScale;
+  const metalnessScale = viewerSettings.metalnessScale;
+  const udimMipmaps = viewerSettings.udimMipmaps;
+  const shadowBiasScale = viewerSettings.shadowBiasScale;
   const _groupTrigger = viewer.loadedGroup;
 
   if (viewer.renderer) {
@@ -436,9 +475,42 @@ export function syncGraphicsSettings(viewer: RendererKit) {
                 localMaterialUpdate = true;
               }
             }
-            if (m.normalMap && m.normalScale && m.normalScale.x !== normalStrength) {
-              m.normalScale.set(normalStrength, normalStrength);
+            if (m.normalMap && m.normalScale) {
+              const normalY = normalStrength * (normalFlipGreen ? -1 : 1);
+              if (m.normalScale.x !== normalStrength || m.normalScale.y !== normalY) {
+                m.normalScale.set(normalStrength, normalY);
+                localMaterialUpdate = true;
+              }
+            }
+            if (applyMaterialScale(m, "authoredClearcoat", "clearcoat", clearcoatScale)) {
               localMaterialUpdate = true;
+            }
+            if (
+              applyMaterialScale(
+                m,
+                "authoredClearcoatRoughness",
+                "clearcoatRoughness",
+                clearcoatRoughnessScale,
+              )
+            ) {
+              localMaterialUpdate = true;
+            }
+            if (applyMaterialScale(m, "authoredRoughness", "roughness", roughnessScale)) {
+              localMaterialUpdate = true;
+            }
+            if (applyMaterialScale(m, "authoredMetalness", "metalness", metalnessScale)) {
+              localMaterialUpdate = true;
+            }
+            const udimAtlas = m.userData?.udimAtlas;
+            if (udimAtlas?.isTexture && typeof udimAtlas.userData?.udimBaseMinFilter === "number") {
+              const targetFilter = udimMipmaps
+                ? THREE.LinearMipmapLinearFilter
+                : udimAtlas.userData.udimBaseMinFilter;
+              if (udimAtlas.generateMipmaps !== udimMipmaps || udimAtlas.minFilter !== targetFilter) {
+                udimAtlas.generateMipmaps = udimMipmaps;
+                udimAtlas.minFilter = targetFilter;
+                udimAtlas.needsUpdate = true;
+              }
             }
             const textureKeys = [
               "map",
@@ -477,7 +549,7 @@ export function syncGraphicsSettings(viewer: RendererKit) {
   if (viewer.dirLight && viewer.dirLight.shadow.mapSize.width !== sMapSize) {
     viewer.dirLight.shadow.mapSize.width = sMapSize;
     viewer.dirLight.shadow.mapSize.height = sMapSize;
-    viewer.dirLight.shadow.normalBias = shadowNormalBias(viewer.sceneSize * 1.2, sMapSize);
+    viewer.dirLight.shadow.normalBias = shadowNormalBias(viewer.sceneSize * 1.2, sMapSize) * shadowBiasScale;
     if (viewer.dirLight.shadow.map) {
       viewer.dirLight.shadow.map.dispose();
       viewer.dirLight.shadow.map = null as any;
@@ -486,6 +558,7 @@ export function syncGraphicsSettings(viewer: RendererKit) {
     // scene with no shadows at all.
     requestShadowUpdate();
   }
+  if (applyShadowBiasScale(viewer, shadowBiasScale)) requestShadowUpdate();
 }
 
 export function syncLightRig(viewer: RendererKit, lightAzimuth: number, lightElevation: number) {
@@ -517,6 +590,7 @@ export interface SceneLightSettings {
   sceneLightScale: number;
   shadowsEnabled: boolean;
   shadowMapSize: number;
+  shadowBiasScale: number;
 }
 
 // Spec R1: "auto" lights the stage from its own light prims as soon as it has
@@ -716,9 +790,9 @@ function buildSceneLight(
     // setting, so both lighting sources stay consistent.
     shadow.mapSize.width = settings.shadowMapSize;
     shadow.mapSize.height = settings.shadowMapSize;
-    shadow.bias = -0.0001;
+    shadow.bias = SHADOW_BASE_BIAS * settings.shadowBiasScale;
     const reach = viewer.sceneSize * 1.2;
-    shadow.normalBias = shadowNormalBias(reach, settings.shadowMapSize);
+    shadow.normalBias = shadowNormalBias(reach, settings.shadowMapSize) * settings.shadowBiasScale;
     if ((light as THREE.DirectionalLight).isDirectionalLight) {
       // The default ortho bounds cover 5 units: the stage's own extent decides.
       shadow.camera.left = -reach;

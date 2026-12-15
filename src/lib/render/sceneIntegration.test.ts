@@ -972,6 +972,7 @@ describe("syncGraphicsSettings shadow triggers", () => {
       scene: null,
       sceneSize: 10,
       dirLight: null,
+      sceneLights: [],
       loadedGroup: null,
     } as unknown as RendererKit;
   }
@@ -1059,6 +1060,144 @@ describe("syncGraphicsSettings shadow triggers", () => {
     }
   });
 
+  it("applies the normal map green flip together with the strength", () => {
+    const kit = graphicsKit();
+    const scene = new THREE.Scene();
+    kit.scene = scene;
+    const material = new THREE.MeshPhysicalMaterial();
+    material.normalMap = new THREE.Texture();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+
+    try {
+      viewerSettings.normalMapStrength = 1.5;
+      viewerSettings.normalMapFlipGreen = true;
+      syncGraphicsSettings(kit);
+
+      expect(material.normalScale.x).toBe(1.5);
+      expect(material.normalScale.y).toBe(-1.5);
+
+      viewerSettings.normalMapFlipGreen = false;
+      syncGraphicsSettings(kit);
+
+      expect(material.normalScale.y).toBe(1.5);
+    } finally {
+      viewerSettings.normalMapStrength = 1;
+      viewerSettings.normalMapFlipGreen = false;
+    }
+  });
+
+  it("scales clearcoat, roughness and metalness from their authored base without compounding", () => {
+    const kit = graphicsKit();
+    const scene = new THREE.Scene();
+    kit.scene = scene;
+    const material = new THREE.MeshPhysicalMaterial({
+      clearcoat: 0.5,
+      clearcoatRoughness: 0.4,
+      roughness: 0.6,
+      metalness: 0.2,
+    });
+    material.userData.authoredClearcoat = 0.5;
+    material.userData.authoredClearcoatRoughness = 0.4;
+    material.userData.authoredRoughness = 0.6;
+    material.userData.authoredMetalness = 0.2;
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+
+    try {
+      viewerSettings.clearcoatScale = 2;
+      viewerSettings.clearcoatRoughnessScale = 0.5;
+      viewerSettings.roughnessScale = 1.5;
+      viewerSettings.metalnessScale = 0;
+      syncGraphicsSettings(kit);
+
+      expect(material.clearcoat).toBeCloseTo(1, 10);
+      expect(material.clearcoatRoughness).toBeCloseTo(0.2, 10);
+      expect(material.roughness).toBeCloseTo(0.9, 10);
+      expect(material.metalness).toBe(0);
+
+      syncGraphicsSettings(kit);
+
+      expect(material.clearcoat).toBeCloseTo(1, 10);
+      expect(material.clearcoatRoughness).toBeCloseTo(0.2, 10);
+      expect(material.roughness).toBeCloseTo(0.9, 10);
+      expect(material.metalness).toBe(0);
+    } finally {
+      viewerSettings.clearcoatScale = 1;
+      viewerSettings.clearcoatRoughnessScale = 1;
+      viewerSettings.roughnessScale = 1;
+      viewerSettings.metalnessScale = 1;
+    }
+  });
+
+  it("toggles UDIM atlas mipmaps live and restores the off filter", () => {
+    const kit = graphicsKit();
+    const scene = new THREE.Scene();
+    kit.scene = scene;
+    const atlas = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1);
+    atlas.generateMipmaps = false;
+    atlas.minFilter = THREE.LinearFilter;
+    atlas.magFilter = THREE.LinearFilter;
+    atlas.userData.isUdimAtlas = true;
+    atlas.userData.udimBaseMinFilter = THREE.LinearFilter;
+    const material = new THREE.MeshPhysicalMaterial();
+    material.userData.udimAtlas = atlas;
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+
+    try {
+      viewerSettings.udimMipmaps = true;
+      syncGraphicsSettings(kit);
+
+      expect(atlas.generateMipmaps).toBe(true);
+      expect(atlas.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(atlas.magFilter).toBe(THREE.LinearFilter);
+
+      viewerSettings.udimMipmaps = false;
+      syncGraphicsSettings(kit);
+
+      expect(atlas.generateMipmaps).toBe(false);
+      expect(atlas.minFilter).toBe(THREE.LinearFilter);
+    } finally {
+      viewerSettings.udimMipmaps = false;
+    }
+  });
+
+  it("scales shadow bias and normal bias from the base on the rig and scene lights", () => {
+    const kit = graphicsKit();
+    const dirLight = new THREE.DirectionalLight();
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.bias = -0.0001;
+    kit.dirLight = dirLight;
+    const sceneLight = new THREE.DirectionalLight();
+    sceneLight.shadow.mapSize.width = 2048;
+    sceneLight.shadow.mapSize.height = 2048;
+    sceneLight.shadow.bias = -0.0001;
+    kit.sceneLights = [sceneLight];
+    const baseNormal = ((2 * (kit.sceneSize! * 1.2)) / 2048) * 1.5;
+
+    try {
+      viewerSettings.shadowBiasScale = 2;
+      consumeShadowUpdate();
+      syncGraphicsSettings(kit);
+
+      expect(dirLight.shadow.bias).toBeCloseTo(-0.0002, 10);
+      expect(dirLight.shadow.normalBias).toBeCloseTo(baseNormal * 2, 10);
+      expect(sceneLight.shadow.bias).toBeCloseTo(-0.0002, 10);
+      expect(sceneLight.shadow.normalBias).toBeCloseTo(baseNormal * 2, 10);
+      expect(consumeShadowUpdate()).toBe(true);
+
+      syncGraphicsSettings(kit);
+      expect(dirLight.shadow.bias).toBeCloseTo(-0.0002, 10);
+      expect(dirLight.shadow.normalBias).toBeCloseTo(baseNormal * 2, 10);
+
+      viewerSettings.shadowBiasScale = 0.1;
+      syncGraphicsSettings(kit);
+      expect(dirLight.shadow.bias).toBeCloseTo(-0.00001, 10);
+      expect(dirLight.shadow.normalBias).toBeCloseTo(baseNormal * 0.1, 10);
+    } finally {
+      viewerSettings.shadowBiasScale = 1;
+    }
+  });
+
   it("leaves the map alone when neither shadow setting changed", () => {
     const kit = graphicsKit();
     kit.renderer.shadowMap.type = THREE.VSMShadowMap;
@@ -1088,7 +1227,12 @@ function lightKit(): RendererKit {
   }) as unknown as RendererKit;
 }
 
-const LIGHT_SETTINGS = { sceneLightScale: 1, shadowsEnabled: true, shadowMapSize: 2048 };
+const LIGHT_SETTINGS = {
+  sceneLightScale: 1,
+  shadowsEnabled: true,
+  shadowMapSize: 2048,
+  shadowBiasScale: 1,
+};
 
 // Row-major 4x4 in the USD row-vector convention (translation in the last row),
 // the shape values.rs::world_transform produces. `rotationX` is degrees about X.
@@ -1314,6 +1458,20 @@ describe("syncSceneLights", () => {
     // texel size is what keeps it off itself, so the normal bias tracks both.
     const texel = (2 * (kit.sceneSize! * 1.2)) / 4096;
     expect(light!.shadow.normalBias).toBeCloseTo(texel * 1.5, 10);
+  });
+
+  it("scales a scene light's shadow bias from the setting", () => {
+    const kit = lightKit();
+
+    syncSceneLights(kit, [stageLight({ kind: "distant", casts_shadow: true })], {
+      ...LIGHT_SETTINGS,
+      shadowBiasScale: 2,
+    });
+
+    const [light] = kit.sceneLights as THREE.DirectionalLight[];
+    expect(light!.shadow.bias).toBeCloseTo(-0.0002, 10);
+    const texel = (2 * (kit.sceneSize! * 1.2)) / 2048;
+    expect(light!.shadow.normalBias).toBeCloseTo(texel * 1.5 * 2, 10);
   });
 
   it("disposes a removed light's shadow map, which Light.dispose() does not", () => {

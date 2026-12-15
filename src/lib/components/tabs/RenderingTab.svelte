@@ -29,6 +29,13 @@
     transmissionMode = $bindable(),
     transmissionQuality = $bindable(),
     normalMapStrength = $bindable(),
+    normalMapFlipGreen = $bindable(),
+    clearcoatScale = $bindable(),
+    clearcoatRoughnessScale = $bindable(),
+    roughnessScale = $bindable(),
+    metalnessScale = $bindable(),
+    udimMipmaps = $bindable(),
+    shadowBiasScale = $bindable(),
     cameras = [],
     activeCameraPath = null,
     pickCamera = async (_path: string | null) => {},
@@ -197,6 +204,18 @@
       Directional Light Intensity: {dirIntensity.toFixed(1)}
       <input type="range" class="slider" min="0" max="5" step="0.1" bind:value={dirIntensity} />
     </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Shadow Bias Scale: {shadowBiasScale.toFixed(1)}
+      <input
+        type="range"
+        class="slider"
+        min="0.1"
+        max="10"
+        step="0.1"
+        bind:value={shadowBiasScale}
+        onchange={saveGraphicsPreferences}
+      />
+    </label>
   </div>
 
   <div class="settings-group">
@@ -283,6 +302,10 @@
         onchange={saveGraphicsPreferences}
       />
     </label>
+    <label style="display:flex; align-items:center; gap:8px;">
+      <input type="checkbox" bind:checked={udimMipmaps} onchange={saveGraphicsPreferences} /> UDIM Atlas Mipmaps
+      (Experimental)
+    </label>
   </div>
 
   <div class="settings-group">
@@ -315,6 +338,58 @@
         max="2"
         step="0.1"
         bind:value={normalMapStrength}
+        onchange={saveGraphicsPreferences}
+      />
+    </label>
+    <label style="display:flex; align-items:center; gap:8px;">
+      <input type="checkbox" bind:checked={normalMapFlipGreen} onchange={saveGraphicsPreferences} /> Flip Normal
+      Map Green (DirectX)
+    </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Clearcoat Scale: {clearcoatScale.toFixed(1)}
+      <input
+        type="range"
+        class="slider"
+        min="0"
+        max="2"
+        step="0.1"
+        bind:value={clearcoatScale}
+        onchange={saveGraphicsPreferences}
+      />
+    </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Clearcoat Roughness Scale: {clearcoatRoughnessScale.toFixed(1)}
+      <input
+        type="range"
+        class="slider"
+        min="0"
+        max="2"
+        step="0.1"
+        bind:value={clearcoatRoughnessScale}
+        onchange={saveGraphicsPreferences}
+      />
+    </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Roughness Scale: {roughnessScale.toFixed(1)}
+      <input
+        type="range"
+        class="slider"
+        min="0"
+        max="2"
+        step="0.1"
+        bind:value={roughnessScale}
+        onchange={saveGraphicsPreferences}
+      />
+    </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Metalness Scale: {metalnessScale.toFixed(1)}
+      <input
+        type="range"
+        class="slider"
+        min="0"
+        max="2"
+        step="0.1"
+        bind:value={metalnessScale}
         onchange={saveGraphicsPreferences}
       />
     </label>

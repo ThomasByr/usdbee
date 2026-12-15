@@ -12,6 +12,9 @@ export interface ShadowMapState {
 
 let pending = false;
 
+// Base depth bias before the user's scale; both the rig and scene lights use it.
+export const SHADOW_BASE_BIAS = -0.0001;
+
 export function initOnDemandShadows(shadowMap: ShadowMapState) {
   shadowMap.autoUpdate = false;
   // The map texture does not exist yet: without a request the first render

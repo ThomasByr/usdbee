@@ -68,6 +68,13 @@ const BASE = {
   transmissionMode: "screen-space",
   transmissionQuality: 1,
   normalMapStrength: 1,
+  normalMapFlipGreen: false,
+  clearcoatScale: 1,
+  clearcoatRoughnessScale: 1,
+  roughnessScale: 1,
+  metalnessScale: 1,
+  udimMipmaps: false,
+  shadowBiasScale: 1,
   saveGraphicsPreferences: () => {},
 };
 
@@ -157,11 +164,15 @@ describe("RenderingTab camera picker", () => {
   });
 });
 
-function materialGroup(): HTMLElement {
+function groupNamed(name: string): HTMLElement {
   const groups = [...document.querySelectorAll(".settings-group")] as HTMLElement[];
-  const found = groups.find((group) => group.querySelector("h3")?.textContent?.trim() === "Materials");
-  if (found === undefined) throw new Error("no Materials group rendered");
+  const found = groups.find((group) => group.querySelector("h3")?.textContent?.trim() === name);
+  if (found === undefined) throw new Error(`no ${name} group rendered`);
   return found;
+}
+
+function materialGroup(): HTMLElement {
+  return groupNamed("Materials");
 }
 
 describe("RenderingTab material settings", () => {
@@ -182,7 +193,7 @@ describe("RenderingTab material settings", () => {
     expect(save).toHaveBeenCalledTimes(1);
 
     const sliders = [...materialGroup().querySelectorAll("input[type='range']")] as HTMLInputElement[];
-    expect(sliders).toHaveLength(2);
+    expect(sliders).toHaveLength(6);
     expect(sliders[0]!.min).toBe("0.25");
     expect(sliders[0]!.max).toBe("1");
     expect(sliders[0]!.value).toBe("1");
@@ -200,6 +211,77 @@ describe("RenderingTab material settings", () => {
     expect(save).toHaveBeenCalledTimes(3);
     expect(document.body.textContent).toContain("Transmission Quality: 50%");
     expect(document.body.textContent).toContain("Normal Map Strength: 1.5");
+  });
+
+  it("renders the normal flip and material scale controls", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save });
+    const group = materialGroup();
+
+    const checkboxes = [...group.querySelectorAll("input[type='checkbox']")] as HTMLInputElement[];
+    expect(checkboxes).toHaveLength(1);
+    expect(checkboxes[0]!.checked).toBe(false);
+    expect(group.textContent?.replace(/\s+/g, " ")).toContain("Flip Normal Map Green (DirectX)");
+
+    const sliders = [...group.querySelectorAll("input[type='range']")] as HTMLInputElement[];
+    expect(sliders).toHaveLength(6);
+    const scales = sliders.slice(2);
+    expect(scales.map((slider) => [slider.min, slider.max, slider.value])).toEqual([
+      ["0", "2", "1"],
+      ["0", "2", "1"],
+      ["0", "2", "1"],
+      ["0", "2", "1"],
+    ]);
+
+    checkboxes[0]!.checked = true;
+    checkboxes[0]!.dispatchEvent(new Event("change", { bubbles: true }));
+    for (const slider of scales) {
+      slider.value = "1.5";
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    await tick();
+    expect(save).toHaveBeenCalledTimes(5);
+    expect(document.body.textContent).toContain("Clearcoat Scale: 1.5");
+    expect(document.body.textContent).toContain("Metalness Scale: 1.5");
+  });
+
+  it("renders the shadow bias scale slider in the lighting group", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save });
+    const group = groupNamed("Lighting & Exposure");
+    const sliders = [...group.querySelectorAll("input[type='range']")] as HTMLInputElement[];
+    const slider = sliders.find((input) =>
+      input.closest("label")?.textContent?.includes("Shadow Bias Scale"),
+    );
+    expect(slider).toBeDefined();
+    expect(slider!.min).toBe("0.1");
+    expect(slider!.max).toBe("10");
+    expect(slider!.value).toBe("1");
+
+    slider!.value = "2";
+    slider!.dispatchEvent(new Event("input", { bubbles: true }));
+    slider!.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("Shadow Bias Scale: 2.0");
+  });
+
+  it("renders the UDIM atlas mipmap toggle in the quality group", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save });
+    const group = groupNamed("Quality & Textures");
+    const checkboxes = [...group.querySelectorAll("input[type='checkbox']")] as HTMLInputElement[];
+    const checkbox = checkboxes.find((input) =>
+      input.closest("label")?.textContent?.includes("UDIM Atlas Mipmaps"),
+    );
+    expect(checkbox).toBeDefined();
+    expect(checkbox!.checked).toBe(false);
+
+    checkbox!.checked = true;
+    checkbox!.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
   it("shows the opaque mode when that is the bound value", async () => {

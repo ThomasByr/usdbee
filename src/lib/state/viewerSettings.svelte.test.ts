@@ -12,6 +12,13 @@ beforeEach(() => {
   viewerSettings.transmissionMode = "screen-space";
   viewerSettings.transmissionQuality = 1;
   viewerSettings.normalMapStrength = 1;
+  viewerSettings.normalMapFlipGreen = false;
+  viewerSettings.clearcoatScale = 1;
+  viewerSettings.clearcoatRoughnessScale = 1;
+  viewerSettings.roughnessScale = 1;
+  viewerSettings.metalnessScale = 1;
+  viewerSettings.udimMipmaps = false;
+  viewerSettings.shadowBiasScale = 1;
 });
 
 describe("graphics preferences", () => {
@@ -44,6 +51,34 @@ describe("graphics preferences", () => {
     expect(viewerSettings.normalMapStrength).toBe(1.5);
   });
 
+  it("round-trips the material, UDIM and shadow-bias settings", () => {
+    viewerSettings.normalMapFlipGreen = true;
+    viewerSettings.clearcoatScale = 1.5;
+    viewerSettings.clearcoatRoughnessScale = 0.5;
+    viewerSettings.roughnessScale = 0.8;
+    viewerSettings.metalnessScale = 0.2;
+    viewerSettings.udimMipmaps = true;
+    viewerSettings.shadowBiasScale = 2.5;
+    saveGraphicsPreferences();
+
+    viewerSettings.normalMapFlipGreen = false;
+    viewerSettings.clearcoatScale = 1;
+    viewerSettings.clearcoatRoughnessScale = 1;
+    viewerSettings.roughnessScale = 1;
+    viewerSettings.metalnessScale = 1;
+    viewerSettings.udimMipmaps = false;
+    viewerSettings.shadowBiasScale = 1;
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.normalMapFlipGreen).toBe(true);
+    expect(viewerSettings.clearcoatScale).toBe(1.5);
+    expect(viewerSettings.clearcoatRoughnessScale).toBe(0.5);
+    expect(viewerSettings.roughnessScale).toBe(0.8);
+    expect(viewerSettings.metalnessScale).toBe(0.2);
+    expect(viewerSettings.udimMipmaps).toBe(true);
+    expect(viewerSettings.shadowBiasScale).toBe(2.5);
+  });
+
   it("keeps the defaults when an older blob carries no lighting keys", () => {
     localStorage.setItem("usdbee_graphics", JSON.stringify({ shadowsEnabled: false }));
 
@@ -54,6 +89,13 @@ describe("graphics preferences", () => {
     expect(viewerSettings.transmissionMode).toBe("screen-space");
     expect(viewerSettings.transmissionQuality).toBe(1);
     expect(viewerSettings.normalMapStrength).toBe(1);
+    expect(viewerSettings.normalMapFlipGreen).toBe(false);
+    expect(viewerSettings.clearcoatScale).toBe(1);
+    expect(viewerSettings.clearcoatRoughnessScale).toBe(1);
+    expect(viewerSettings.roughnessScale).toBe(1);
+    expect(viewerSettings.metalnessScale).toBe(1);
+    expect(viewerSettings.udimMipmaps).toBe(false);
+    expect(viewerSettings.shadowBiasScale).toBe(1);
     viewerSettings.shadowsEnabled = true;
   });
 });

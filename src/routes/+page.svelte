@@ -655,6 +655,13 @@
             bind:transmissionMode={viewerSettings.transmissionMode}
             bind:transmissionQuality={viewerSettings.transmissionQuality}
             bind:normalMapStrength={viewerSettings.normalMapStrength}
+            bind:normalMapFlipGreen={viewerSettings.normalMapFlipGreen}
+            bind:clearcoatScale={viewerSettings.clearcoatScale}
+            bind:clearcoatRoughnessScale={viewerSettings.clearcoatRoughnessScale}
+            bind:roughnessScale={viewerSettings.roughnessScale}
+            bind:metalnessScale={viewerSettings.metalnessScale}
+            bind:udimMipmaps={viewerSettings.udimMipmaps}
+            bind:shadowBiasScale={viewerSettings.shadowBiasScale}
             cameras={viewer.stageCameras}
             activeCameraPath={viewer.pinnedCamera ? viewer.pinnedCameraPath : null}
             pickCamera={pickRenderingCamera}

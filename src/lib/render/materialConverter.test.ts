@@ -517,6 +517,22 @@ describe("convertMaterial", () => {
     expect(material.transparent).toBe(true);
   });
 
+  it("records the authored base constants for the scaling settings", () => {
+    const material = convertMaterial(
+      {
+        name: "Scaled",
+        surface: surface({ roughness: 0.2, metallic: 0.9, clearcoat: 0.7, clearcoat_roughness: 0.25 }),
+      },
+      null,
+      loader,
+    );
+
+    expect(material.userData.authoredRoughness).toBe(0.2);
+    expect(material.userData.authoredMetalness).toBe(0.9);
+    expect(material.userData.authoredClearcoat).toBe(0.7);
+    expect(material.userData.authoredClearcoatRoughness).toBe(0.25);
+  });
+
   it("wires the widened texture slots named by input", async () => {
     const material = convertMaterial(
       {
@@ -589,6 +605,9 @@ describe("convertMaterial", () => {
     expect(material.roughness).toBe(defaults.roughness);
     expect(material.metalness).toBe(defaults.metalness);
     expect(material.clearcoat).toBe(defaults.clearcoat);
+    expect(material.userData.authoredRoughness).toBe(defaults.roughness);
+    expect(material.userData.authoredMetalness).toBe(defaults.metalness);
+    expect(material.userData.authoredClearcoat).toBe(defaults.clearcoat);
     // a black emissive would swallow the map; three multiplies, so paint it white
     expect(material.emissive.getHex()).toBe(0xffffff);
   });
@@ -951,6 +970,12 @@ describe("udim atlas", () => {
     // exists only to compile the uv varying in.
     expect(material.map).toBeInstanceOf(THREE.Texture);
     expect(material.map).not.toBe(atlas);
+    // The material keeps a handle on the atlas so the live mipmap toggle
+    // can reach it; the atlas keeps the filter to restore when it is off.
+    expect(material.userData.udimAtlas).toBe(atlas);
+    expect(atlas.userData.isUdimAtlas).toBe(true);
+    expect(atlas.userData.udimBaseMinFilter).toBe(THREE.LinearFilter);
+    expect(atlas.generateMipmaps).toBe(false);
   });
 
   it("patches the map chunk with the tile lookup and the uv transform", async () => {

@@ -8,7 +8,7 @@ import { viewerSettings } from "$lib/state/viewerSettings.svelte";
 import { controlsState } from "$lib/state/controlsState.svelte";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as frameDiag from "$lib/perf/frameDiag";
-import { initOnDemandShadows, renderWithShadowUpdate } from "$lib/three/shadowMapUpdate";
+import { SHADOW_BASE_BIAS, initOnDemandShadows, renderWithShadowUpdate } from "$lib/three/shadowMapUpdate";
 import { nextFrameTime, shouldRenderFrame } from "$lib/three/fpsLimiter";
 import { configureTextureSupport } from "$lib/render/textureLoaders";
 import type { CameraInfo, LightInfo } from "$lib/stage/types";
@@ -196,7 +196,7 @@ export class RendererKit {
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.width = 2048;
     this.dirLight.shadow.mapSize.height = 2048;
-    this.dirLight.shadow.bias = -0.0001;
+    this.dirLight.shadow.bias = SHADOW_BASE_BIAS * viewerSettings.shadowBiasScale;
     this.scene.add(this.dirLight);
 
     this.resizeObserver = new ResizeObserver(() => {
