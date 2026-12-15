@@ -10,6 +10,8 @@ import {
   type MaterialTextureLoader,
 } from "./materialConverter";
 import type { MaterialInfo, PreviewSurface, TextureInput } from "../stage/types";
+import { applyMaterialSettings } from "./materialSettings";
+import { viewerSettings } from "../state/viewerSettings.svelte";
 
 function surface(over: Partial<PreviewSurface> = {}): PreviewSurface {
   return {
@@ -600,16 +602,127 @@ describe("convertMaterial", () => {
     );
     await flush();
 
-    // three multiplies map by constant, so the constant must stay at its default
-    const defaults = new THREE.MeshPhysicalMaterial();
-    expect(material.roughness).toBe(defaults.roughness);
-    expect(material.metalness).toBe(defaults.metalness);
-    expect(material.clearcoat).toBe(defaults.clearcoat);
-    expect(material.userData.authoredRoughness).toBe(defaults.roughness);
-    expect(material.userData.authoredMetalness).toBe(defaults.metalness);
-    expect(material.userData.authoredClearcoat).toBe(defaults.clearcoat);
+    // three multiplies map by constant, so the constant must stay neutral (1)
+    expect(material.roughness).toBe(1);
+    expect(material.metalness).toBe(1);
+    expect(material.clearcoat).toBe(1);
+    expect(material.userData.authoredRoughness).toBe(1);
+    expect(material.userData.authoredMetalness).toBe(1);
+    expect(material.userData.authoredClearcoat).toBe(1);
     // a black emissive would swallow the map; three multiplies, so paint it white
     expect(material.emissive.getHex()).toBe(0xffffff);
+  });
+
+  it("re-applies live settings when a texture attaches asynchronously", async () => {
+    const previous = {
+      roughness: viewerSettings.roughnessScale,
+      strength: viewerSettings.normalMapStrength,
+      flip: viewerSettings.normalMapFlipGreen,
+    };
+    try {
+      viewerSettings.roughnessScale = 2;
+      viewerSettings.normalMapStrength = 1.5;
+      viewerSettings.normalMapFlipGreen = true;
+      const material = convertMaterial(
+        {
+          name: "Deferred",
+          surface: surface({
+            roughness: 0.2,
+            textures: [
+              textureInput({ input: "roughness", file_path: "/cache/roughness.png" }),
+              textureInput({ input: "normal", file_path: "/cache/normal.png" }),
+            ],
+          }),
+        },
+        null,
+        loader,
+        applyMaterialSettings,
+      );
+      await flush();
+
+      expect(material.roughness).toBeCloseTo(2, 10);
+      expect(material.userData.authoredRoughness).toBe(1);
+      expect(material.normalScale.x).toBeCloseTo(1.5, 10);
+      expect(material.normalScale.y).toBeCloseTo(-1.5, 10);
+      // The base stays put, so a repeated sync never compounds.
+      applyMaterialSettings(material);
+      expect(material.roughness).toBeCloseTo(2, 10);
+    } finally {
+      viewerSettings.roughnessScale = previous.roughness;
+      viewerSettings.normalMapStrength = previous.strength;
+      viewerSettings.normalMapFlipGreen = previous.flip;
+    }
+  });
+
+  it("keeps the authored base when a sibling slot's attach re-applies scales", async () => {
+    const previous = {
+      roughness: viewerSettings.roughnessScale,
+      strength: viewerSettings.normalMapStrength,
+      flip: viewerSettings.normalMapFlipGreen,
+    };
+    try {
+      viewerSettings.roughnessScale = 2;
+      viewerSettings.normalMapStrength = 1.5;
+      viewerSettings.normalMapFlipGreen = false;
+      const material = convertMaterial(
+        {
+          name: "Unmapped",
+          surface: surface({
+            roughness: 0.2,
+            textures: [textureInput({ input: "normal", file_path: "/cache/normal.png" })],
+          }),
+        },
+        null,
+        loader,
+        applyMaterialSettings,
+      );
+      await flush();
+
+      expect(material.roughness).toBeCloseTo(0.4, 10);
+      expect(material.userData.authoredRoughness).toBe(0.2);
+      applyMaterialSettings(material);
+      expect(material.roughness).toBeCloseTo(0.4, 10);
+    } finally {
+      viewerSettings.roughnessScale = previous.roughness;
+      viewerSettings.normalMapStrength = previous.strength;
+      viewerSettings.normalMapFlipGreen = previous.flip;
+    }
+  });
+
+  it("uses 1 as the map-multiply neutral for clearcoat maps", async () => {
+    const previous = {
+      clearcoat: viewerSettings.clearcoatScale,
+      clearcoatRoughness: viewerSettings.clearcoatRoughnessScale,
+    };
+    try {
+      viewerSettings.clearcoatScale = 2;
+      viewerSettings.clearcoatRoughnessScale = 2;
+      const material = convertMaterial(
+        {
+          name: "Coated",
+          surface: surface({
+            clearcoat: 0.7,
+            clearcoat_roughness: 0.25,
+            textures: [
+              textureInput({ input: "clearcoat", file_path: "/cache/clearcoat.png" }),
+              textureInput({ input: "clearcoatRoughness", file_path: "/cache/clearcoat-rough.png" }),
+            ],
+          }),
+        },
+        null,
+        loader,
+        applyMaterialSettings,
+      );
+      await flush();
+
+      expect(material.clearcoat).toBeCloseTo(2, 10);
+      expect(material.clearcoatRoughness).toBeCloseTo(2, 10);
+      expect(material.userData.authoredClearcoat).toBe(1);
+      expect(material.userData.authoredClearcoatRoughness).toBe(1);
+    } finally {
+      viewerSettings.clearcoatScale = previous.clearcoat;
+      viewerSettings.clearcoatRoughnessScale = previous.clearcoatRoughness;
+    }
   });
 
   it("restores authored constants when a widened slot texture fails to load", async () => {
@@ -976,6 +1089,33 @@ describe("udim atlas", () => {
     expect(atlas.userData.isUdimAtlas).toBe(true);
     expect(atlas.userData.udimBaseMinFilter).toBe(THREE.LinearFilter);
     expect(atlas.generateMipmaps).toBe(false);
+  });
+
+  it("applies the live udim mipmap state to an atlas built after a sync", async () => {
+    const previous = viewerSettings.udimMipmaps;
+    try {
+      viewerSettings.udimMipmaps = true;
+      const material = convertMaterial(
+        { name: "Udim", surface: surface({ textures: [udimTexture(twoTiles)] }) },
+        null,
+        tileLoader({
+          "tex.1001.png": () => pixelTile(255, 0, 0),
+          "tex.1002.png": () => pixelTile(0, 255, 0),
+        }),
+        applyMaterialSettings,
+      );
+      // The sync runs before the tiles resolve: the atlas must still pick up
+      // the setting when it is built.
+      applyMaterialSettings(material);
+      await flush();
+
+      const atlas = material.userData.udimAtlas as THREE.DataArrayTexture;
+      expect(atlas).toBeInstanceOf(THREE.DataArrayTexture);
+      expect(atlas.generateMipmaps).toBe(true);
+      expect(atlas.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+    } finally {
+      viewerSettings.udimMipmaps = previous;
+    }
   });
 
   it("patches the map chunk with the tile lookup and the uv transform", async () => {

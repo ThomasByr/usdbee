@@ -22,7 +22,8 @@ import {
   syncLightRig,
   syncSceneLights,
 } from "./sceneIntegration";
-import type { LightInfo } from "../stage/types";
+import type { LightInfo, PreviewSurface } from "../stage/types";
+import { clearUdimAtlases, convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 import { loadCachedTexture } from "./textureCache";
 import { renderState, prefetchPoses } from "./renderState.svelte";
 import { invalidatePoseBuffer, isPrefetchDead, poseCoverage, takePose } from "./posePrefetch";
@@ -940,6 +941,23 @@ describe("integrateScene", () => {
 
     expect(consumeShadowUpdate()).toBe(true);
   });
+
+  it("scales the studio key light bias by shadowBiasScale", () => {
+    const kit = integrateKit();
+    kit.dirLight = new THREE.DirectionalLight();
+    kit.dirLight.shadow.mapSize.width = 2048;
+    kit.dirLight.shadow.mapSize.height = 2048;
+    try {
+      viewerSettings.shadowBiasScale = 2;
+      integrateScene(kit, namedGroup("/Scene/Shape").group);
+
+      // Empty group falls back to size 10; the light reach is 1.2 * size.
+      const expected = ((2 * (10 * 1.2)) / 2048) * 1.5 * 2;
+      expect(kit.dirLight.shadow.normalBias).toBeCloseTo(expected, 10);
+    } finally {
+      viewerSettings.shadowBiasScale = 1;
+    }
+  });
 });
 
 describe("syncLightRig", () => {
@@ -1128,6 +1146,42 @@ describe("syncGraphicsSettings shadow triggers", () => {
     }
   });
 
+  it("applies the scales to the bases recorded by convertMaterial", () => {
+    const kit = graphicsKit();
+    const scene = new THREE.Scene();
+    kit.scene = scene;
+    const surface: PreviewSurface = {
+      diffuse_color: null,
+      roughness: 0.6,
+      metallic: 0.2,
+      clearcoat: 0.5,
+      clearcoat_roughness: 0.4,
+      opacity: null,
+      normal: null,
+      textures: [],
+    };
+    const material = convertMaterial({ name: "Scaled", surface }, null, async () => new THREE.Texture());
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+
+    try {
+      viewerSettings.roughnessScale = 2;
+      viewerSettings.metalnessScale = 0.5;
+      viewerSettings.clearcoatScale = 2;
+      viewerSettings.clearcoatRoughnessScale = 0.5;
+      syncGraphicsSettings(kit);
+
+      expect(material.roughness).toBeCloseTo(1.2, 10);
+      expect(material.metalness).toBeCloseTo(0.1, 10);
+      expect(material.clearcoat).toBeCloseTo(1, 10);
+      expect(material.clearcoatRoughness).toBeCloseTo(0.2, 10);
+    } finally {
+      viewerSettings.roughnessScale = 1;
+      viewerSettings.metalnessScale = 1;
+      viewerSettings.clearcoatScale = 1;
+      viewerSettings.clearcoatRoughnessScale = 1;
+    }
+  });
+
   it("toggles UDIM atlas mipmaps live and restores the off filter", () => {
     const kit = graphicsKit();
     const scene = new THREE.Scene();
@@ -1157,6 +1211,58 @@ describe("syncGraphicsSettings shadow triggers", () => {
       expect(atlas.minFilter).toBe(THREE.LinearFilter);
     } finally {
       viewerSettings.udimMipmaps = false;
+    }
+  });
+
+  it("mipmaps a real converted byte UDIM atlas and leaves a float atlas at its base filter", async () => {
+    clearUdimAtlases();
+    const kit = graphicsKit();
+    const scene = new THREE.Scene();
+    kit.scene = scene;
+    const udimSurface = (stem: string): PreviewSurface => ({
+      diffuse_color: null,
+      roughness: null,
+      metallic: null,
+      opacity: null,
+      normal: null,
+      textures: [
+        {
+          input: "diffuseColor",
+          file_path: `/cache/${stem}.<UDIM>.png`,
+          st_primvar: "st",
+          udim_tiles: [{ tile: 1001, file_path: `/cache/${stem}.1001.png` }],
+        },
+      ],
+    });
+    const loader: MaterialTextureLoader = async (path) =>
+      path.includes("float")
+        ? new THREE.DataTexture(new Float32Array([1, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.FloatType)
+        : new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
+    const byteMaterial = convertMaterial({ name: "Byte", surface: udimSurface("byte") }, null, loader);
+    const floatMaterial = convertMaterial({ name: "Float", surface: udimSurface("float") }, null, loader);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    const byteAtlas = byteMaterial.userData.udimAtlas as THREE.DataArrayTexture;
+    const floatAtlas = floatMaterial.userData.udimAtlas as THREE.DataArrayTexture;
+    expect(byteAtlas).toBeInstanceOf(THREE.DataArrayTexture);
+    expect(byteAtlas.userData.isUdimAtlas).toBe(true);
+    expect(floatAtlas.type).toBe(THREE.FloatType);
+    scene.add(
+      new THREE.Mesh(new THREE.BoxGeometry(), byteMaterial),
+      new THREE.Mesh(new THREE.BoxGeometry(), floatMaterial),
+    );
+
+    try {
+      viewerSettings.udimMipmaps = true;
+      syncGraphicsSettings(kit);
+
+      expect(byteAtlas.generateMipmaps).toBe(true);
+      expect(byteAtlas.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(floatAtlas.generateMipmaps).toBe(false);
+      expect(floatAtlas.minFilter).toBe(THREE.NearestFilter);
+    } finally {
+      viewerSettings.udimMipmaps = false;
+      clearUdimAtlases();
     }
   });
 

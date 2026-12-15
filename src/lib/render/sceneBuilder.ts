@@ -12,6 +12,7 @@ import type { MaterialInfo, RenderNode } from "../stage/types";
 import type { MtlxResolution, ResolvedMaterial } from "../materialx/resolve";
 import { decodeGeometry, type DecodedGeometry } from "./geometryDecoder";
 import { convertMaterial, type MaterialTextureLoader } from "./materialConverter";
+import { applyMaterialSettings } from "./materialSettings";
 
 export interface FallbackDependency {
   fallback_color?: string | null;
@@ -324,7 +325,12 @@ async function fetchMaterial(
   // Textures attach asynchronously onto this same material, so the mesh below
   // is built and shown with the authored constants and upgrades in place
   // when the decodes land — buildScene never waits on an image.
-  return convertMaterial(materialInfo, fallbackColorFor(materialInfo, dependencies), fetchers.loadTexture);
+  return convertMaterial(
+    materialInfo,
+    fallbackColorFor(materialInfo, dependencies),
+    fetchers.loadTexture,
+    applyMaterialSettings,
+  );
 }
 
 // The per-binding MaterialX answer for one info; a throwing resolver keeps the

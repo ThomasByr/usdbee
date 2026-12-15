@@ -15,6 +15,7 @@ import {
   toBufferGeometry,
 } from "./sceneBuilder";
 import * as materialConverter from "./materialConverter";
+import { viewerSettings } from "../state/viewerSettings.svelte";
 import { applyMtlxResolution } from "../materialx/resolve";
 import type { MaterialInfo, PreviewSurface, RenderNode } from "../stage/types";
 
@@ -403,6 +404,61 @@ describe("buildScene", () => {
     expect(mesh.material).toBe(material); // upgraded, not replaced
     expect(material.map).toBe(texture);
     expect(material.color.r).toBeCloseTo(1); // map wins over the constant
+  });
+
+  it("re-applies the live scale settings when a texture attaches after the build", async () => {
+    const resolvers: ((texture: THREE.Texture) => void)[] = [];
+    const group = await buildScene(
+      [
+        node({
+          path: "/World/Floor",
+          name: "Floor",
+          type_name: "Mesh",
+          has_geometry: true,
+          material: "/World/Looks/Floor",
+        }),
+      ],
+      fetchers({
+        getMaterial: vi.fn(async () => ({
+          name: "Floor",
+          surface: {
+            diffuse_color: null,
+            roughness: 0.2,
+            metallic: null,
+            opacity: null,
+            normal: null,
+            textures: [
+              { input: "roughness", file_path: "/cache/roughness.png", st_primvar: "st" },
+              { input: "normal", file_path: "/cache/normal.png", st_primvar: "st" },
+            ],
+          },
+        })),
+        loadTexture: vi.fn(
+          () =>
+            new Promise<THREE.Texture>((resolve) => {
+              resolvers.push(resolve);
+            }),
+        ),
+      }),
+    );
+    const material = (group.getObjectByName("/World/Floor")!.children[0] as THREE.Mesh)
+      .material as THREE.MeshPhysicalMaterial;
+
+    try {
+      viewerSettings.roughnessScale = 2;
+      viewerSettings.normalMapStrength = 1.5;
+      viewerSettings.normalMapFlipGreen = true;
+      for (const resolve of resolvers) resolve(new THREE.Texture());
+      await flush();
+
+      expect(material.roughness).toBeCloseTo(2, 10);
+      expect(material.normalScale.x).toBeCloseTo(1.5, 10);
+      expect(material.normalScale.y).toBeCloseTo(-1.5, 10);
+    } finally {
+      viewerSettings.roughnessScale = 1;
+      viewerSettings.normalMapStrength = 1;
+      viewerSettings.normalMapFlipGreen = false;
+    }
   });
 
   it("keeps a bound untextured material's diffuse color over per-vertex colors", async () => {

@@ -24,6 +24,7 @@ import { upAxisRotation } from "$lib/stage/upAxis";
 import * as frameDiag from "$lib/perf/frameDiag";
 import { requestShadowUpdate, SHADOW_BASE_BIAS } from "$lib/three/shadowMapUpdate";
 import { viewerSettings } from "$lib/state/viewerSettings.svelte";
+import { applyMaterialSettings } from "$lib/render/materialSettings";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
 import type { LightInfo } from "$lib/stage/types";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -87,17 +88,6 @@ export function resetLoadedScene(viewer: RendererKit) {
 // not the flat bias, is what keeps a double-sided plane off itself.
 function shadowNormalBias(reach: number, mapSize: number): number {
   return ((2 * reach) / mapSize) * 1.5;
-}
-
-// Multiplies a converted material's recorded base constant, never the last
-// written value, so repeated syncs do not compound.
-function applyMaterialScale(m: any, baseKey: string, prop: string, scale: number): boolean {
-  const base = m.userData?.[baseKey];
-  if (typeof base !== "number") return false;
-  const value = base * scale;
-  if (m[prop] === value) return false;
-  m[prop] = value;
-  return true;
 }
 
 // Applies the bias scale to the rig and scene lights from the base values.
@@ -413,13 +403,6 @@ export function syncGraphicsSettings(viewer: RendererKit) {
   const aniso = viewerSettings.anisotropy;
   const eIntensity = viewerSettings.envMapIntensity;
   const transmissionMode = viewerSettings.transmissionMode;
-  const normalStrength = viewerSettings.normalMapStrength;
-  const normalFlipGreen = viewerSettings.normalMapFlipGreen;
-  const clearcoatScale = viewerSettings.clearcoatScale;
-  const clearcoatRoughnessScale = viewerSettings.clearcoatRoughnessScale;
-  const roughnessScale = viewerSettings.roughnessScale;
-  const metalnessScale = viewerSettings.metalnessScale;
-  const udimMipmaps = viewerSettings.udimMipmaps;
   const shadowBiasScale = viewerSettings.shadowBiasScale;
   const _groupTrigger = viewer.loadedGroup;
 
@@ -475,43 +458,7 @@ export function syncGraphicsSettings(viewer: RendererKit) {
                 localMaterialUpdate = true;
               }
             }
-            if (m.normalMap && m.normalScale) {
-              const normalY = normalStrength * (normalFlipGreen ? -1 : 1);
-              if (m.normalScale.x !== normalStrength || m.normalScale.y !== normalY) {
-                m.normalScale.set(normalStrength, normalY);
-                localMaterialUpdate = true;
-              }
-            }
-            if (applyMaterialScale(m, "authoredClearcoat", "clearcoat", clearcoatScale)) {
-              localMaterialUpdate = true;
-            }
-            if (
-              applyMaterialScale(
-                m,
-                "authoredClearcoatRoughness",
-                "clearcoatRoughness",
-                clearcoatRoughnessScale,
-              )
-            ) {
-              localMaterialUpdate = true;
-            }
-            if (applyMaterialScale(m, "authoredRoughness", "roughness", roughnessScale)) {
-              localMaterialUpdate = true;
-            }
-            if (applyMaterialScale(m, "authoredMetalness", "metalness", metalnessScale)) {
-              localMaterialUpdate = true;
-            }
-            const udimAtlas = m.userData?.udimAtlas;
-            if (udimAtlas?.isTexture && typeof udimAtlas.userData?.udimBaseMinFilter === "number") {
-              const targetFilter = udimMipmaps
-                ? THREE.LinearMipmapLinearFilter
-                : udimAtlas.userData.udimBaseMinFilter;
-              if (udimAtlas.generateMipmaps !== udimMipmaps || udimAtlas.minFilter !== targetFilter) {
-                udimAtlas.generateMipmaps = udimMipmaps;
-                udimAtlas.minFilter = targetFilter;
-                udimAtlas.needsUpdate = true;
-              }
-            }
+            if (applyMaterialSettings(m)) localMaterialUpdate = true;
             const textureKeys = [
               "map",
               "normalMap",

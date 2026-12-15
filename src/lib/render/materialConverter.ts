@@ -56,13 +56,14 @@ export function convertMaterial(
   info: MaterialInfo,
   fallbackColor: string | null,
   loadTexture: MaterialTextureLoader,
+  onAttach?: (material: THREE.MeshPhysicalMaterial) => void,
 ): THREE.MeshPhysicalMaterial {
   const material = new THREE.MeshPhysicalMaterial();
   material.name = info.name;
 
   const surface = info.surface;
   if (surface) {
-    applyTextures(material, info, surface, loadTexture, fallbackColor);
+    applyTextures(material, info, surface, loadTexture, fallbackColor, onAttach);
     applySurfaceConstants(material, surface);
   } else if (info.has_volume) {
     // Volume-only material (no surface to draw): translucent gray placeholder.
@@ -90,12 +91,13 @@ function applyTextures(
   surface: PreviewSurface,
   loadTexture: MaterialTextureLoader,
   fallbackColor: string | null,
+  onAttach?: (material: THREE.MeshPhysicalMaterial) => void,
 ): void {
   for (const texture of surface.textures) {
     const slot = TEXTURE_SLOTS[texture.input];
     if (!slot) continue;
     if (slot === "map" && texture.udim_tiles?.length) {
-      attachAtlas(material, info, surface, texture, loadTexture, fallbackColor);
+      attachAtlas(material, info, surface, texture, loadTexture, fallbackColor, onAttach);
       continue;
     }
     // A failed load needs no undo: the slot still holds the authored constant
@@ -103,7 +105,7 @@ function applyTextures(
     // rejection out of the renderer.
     const source = resolvedTileInput(texture);
     loadTexture(source.file_path, () => {})
-      .then((loaded) => attachSlot(material, info, surface, slot, source, loaded, fallbackColor))
+      .then((loaded) => attachSlot(material, info, surface, slot, source, loaded, fallbackColor, onAttach))
       .catch(() => {});
   }
 }
@@ -136,6 +138,7 @@ function attachSlot(
   input: TextureInput,
   loaded: THREE.Texture,
   fallbackColor: string | null,
+  onAttach?: (material: THREE.MeshPhysicalMaterial) => void,
 ): void {
   loaded.wrapS = wrapMode(input.wrap_s);
   loaded.wrapT = wrapMode(input.wrap_t);
@@ -151,14 +154,15 @@ function attachSlot(
   if (slot === "alphaMap") material.transparent = true;
   applyValueScale(material, slot, input);
   if (slot === "map") applyFallbackColor(material, info, surface, true, fallbackColor);
+  // Re-apply the live settings over the neutral bases and the new map slot.
+  onAttach?.(material);
   material.needsUpdate = true;
 }
 
-// three's own defaults, i.e. the values the synchronous path left in place
-// when a map occupied the slot (it skipped the authored constant entirely).
-// Emissive is the exception: a black multiplier would swallow the map.
-const NEUTRAL = new THREE.MeshPhysicalMaterial();
-
+// three multiplies map by constant, so the map-multiply neutral is 1 (white
+// for colour slots): at three's constructor default (clearcoat 0, metalness 0)
+// the map would be multiplied away. Emissive is the exception: a black
+// multiplier would swallow the map, so it also stays white.
 function neutralizeSlot(material: THREE.MeshPhysicalMaterial, slot: TextureSlot): void {
   switch (slot) {
     case "map":
@@ -168,23 +172,23 @@ function neutralizeSlot(material: THREE.MeshPhysicalMaterial, slot: TextureSlot)
       material.emissive.setRGB(1, 1, 1);
       break;
     case "specularColorMap":
-      material.specularColor.copy(NEUTRAL.specularColor);
+      material.specularColor.setRGB(1, 1, 1);
       break;
     case "roughnessMap":
-      material.roughness = NEUTRAL.roughness;
-      material.userData.authoredRoughness = material.roughness;
+      material.roughness = 1;
+      material.userData.authoredRoughness = 1;
       break;
     case "metalnessMap":
-      material.metalness = NEUTRAL.metalness;
-      material.userData.authoredMetalness = material.metalness;
+      material.metalness = 1;
+      material.userData.authoredMetalness = 1;
       break;
     case "clearcoatMap":
-      material.clearcoat = NEUTRAL.clearcoat;
-      material.userData.authoredClearcoat = material.clearcoat;
+      material.clearcoat = 1;
+      material.userData.authoredClearcoat = 1;
       break;
     case "clearcoatRoughnessMap":
-      material.clearcoatRoughness = NEUTRAL.clearcoatRoughness;
-      material.userData.authoredClearcoatRoughness = material.clearcoatRoughness;
+      material.clearcoatRoughness = 1;
+      material.userData.authoredClearcoatRoughness = 1;
       break;
   }
 }
@@ -389,12 +393,13 @@ function attachAtlas(
   input: TextureInput,
   loadTexture: MaterialTextureLoader,
   fallbackColor: string | null,
+  onAttach?: (material: THREE.MeshPhysicalMaterial) => void,
 ): void {
   const tiles = [...(input.udim_tiles ?? [])].sort((a, b) => a.tile - b.tile);
   const key = atlasKey(input, tiles);
   const cached = atlases.get(key);
   if (cached) {
-    applyAtlas(material, info, surface, input, cached, fallbackColor);
+    applyAtlas(material, info, surface, input, cached, fallbackColor, onAttach);
     return;
   }
   Promise.allSettled(tiles.map((tile) => loadTexture(tile.file_path, () => {})))
@@ -415,7 +420,7 @@ function attachAtlas(
       // A tile that failed is not cached as missing: the next material would
       // inherit the hole, and a retry is the fail-soft answer.
       if (built.layers.length === tiles.length) atlases.set(key, built);
-      applyAtlas(material, info, surface, input, built, fallbackColor);
+      applyAtlas(material, info, surface, input, built, fallbackColor, onAttach);
     })
     .catch(() => {});
 }
@@ -577,6 +582,7 @@ function applyAtlas(
   input: TextureInput,
   built: BuiltAtlas,
   fallbackColor: string | null,
+  onAttach?: (material: THREE.MeshPhysicalMaterial) => void,
 ): void {
   neutralizeSlot(material, "map");
   material.map = UDIM_STAND_IN;
@@ -607,6 +613,8 @@ function applyAtlas(
     shader.fragmentShader =
       UDIM_HEADER + shader.fragmentShader.replace("#include <map_fragment>", UDIM_MAP_FRAGMENT);
   };
+  // Re-apply the live mipmap setting to the freshly built atlas.
+  onAttach?.(material);
   material.needsUpdate = true;
 }
 
