@@ -2,15 +2,18 @@
 //! file and the material name inside it. Nothing is parsed here, so the
 //! frontend can decide what to do with the document later.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use openusd::sdf;
-use openusd::usd::{PrimPredicate, Stage};
+use openusd::usd::{self, PrimPredicate, SchemaBase, Stage};
 use openusd::vt::Value;
+use openusd_schemas::shade::{AttributeType, Connectable, Input, Material, ProducerFilter, Shader};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use serde::{Deserialize, Serialize};
 
+use crate::materials::{authored, texture_file};
 use crate::parser::{clean, display_path};
 
 /// The MaterialX document a material binding points into, and the material
@@ -206,6 +209,389 @@ fn anchored(base_dir: &Path, value: &str) -> String {
     clean(&path.components().collect::<PathBuf>().to_string_lossy())
 }
 
+/// An inline MaterialX graph extracted from a Material's `outputs:mtlx:surface`
+/// terminal, shaped like the frontend `MtlxMaterial` so the same channel
+/// mapping reads both a `.mtlx` document and an embedded graph.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct EmbeddedMtlx {
+    pub name: String,
+    pub surface_type: String,
+    pub constants: BTreeMap<String, EmbeddedConstant>,
+    pub images: Vec<EmbeddedImage>,
+    pub normal_maps: Vec<EmbeddedNormalMap>,
+    pub authored_inputs: Vec<String>,
+    pub node_types: Vec<String>,
+    pub unresolved: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct EmbeddedConstant {
+    pub value: Vec<f64>,
+    #[serde(rename = "type")]
+    pub type_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct EmbeddedImage {
+    pub name: String,
+    pub file_path: String,
+    pub color_space: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct EmbeddedNormalMap {
+    pub name: String,
+    pub file_path: String,
+}
+
+fn err(error: impl std::fmt::Display) -> String {
+    format!("failed to read embedded MaterialX: {}", error)
+}
+
+/// The MaterialX graph `material` authors inline through `outputs:mtlx:surface`.
+/// `None` when there is no such terminal or the terminal is not a MaterialX
+/// surface shader. Unknown graph content marks the surface input unresolved;
+/// only composition failures are errors.
+pub fn embedded_from_material(material: &Material) -> Result<Option<EmbeddedMtlx>, String> {
+    let Some(terminal) = material.surface_source(&["mtlx"]).map_err(err)? else {
+        return Ok(None);
+    };
+    let Some(shader) = terminal.sources().iter().find_map(|source| source.shader()) else {
+        return Ok(None);
+    };
+    let Some(surface_type) = shader
+        .node_def()
+        .shader_id()
+        .map_err(err)?
+        .as_deref()
+        .and_then(surface_type)
+    else {
+        return Ok(None);
+    };
+
+    let material_name = material
+        .prim()
+        .path()
+        .name()
+        .unwrap_or_default()
+        .to_string();
+    let mut graph = GraphCollector::new(surface_type);
+    for input in shader.inputs().map_err(err)? {
+        let input_name = input.base_name().to_string();
+        let attribute = input.attribute();
+        let has_authored = attribute.has_authored_value().map_err(err)?;
+        let connected = !attribute.connections().map_err(err)?.is_empty();
+        if !has_authored && !connected {
+            continue;
+        }
+        graph.authored_inputs.insert(input_name.clone());
+        let type_name = attribute
+            .type_name()
+            .map_err(err)?
+            .map(|type_name| type_name.as_str().to_string())
+            .unwrap_or_default();
+        if has_authored {
+            if let Some(value) = authored(&input)? {
+                if let Some(numbers) = numeric(&value) {
+                    graph.constants.insert(
+                        input_name.clone(),
+                        EmbeddedConstant {
+                            value: numbers,
+                            type_name: type_name.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        let mut ancestors = HashSet::new();
+        if !walk_input(
+            &input,
+            &input_name,
+            Some(&type_name),
+            false,
+            0,
+            &mut ancestors,
+            &mut graph,
+        )? {
+            graph.unresolved.push(input_name);
+        }
+    }
+    Ok(Some(graph.finish(material_name)))
+}
+
+const MAX_GRAPH_DEPTH: usize = 32;
+
+struct GraphCollector {
+    surface_type: String,
+    constants: BTreeMap<String, EmbeddedConstant>,
+    images: Vec<EmbeddedImage>,
+    image_nodes: HashSet<String>,
+    normal_maps: Vec<EmbeddedNormalMap>,
+    normal_nodes: HashSet<String>,
+    authored_inputs: BTreeSet<String>,
+    node_types: BTreeSet<String>,
+    unresolved: Vec<String>,
+}
+
+impl GraphCollector {
+    fn new(surface_type: &str) -> Self {
+        Self {
+            surface_type: surface_type.to_string(),
+            constants: BTreeMap::new(),
+            images: Vec::new(),
+            image_nodes: HashSet::new(),
+            normal_maps: Vec::new(),
+            normal_nodes: HashSet::new(),
+            authored_inputs: BTreeSet::new(),
+            node_types: BTreeSet::from([surface_type.to_string()]),
+            unresolved: Vec::new(),
+        }
+    }
+
+    fn finish(self, name: String) -> EmbeddedMtlx {
+        EmbeddedMtlx {
+            name,
+            surface_type: self.surface_type,
+            constants: self.constants,
+            images: self.images,
+            normal_maps: self.normal_maps,
+            authored_inputs: self.authored_inputs.into_iter().collect(),
+            node_types: self.node_types.into_iter().collect(),
+            unresolved: self.unresolved,
+        }
+    }
+}
+
+fn surface_type(id: &str) -> Option<&'static str> {
+    match id {
+        "ND_standard_surface_surfaceshader" => Some("standard_surface"),
+        "ND_open_pbr_surface_surfaceshader" => Some("open_pbr_surface"),
+        _ => None,
+    }
+}
+
+fn node_type(id: &str) -> String {
+    if let Some(surface_type) = surface_type(id) {
+        return surface_type.to_string();
+    }
+    if id == "ND_image" || id.starts_with("ND_image_") {
+        return "image".to_string();
+    }
+    if id == "ND_normalmap" {
+        return "normalmap".to_string();
+    }
+    id.to_string()
+}
+
+fn walk_input(
+    input: &Input,
+    root_name: &str,
+    constant_type: Option<&str>,
+    normal: bool,
+    depth: usize,
+    ancestors: &mut HashSet<String>,
+    graph: &mut GraphCollector,
+) -> Result<bool, String> {
+    let attribute = input.attribute();
+    if attribute.connections().map_err(err)?.is_empty() {
+        return Ok(true);
+    }
+    if depth > MAX_GRAPH_DEPTH {
+        return Ok(false);
+    }
+    let Ok(producers) = input.value_producing_attributes(ProducerFilter::Any) else {
+        return Ok(false);
+    };
+    if producers.is_empty() {
+        return Ok(false);
+    }
+
+    let mut complete = true;
+    for producer in producers {
+        match producer.attribute_type() {
+            AttributeType::Input => {
+                let Some(type_name) = constant_type else {
+                    continue;
+                };
+                let Some(value) = authored_attribute(producer.attribute())? else {
+                    continue;
+                };
+                let Some(numbers) = numeric(&value) else {
+                    continue;
+                };
+                graph.constants.insert(
+                    root_name.to_string(),
+                    EmbeddedConstant {
+                        value: numbers,
+                        type_name: type_name.to_string(),
+                    },
+                );
+            }
+            AttributeType::Output => {
+                let prim = producer.attribute().prim();
+                match Shader::from_prim(prim.clone()).map_err(err)? {
+                    Some(shader) => {
+                        if !visit_shader(&shader, root_name, normal, depth + 1, ancestors, graph)? {
+                            complete = false;
+                        }
+                    }
+                    None => {
+                        if let Some(prim_type) = prim.type_name().map_err(err)? {
+                            graph.node_types.insert(prim_type.as_str().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(complete)
+}
+
+fn visit_shader(
+    shader: &Shader,
+    root_name: &str,
+    normal: bool,
+    depth: usize,
+    ancestors: &mut HashSet<String>,
+    graph: &mut GraphCollector,
+) -> Result<bool, String> {
+    if depth > MAX_GRAPH_DEPTH {
+        return Ok(false);
+    }
+    let path = shader.path().as_str().to_string();
+    if !ancestors.insert(path.clone()) {
+        return Ok(false);
+    }
+    let id = shader.node_def().shader_id().map_err(err)?;
+    let category = id.as_ref().map(|id| node_type(id.as_str()));
+    if let Some(category) = &category {
+        graph.node_types.insert(category.clone());
+    }
+    if category.as_deref() == Some("image") {
+        record_image(shader, &path, root_name, normal, graph)?;
+    }
+    let under_normal = normal || category.as_deref() == Some("normalmap");
+    let mut complete = true;
+    for input in shader.inputs().map_err(err)? {
+        if !walk_input(
+            &input,
+            root_name,
+            None,
+            under_normal,
+            depth + 1,
+            ancestors,
+            graph,
+        )? {
+            complete = false;
+        }
+    }
+    ancestors.remove(&path);
+    Ok(complete)
+}
+
+fn record_image(
+    shader: &Shader,
+    path: &str,
+    root_name: &str,
+    normal: bool,
+    graph: &mut GraphCollector,
+) -> Result<(), String> {
+    let file = shader.input("file");
+    if !file.attribute().is_defined().map_err(err)? {
+        return Ok(());
+    }
+    let Some(file_path) = texture_file(&file)? else {
+        return Ok(());
+    };
+    if file_path.is_empty() {
+        return Ok(());
+    }
+    if normal {
+        if graph.normal_nodes.insert(path.to_string()) {
+            graph.normal_maps.push(EmbeddedNormalMap {
+                name: root_name.to_string(),
+                file_path,
+            });
+        }
+    } else if graph.image_nodes.insert(path.to_string()) {
+        let color_space = image_color_space(&file, shader)?;
+        graph.images.push(EmbeddedImage {
+            name: root_name.to_string(),
+            file_path,
+            color_space,
+        });
+    }
+    Ok(())
+}
+
+fn image_color_space(file: &Input, shader: &Shader) -> Result<String, String> {
+    let space = match file.attribute().color_space().map_err(err)? {
+        Some(space) => Some(space.as_str().to_string()),
+        None => shader
+            .prim()
+            .metadata::<Value>("colorSpace")
+            .map_err(err)?
+            .and_then(|value| value.try_as_token())
+            .map(|token| token.as_str().to_string()),
+    };
+    Ok(if space.as_deref() == Some("srgb_texture") {
+        "sRGB"
+    } else {
+        "raw"
+    }
+    .to_string())
+}
+
+fn authored_attribute(attribute: &usd::Attribute) -> Result<Option<Value>, String> {
+    if !attribute.has_authored_value().map_err(err)? {
+        return Ok(None);
+    }
+    attribute.value_at::<Value>(None).map_err(err)
+}
+
+fn numeric(value: &Value) -> Option<Vec<f64>> {
+    let numbers = match value {
+        Value::Uchar(v) => vec![*v as f64],
+        Value::Half(v) => vec![v.to_f32() as f64],
+        Value::Float(v) => vec![*v as f64],
+        Value::Double(v) => vec![*v],
+        Value::Int(v) => vec![*v as f64],
+        Value::Uint(v) => vec![*v as f64],
+        Value::Int64(v) => vec![*v as f64],
+        Value::Uint64(v) => vec![*v as f64],
+        Value::Vec2h(v) => vec![v.x.to_f32() as f64, v.y.to_f32() as f64],
+        Value::Vec2f(v) => vec![v.x as f64, v.y as f64],
+        Value::Vec2d(v) => vec![v.x, v.y],
+        Value::Vec2i(v) => vec![v.x as f64, v.y as f64],
+        Value::Vec3h(v) => vec![
+            v.x.to_f32() as f64,
+            v.y.to_f32() as f64,
+            v.z.to_f32() as f64,
+        ],
+        Value::Vec3f(v) => vec![v.x as f64, v.y as f64, v.z as f64],
+        Value::Vec3d(v) => vec![v.x, v.y, v.z],
+        Value::Vec3i(v) => vec![v.x as f64, v.y as f64, v.z as f64],
+        Value::Vec4h(v) => vec![
+            v.x.to_f32() as f64,
+            v.y.to_f32() as f64,
+            v.z.to_f32() as f64,
+            v.w.to_f32() as f64,
+        ],
+        Value::Vec4f(v) => vec![v.x as f64, v.y as f64, v.z as f64, v.w as f64],
+        Value::Vec4d(v) => vec![v.x, v.y, v.z, v.w],
+        Value::Vec4i(v) => vec![v.x as f64, v.y as f64, v.z as f64, v.w as f64],
+        _ => return None,
+    };
+    numbers
+        .iter()
+        .all(|number| number.is_finite())
+        .then_some(numbers)
+}
+
 /// The largest MaterialX document the frontend gets to read. A document past
 /// this is refused instead of shipped across the IPC bridge.
 const MAX_DOCUMENT_BYTES: u64 = 10 * 1024 * 1024;
@@ -317,6 +703,262 @@ mod tests {
         let (path, id) = resolved_surface_shader(&stage, "/World/Looks/DirectMaterial");
         assert_eq!(path, "/World/Looks/DirectMaterial/Surface");
         assert_eq!(id, "ND_open_pbr_surface_surfaceshader");
+    }
+
+    fn embedded_material(stage: &Stage, path: &str) -> super::EmbeddedMtlx {
+        let prim = stage.prim(path).expect("the material prim composes");
+        let material = Material::from_prim(prim)
+            .expect("the material query succeeds")
+            .expect("the prim is a Material");
+        super::embedded_from_material(&material)
+            .expect("embedded MaterialX extraction succeeds")
+            .expect("the material authors an embedded MaterialX surface")
+    }
+
+    fn assert_close(actual: &[f64], expected: &[f64]) {
+        assert_eq!(actual.len(), expected.len(), "value length");
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "expected {expected}, got {actual}"
+            );
+        }
+    }
+
+    #[test]
+    fn embedded_mtlx_graph_reports_surface_constants_and_images() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/GraphMaterial");
+
+        assert_eq!(embedded.name, "GraphMaterial");
+        assert_eq!(embedded.surface_type, "standard_surface");
+        assert_close(
+            &embedded
+                .constants
+                .get("base_color")
+                .expect("base_color")
+                .value,
+            &[0.8, 0.8, 0.8],
+        );
+        assert_eq!(
+            embedded.constants.get("base_color").unwrap().type_name,
+            "color3f"
+        );
+        assert_close(
+            &embedded
+                .constants
+                .get("roughness")
+                .expect("roughness")
+                .value,
+            &[0.4],
+        );
+        assert_close(
+            &embedded
+                .constants
+                .get("specular_roughness")
+                .expect("the interface constant resolves")
+                .value,
+            &[0.3],
+        );
+        assert_eq!(
+            embedded.authored_inputs,
+            vec![
+                "base_color",
+                "emission_color",
+                "normal",
+                "roughness",
+                "specular_roughness",
+            ]
+        );
+        assert_eq!(
+            embedded.node_types,
+            vec!["image", "normalmap", "standard_surface"]
+        );
+        assert_eq!(embedded.images.len(), 1);
+        assert_eq!(embedded.images[0].name, "emission_color");
+        assert_eq!(embedded.images[0].color_space, "raw");
+        assert!(
+            Path::new(&embedded.images[0].file_path).is_file(),
+            "the relative texture path resolves: {}",
+            embedded.images[0].file_path
+        );
+        assert!(embedded.images[0].file_path.ends_with("checker.png"));
+        assert_eq!(embedded.normal_maps.len(), 1);
+        assert_eq!(embedded.normal_maps[0].name, "normal");
+        assert!(
+            Path::new(&embedded.normal_maps[0].file_path).is_file(),
+            "the normalmap image resolves: {}",
+            embedded.normal_maps[0].file_path
+        );
+        assert!(embedded.unresolved.is_empty());
+    }
+
+    #[test]
+    fn embedded_mtlx_direct_child_reports_constants() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/DirectMaterial");
+
+        assert_eq!(embedded.name, "DirectMaterial");
+        assert_eq!(embedded.surface_type, "open_pbr_surface");
+        assert_close(
+            &embedded
+                .constants
+                .get("roughness")
+                .expect("roughness")
+                .value,
+            &[0.25],
+        );
+        assert_eq!(embedded.authored_inputs, vec!["roughness"]);
+        assert_eq!(embedded.node_types, vec!["open_pbr_surface"]);
+        assert!(embedded.images.is_empty());
+        assert!(embedded.normal_maps.is_empty());
+        assert!(embedded.unresolved.is_empty());
+    }
+
+    #[test]
+    fn embedded_mtlx_custom_data_only_input_is_ignored() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/DirectMaterial");
+
+        assert!(!embedded.constants.contains_key("metallic"));
+        assert!(!embedded
+            .authored_inputs
+            .iter()
+            .any(|name| name == "metallic"));
+    }
+
+    #[test]
+    fn embedded_mtlx_texture_resolves_against_override_layer() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let base = dir.path().join("base");
+        let referring = dir.path().join("referring");
+        std::fs::create_dir_all(base.join("tex")).expect("base texture directory");
+        std::fs::create_dir_all(referring.join("tex")).expect("referring texture directory");
+        std::fs::write(base.join("tex/same.png"), b"base").expect("base texture");
+        std::fs::write(referring.join("tex/same.png"), b"referring").expect("referring texture");
+        std::fs::write(
+            base.join("base.usda"),
+            r#"#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+def Xform "World"
+{
+    def Material "Material"
+    {
+        token outputs:mtlx:surface.connect = </World/Material/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            color3f inputs:base_color.connect = </World/Material/Image.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "Image"
+        {
+            uniform token info:id = "ND_image_color3"
+            asset inputs:file = @tex/same.png@
+            token outputs:out
+        }
+    }
+}
+"#,
+        )
+        .expect("base layer");
+        let root = referring.join("root.usda");
+        std::fs::write(
+            &root,
+            r#"#usda 1.0
+
+def Xform "World" (
+    prepend references = @../base/base.usda@
+)
+{
+    over "Material"
+    {
+        over "Image"
+        {
+            asset inputs:file = @tex/same.png@
+        }
+    }
+}
+"#,
+        )
+        .expect("referring layer");
+
+        let (stage, _) = open_stage(&root).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Material");
+        assert_eq!(embedded.images.len(), 1);
+        assert_eq!(embedded.images[0].name, "base_color");
+        let resolved = Path::new(&embedded.images[0].file_path)
+            .canonicalize()
+            .expect("the resolved image exists");
+        assert_eq!(
+            resolved,
+            referring.join("tex/same.png").canonicalize().unwrap(),
+            "the override's layer anchors the relative path"
+        );
+        assert_ne!(
+            resolved,
+            base.join("tex/same.png").canonicalize().unwrap(),
+            "the base layer's file is not selected"
+        );
+    }
+
+    #[test]
+    fn embedded_mtlx_unknown_shader_is_reported() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/UnknownMaterial");
+
+        assert_eq!(embedded.surface_type, "standard_surface");
+        assert_eq!(
+            embedded.node_types,
+            vec!["ND_mystery_node", "standard_surface"]
+        );
+        assert_eq!(embedded.authored_inputs, vec!["base_color"]);
+        assert!(embedded.constants.is_empty());
+        assert!(embedded.unresolved.is_empty());
+    }
+
+    #[test]
+    fn embedded_mtlx_broken_producer_is_unresolved() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/BrokenMaterial");
+
+        assert_eq!(embedded.unresolved, vec!["base_color"]);
+        assert_eq!(embedded.authored_inputs, vec!["base_color"]);
+        assert_eq!(embedded.node_types, vec!["standard_surface"]);
+    }
+
+    #[test]
+    fn embedded_mtlx_cyclic_producer_is_unresolved() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/CyclicMaterial");
+
+        assert_eq!(embedded.unresolved, vec!["base_color"]);
+        assert_eq!(embedded.authored_inputs, vec!["base_color"]);
+        assert_eq!(
+            embedded.node_types,
+            vec!["ND_mix_color3", "standard_surface"]
+        );
+    }
+
+    #[test]
+    fn embedded_mtlx_absent_terminal_returns_none() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        for path in ["/World/Looks/NoMtlxSurface", "/World/Looks/BareMaterial"] {
+            let prim = stage.prim(path).expect("the material prim composes");
+            let material = Material::from_prim(prim)
+                .expect("the material query succeeds")
+                .expect("the prim is a Material");
+            assert_eq!(
+                super::embedded_from_material(&material).expect("no composition failure"),
+                None,
+                "{path} has no mtlx surface terminal"
+            );
+        }
     }
 
     fn fixture(name: &str) -> PathBuf {

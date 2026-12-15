@@ -14,15 +14,44 @@ def Xform "World"
     {
         def Material "GraphMaterial"
         {
+            float inputs:specular_roughness = 0.3
             token outputs:mtlx:surface.connect = </World/Looks/GraphMaterial/mtlx.outputs:out>
 
             def NodeGraph "mtlx"
             {
+                color3f inputs:emission_color.connect = </World/Looks/GraphMaterial/mtlx/Emission.outputs:out>
+                vector3f inputs:normal.connect = </World/Looks/GraphMaterial/mtlx/NormalMap.outputs:out>
+
                 def Shader "standard_surface"
                 {
                     uniform token info:id = "ND_standard_surface_surfaceshader"
                     color3f inputs:base_color = (0.8, 0.8, 0.8)
+                    float inputs:roughness = 0.4
+                    float inputs:specular_roughness.connect = </World/Looks/GraphMaterial.inputs:specular_roughness>
+                    color3f inputs:emission_color.connect = </World/Looks/GraphMaterial/mtlx.inputs:emission_color>
+                    vector3f inputs:normal.connect = </World/Looks/GraphMaterial/mtlx.inputs:normal>
                     token outputs:out
+                }
+
+                def Shader "Emission"
+                {
+                    uniform token info:id = "ND_image_color3"
+                    asset inputs:file = @./checker.png@
+                    token outputs:out
+                }
+
+                def Shader "NormalMap"
+                {
+                    uniform token info:id = "ND_normalmap"
+                    vector3f inputs:in.connect = </World/Looks/GraphMaterial/mtlx/NormalImage.outputs:out>
+                    vector3f outputs:out
+                }
+
+                def Shader "NormalImage"
+                {
+                    uniform token info:id = "ND_image_color3"
+                    asset inputs:file = @./checker.png@
+                    vector3f outputs:out
                 }
 
                 def Shader "open_pbr_surface"
@@ -40,8 +69,86 @@ def Xform "World"
             def Shader "Surface"
             {
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:roughness = 0.25
+                float inputs:metallic (
+                    customData = {
+                        float value = 0.9
+                    }
+                )
                 token outputs:out
             }
+        }
+
+        def Material "UnknownMaterial"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/UnknownMaterial/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/UnknownMaterial/Mystery.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Mystery"
+            {
+                uniform token info:id = "ND_mystery_node"
+                color3f inputs:value = (0.1, 0.2, 0.3)
+                token outputs:out
+            }
+        }
+
+        def Material "BrokenMaterial"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/BrokenMaterial/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/BrokenMaterial/Missing.outputs:out>
+                token outputs:out
+            }
+        }
+
+        def Material "CyclicMaterial"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/CyclicMaterial/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/CyclicMaterial/A.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "A"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:a.connect = </World/Looks/CyclicMaterial/B.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "B"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:a.connect = </World/Looks/CyclicMaterial/A.outputs:out>
+                token outputs:out
+            }
+        }
+
+        def Material "NoMtlxSurface"
+        {
+            token outputs:surface.connect = </World/Looks/NoMtlxSurface/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                token outputs:surface
+            }
+        }
+
+        def Material "BareMaterial"
+        {
         }
 
         variantSet "material_model" = {

@@ -539,7 +539,7 @@ fn texture_input(
 /// frontend-fetchable path by value resolution when the file exists, the
 /// authored spelling otherwise) or a legacy string, tolerated verbatim.
 /// shortcut: other spellings are skipped; never an error for a missing file
-fn texture_file(input: &Input) -> Result<Option<String>, String> {
+pub(crate) fn texture_file(input: &Input) -> Result<Option<String>, String> {
     Ok(match authored(input)? {
         Some(Value::AssetPath(asset)) => Some(match asset.resolved_path() {
             Some(resolved) => display_path(resolved),
@@ -743,7 +743,7 @@ fn float4(input: &Input) -> Result<Option<[f32; 4]>, String> {
 
 /// An input's authored value only, for the reads that must tell an authored
 /// spelling from a defaulted one (texture file, wrap tokens, primvar name).
-fn authored(input: &Input) -> Result<Option<Value>, String> {
+pub(crate) fn authored(input: &Input) -> Result<Option<Value>, String> {
     let attribute = input.attribute();
     if !attribute.has_authored_value().map_err(err)? {
         return Ok(None);
