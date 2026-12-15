@@ -280,6 +280,23 @@ describe("applyMtlxResolution", () => {
     expect(ignored).toEqual([{ material: "Mat", ignored: ["base_color", "multiply"] }]);
   });
 
+  it("reports an authored surface input whose image has no file", async () => {
+    const first = embeddedInfo(
+      embedded({
+        node_types: ["image", "standard_surface"],
+        authored_inputs: ["base_color"],
+        images: [],
+      }),
+    );
+
+    const { resolved, ignored } = await applyMtlxResolution([first], {
+      fetchDocument: vi.fn(async () => KING),
+    });
+
+    expect(resolved[0].surface).toBeNull();
+    expect(ignored).toEqual([{ material: "Mat", ignored: ["base_color"] }]);
+  });
+
   it("evicts a failed read so a later load retries", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetchDocument = vi.fn(async () => {

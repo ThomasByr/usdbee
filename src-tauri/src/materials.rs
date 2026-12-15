@@ -860,6 +860,33 @@ mod tests {
         );
     }
 
+    /// A Material authoring both terminals serializes its UsdPreviewSurface and
+    /// keeps the embedded MaterialX payload available beside it.
+    #[test]
+    fn material_with_both_terminals_keeps_both_payloads() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/embedded_mtlx.usda");
+        let (stage, _) = open_stage(&path).expect("stage opens");
+        let info = material_info(&stage, "/World/Looks/BothTerminalsMaterial")
+            .expect("material serializes");
+        let surface = info.surface.expect("the UsdPreviewSurface is populated");
+        assert_eq!(
+            surface.diffuse_color.expect("diffuseColor serializes").data,
+            serde_json::json!([0.25, 0.5, 0.75])
+        );
+        assert_eq!(surface.roughness, Some(0.25));
+        let embedded = info.embedded_mtlx.expect("the embedded graph is kept");
+        assert_eq!(embedded.surface_type, "standard_surface");
+        assert_eq!(
+            embedded
+                .constants
+                .get("base_color")
+                .expect("base_color")
+                .value,
+            vec![0.25, 0.5, 0.75]
+        );
+    }
+
     /// The rescue is only for a MaterialX arc: an absent prim that no ancestor
     /// arc names still answers the not-found error.
     #[test]

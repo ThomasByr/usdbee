@@ -695,6 +695,12 @@ mod tests {
         let (path, second) = resolved_surface_shader(&stage, "/World/Looks/GraphMaterial");
         assert_eq!(path, "/World/Looks/GraphMaterial/mtlx/open_pbr_surface");
         assert_eq!(second, "ND_open_pbr_surface_surfaceshader");
+
+        let embedded = embedded_material(&stage, "/World/Looks/GraphMaterial");
+        assert_eq!(embedded.surface_type, "open_pbr_surface");
+        assert_eq!(embedded.node_types, vec!["open_pbr_surface"]);
+        assert!(embedded.constants.is_empty());
+        assert!(embedded.authored_inputs.is_empty());
     }
 
     #[test]
@@ -930,6 +936,33 @@ def Xform "World" (
         );
         assert_eq!(embedded.authored_inputs, vec!["base_color"]);
         assert!(embedded.constants.is_empty());
+        assert!(embedded.unresolved.is_empty());
+    }
+
+    #[test]
+    fn embedded_mtlx_missing_image_file_is_reported_without_error() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/MissingImageFileMaterial");
+
+        assert_eq!(embedded.authored_inputs, vec!["base_color"]);
+        assert_eq!(embedded.images.len(), 1);
+        assert_eq!(embedded.images[0].name, "base_color");
+        assert!(embedded.images[0].file_path.ends_with("missing.png"));
+        assert!(
+            !Path::new(&embedded.images[0].file_path).exists(),
+            "the fixture image file is absent"
+        );
+        assert!(embedded.unresolved.is_empty());
+    }
+
+    #[test]
+    fn embedded_mtlx_image_without_file_keeps_the_input_authored() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/NoFileImageMaterial");
+
+        assert_eq!(embedded.authored_inputs, vec!["base_color"]);
+        assert_eq!(embedded.node_types, vec!["image", "standard_surface"]);
+        assert!(embedded.images.is_empty());
         assert!(embedded.unresolved.is_empty());
     }
 

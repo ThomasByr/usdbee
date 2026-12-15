@@ -157,6 +157,64 @@ def Xform "World"
             }
         }
 
+        def Material "BothTerminalsMaterial"
+        {
+            token outputs:surface.connect = </World/Looks/BothTerminalsMaterial/Preview.outputs:surface>
+            token outputs:mtlx:surface.connect = </World/Looks/BothTerminalsMaterial/MtlxSurface.outputs:out>
+
+            def Shader "Preview"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.25, 0.5, 0.75)
+                float inputs:roughness = 0.25
+                token outputs:surface
+            }
+
+            def Shader "MtlxSurface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color = (0.25, 0.5, 0.75)
+                token outputs:out
+            }
+        }
+
+        def Material "MissingImageFileMaterial"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/MissingImageFileMaterial/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/MissingImageFileMaterial/Image.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Image"
+            {
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @./missing.png@
+                color3f outputs:out
+            }
+        }
+
+        def Material "NoFileImageMaterial"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/NoFileImageMaterial/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/NoFileImageMaterial/Image.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Image"
+            {
+                uniform token info:id = "ND_image_color3"
+                color3f outputs:out
+            }
+        }
+
         def Material "NoMtlxSurface"
         {
             token outputs:surface.connect = </World/Looks/NoMtlxSurface/Surface.outputs:surface>
