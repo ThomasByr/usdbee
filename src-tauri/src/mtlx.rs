@@ -252,6 +252,72 @@ mod tests {
     use super::{document_paths, image_paths, read_document, resolved};
     use crate::materials::material_info;
     use crate::stage::open_stage;
+    use openusd::usd::{SchemaBase, Stage};
+    use openusd_schemas::shade::Material;
+
+    fn embedded_fixture() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/embedded_mtlx.usda")
+    }
+
+    fn resolved_surface_shader(stage: &Stage, material_path: &str) -> (String, String) {
+        let prim = stage
+            .prim(material_path)
+            .expect("the material prim composes");
+        let material = Material::from_prim(prim)
+            .expect("the material query succeeds")
+            .expect("the prim is a Material");
+        let terminal = material
+            .surface_source(&["mtlx"])
+            .expect("the surface query succeeds")
+            .expect("the mtlx surface terminal resolves");
+        assert_eq!(terminal.render_context().as_str(), "mtlx");
+        let shader = terminal
+            .sources()
+            .first()
+            .expect("one surface source")
+            .shader()
+            .expect("the source is a Shader");
+        let id = shader
+            .node_def()
+            .shader_id()
+            .expect("the shader id query succeeds")
+            .expect("the shader authors info:id");
+        (shader.path().as_str().to_string(), id.as_str().to_string())
+    }
+
+    #[test]
+    fn embedded_mtlx_nodegraph_surface_resolves() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let (path, id) = resolved_surface_shader(&stage, "/World/Looks/GraphMaterial");
+        assert_eq!(path, "/World/Looks/GraphMaterial/mtlx/standard_surface");
+        assert_eq!(id, "ND_standard_surface_surfaceshader");
+    }
+
+    #[test]
+    fn embedded_mtlx_variant_changes_resolved_shader() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let (_, first) = resolved_surface_shader(&stage, "/World/Looks/GraphMaterial");
+        assert_eq!(first, "ND_standard_surface_surfaceshader");
+
+        stage
+            .prim("/World/Looks")
+            .expect("the variant prim exists")
+            .variant_sets()
+            .set_selection("material_model", "open_pbr_surface")
+            .expect("the variant selection authors");
+
+        let (path, second) = resolved_surface_shader(&stage, "/World/Looks/GraphMaterial");
+        assert_eq!(path, "/World/Looks/GraphMaterial/mtlx/open_pbr_surface");
+        assert_eq!(second, "ND_open_pbr_surface_surfaceshader");
+    }
+
+    #[test]
+    fn embedded_mtlx_direct_child_surface_resolves() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let (path, id) = resolved_surface_shader(&stage, "/World/Looks/DirectMaterial");
+        assert_eq!(path, "/World/Looks/DirectMaterial/Surface");
+        assert_eq!(id, "ND_open_pbr_surface_surfaceshader");
+    }
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))

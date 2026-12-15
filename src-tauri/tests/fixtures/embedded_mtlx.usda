@@ -1,0 +1,68 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+def Xform "World"
+{
+    def Scope "Looks" (
+        variants = {
+            string material_model = "standard_surface"
+        }
+        prepend variantSets = "material_model"
+    )
+    {
+        def Material "GraphMaterial"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/GraphMaterial/mtlx.outputs:out>
+
+            def NodeGraph "mtlx"
+            {
+                def Shader "standard_surface"
+                {
+                    uniform token info:id = "ND_standard_surface_surfaceshader"
+                    color3f inputs:base_color = (0.8, 0.8, 0.8)
+                    token outputs:out
+                }
+
+                def Shader "open_pbr_surface"
+                {
+                    uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                    token outputs:out
+                }
+            }
+        }
+
+        def Material "DirectMaterial"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/DirectMaterial/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                token outputs:out
+            }
+        }
+
+        variantSet "material_model" = {
+            "standard_surface" {
+                over "GraphMaterial"
+                {
+                    over "mtlx"
+                    {
+                        token outputs:out.connect = </World/Looks/GraphMaterial/mtlx/standard_surface.outputs:out>
+                    }
+                }
+            }
+            "open_pbr_surface" {
+                over "GraphMaterial"
+                {
+                    over "mtlx"
+                    {
+                        token outputs:out.connect = </World/Looks/GraphMaterial/mtlx/open_pbr_surface.outputs:out>
+                    }
+                }
+            }
+        }
+    }
+}
