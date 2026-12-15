@@ -18,9 +18,13 @@ fn dump(prim: &Prim, filter: &str) {
         ];
         let mut shown = Vec::new();
         for a in attrs {
-            if let Ok(v) = prim.attribute(a).get::<Value>() {
-                let txt = format!("{v:?}");
-                shown.push(format!("{a}={}", &txt[..txt.len().min(140)]));
+            match prim.attribute(a).get::<Value>() {
+                Ok(v) => {
+                    let txt = format!("{v:?}");
+                    let short: String = txt.chars().take(140).collect();
+                    shown.push(format!("{a}={short}"));
+                }
+                Err(e) => shown.push(format!("{a}=<error: {e:?}>")),
             }
         }
         println!("{path}: {}", shown.join(" | "));
