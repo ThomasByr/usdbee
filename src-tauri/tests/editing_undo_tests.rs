@@ -106,7 +106,7 @@ fn undo_reverts_an_authored_value_and_drains() {
 // The gizmo's undo/redo pair: a default-time xform write reverts a matrix, so
 // the reverted state can falsify neither the tree shape nor any sibling
 // skeleton fact — the same reasoning the SetValue warm arm rests on (see
-// .agents/knowledge/gizmo-edit-commit-costs.md). The tree serialization
+// .pi/knowledge/gizmo-edit-commit-costs.md). The tree serialization
 // counter is the observable: a kept tree means no serialize_tree walk, so the
 // undo button costs ~0.4 ms instead of ~700 ms on a big scene.
 #[test]

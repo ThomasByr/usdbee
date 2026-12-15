@@ -1098,7 +1098,7 @@ fn spawn_stage_owner_for(
                             // time-independent skeleton fact, yet the coarse
                             // clear cost ~700 ms of tree rebuild plus ~3.4 s
                             // of skeleton rebuild per commit (measured, see
-                            // .agents/knowledge/gizmo-edit-commit-costs.md).
+                            // .pi/knowledge/gizmo-edit-commit-costs.md).
                             // Only the edited prim's cached static transform
                             // can go stale. Sampled writes and every other
                             // mutation keep the coarse clear.
