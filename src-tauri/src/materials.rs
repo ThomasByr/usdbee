@@ -41,6 +41,9 @@ pub struct MaterialInfo {
     /// when its target does not compose (no `.mtlx` layer format).
     #[serde(default)]
     pub mtlx_source: Option<MtlxSource>,
+    /// An inline MaterialX graph authored through `outputs:mtlx:surface`.
+    #[serde(default)]
+    pub embedded_mtlx: Option<mtlx::EmbeddedMtlx>,
 }
 
 /// The UsdPreviewSurface channels the viewport consumes. Unauthored channels
@@ -274,6 +277,7 @@ fn unbound(name: &str, mtlx_source: Option<MtlxSource>) -> MaterialInfo {
         displacement: None,
         has_volume: false,
         mtlx_source,
+        embedded_mtlx: None,
     }
 }
 
@@ -292,6 +296,7 @@ fn serialize_material(
         displacement: displacement(material)?,
         has_volume: material.volume_source(&[]).map_err(err)?.is_some(),
         mtlx_source: None,
+        embedded_mtlx: mtlx::embedded_from_material(material)?,
     })
 }
 
@@ -834,6 +839,24 @@ mod tests {
             source.file_path.ends_with("King_mat.mtlx"),
             "resolved to the document itself: {}",
             source.file_path
+        );
+    }
+
+    /// The inline graph authored on `outputs:mtlx:surface` reaches the payload
+    /// beside the (absent) UsdPreviewSurface.
+    #[test]
+    fn inline_mtlx_graph_reaches_the_payload() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/embedded_mtlx.usda");
+        let (stage, _) = open_stage(&path).expect("stage opens");
+        let info =
+            material_info(&stage, "/World/Looks/GraphMaterial").expect("material serializes");
+        let embedded = info.embedded_mtlx.expect("the inline graph is serialized");
+        assert_eq!(embedded.name, "GraphMaterial");
+        assert_eq!(embedded.surface_type, "standard_surface");
+        assert!(
+            info.surface.is_none(),
+            "the fixture authors no UsdPreviewSurface"
         );
     }
 

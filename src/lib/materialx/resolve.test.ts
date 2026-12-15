@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { applyMtlxResolution, clearMtlxCache } from "./resolve";
-import type { MaterialInfo } from "../stage/types";
+import type { EmbeddedMtlx, MaterialInfo, PreviewSurface } from "../stage/types";
 
 const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
 const KING = readFileSync(fileURLToPath(new URL("./fixtures/King_mat.mtlx", import.meta.url)), "utf8");
@@ -61,6 +61,33 @@ const MIXED = `<materialx version="1.39">
 function info(materialName: string, filePath = FILE_PATH): MaterialInfo {
   return { name: "Mat", surface: null, mtlx_source: { file_path: filePath, material_name: materialName } };
 }
+
+function embedded(overrides: Partial<EmbeddedMtlx> = {}): EmbeddedMtlx {
+  return {
+    name: "Mat",
+    surface_type: "standard_surface",
+    constants: {},
+    images: [],
+    normal_maps: [],
+    authored_inputs: [],
+    node_types: ["standard_surface"],
+    unresolved: [],
+    ...overrides,
+  };
+}
+
+function embeddedInfo(embedded_mtlx: EmbeddedMtlx, surface: PreviewSurface | null = null): MaterialInfo {
+  return { name: "Mat", surface, embedded_mtlx };
+}
+
+const SURFACE: PreviewSurface = {
+  diffuse_color: null,
+  roughness: 0.5,
+  metallic: null,
+  opacity: null,
+  normal: null,
+  textures: [],
+};
 
 describe("applyMtlxResolution", () => {
   it("resolve_mtlx_file_reads_and_parses_once", async () => {
@@ -200,6 +227,57 @@ describe("applyMtlxResolution", () => {
     clearMtlxCache();
     await applyMtlxResolution([info("M_King_B", filePath)], deps);
     expect(fetchDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it("maps an embedded MaterialX graph and reports what it ignored", async () => {
+    const fetchDocument = vi.fn(async () => KING);
+    const first = embeddedInfo(
+      embedded({
+        constants: { base_color: { value: [0.1, 0.2, 0.3], type: "color3f" } },
+        images: [{ name: "base_color", file_path: "/tex/base.jpg", color_space: "sRGB" }],
+        authored_inputs: ["base_color", "coat"],
+        node_types: ["multiply", "standard_surface"],
+      }),
+    );
+
+    const { resolved, ignored } = await applyMtlxResolution([first], { fetchDocument });
+
+    expect(fetchDocument).not.toHaveBeenCalled();
+    expect(resolved[0].surface?.diffuse_color).toEqual({ type: "color3f", data: [0.1, 0.2, 0.3] });
+    expect(resolved[0].surface?.textures).toHaveLength(1);
+    expect(resolved[0].surface?.textures[0].file_path).toBe("/tex/base.jpg");
+    expect(ignored).toEqual([{ material: "Mat", ignored: ["coat", "multiply"] }]);
+  });
+
+  it("leaves a UsdPreviewSurface in place and ignores the embedded graph", async () => {
+    const fetchDocument = vi.fn(async () => KING);
+    const first = embeddedInfo(
+      embedded({ node_types: ["multiply", "standard_surface"], authored_inputs: ["base_color"] }),
+      SURFACE,
+    );
+
+    const { resolved, ignored } = await applyMtlxResolution([first], { fetchDocument });
+
+    expect(resolved[0].surface).toBe(SURFACE);
+    expect(ignored).toEqual([]);
+    expect(fetchDocument).not.toHaveBeenCalled();
+  });
+
+  it("keeps a gray surface when an embedded graph maps nothing, and still reports ignored facts", async () => {
+    const first = embeddedInfo(
+      embedded({
+        node_types: ["multiply", "standard_surface"],
+        authored_inputs: ["base_color"],
+        unresolved: ["base_color"],
+      }),
+    );
+
+    const { resolved, ignored } = await applyMtlxResolution([first], {
+      fetchDocument: vi.fn(async () => KING),
+    });
+
+    expect(resolved[0].surface).toBeNull();
+    expect(ignored).toEqual([{ material: "Mat", ignored: ["base_color", "multiply"] }]);
   });
 
   it("evicts a failed read so a later load retries", async () => {

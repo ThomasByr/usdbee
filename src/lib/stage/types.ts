@@ -221,6 +221,10 @@ export interface MaterialInfo {
   // .mtlx layer format, so the target prim never composes); null when the
   // binding is no MaterialX reference.
   mtlx_source?: MtlxSource | null;
+  // MaterialX graph authored inline in USD (`outputs:mtlx:surface`), shaped
+  // like document.ts::MtlxMaterial in snake_case. Used only as a fallback
+  // when no UsdPreviewSurface exists.
+  embedded_mtlx?: EmbeddedMtlx | null;
 }
 
 // Rust mtlx.rs::MtlxSource — the MaterialX document a binding points into and
@@ -229,6 +233,36 @@ export interface MaterialInfo {
 export interface MtlxSource {
   file_path: string;
   material_name: string;
+}
+
+// Rust mtlx.rs::EmbeddedMtlx — an inline MaterialX graph. `constants` is a map
+// keyed by surface input name; `images`/`normal_maps` carry absolute paths when
+// the file resolves.
+export interface EmbeddedMtlx {
+  name: string;
+  surface_type: string;
+  constants: Record<string, EmbeddedConstant>;
+  images: EmbeddedImage[];
+  normal_maps: EmbeddedNormalMap[];
+  authored_inputs: string[];
+  node_types: string[];
+  unresolved: string[];
+}
+
+export interface EmbeddedConstant {
+  value: number[];
+  type: string;
+}
+
+export interface EmbeddedImage {
+  name: string;
+  file_path: string;
+  color_space: string;
+}
+
+export interface EmbeddedNormalMap {
+  name: string;
+  file_path: string;
 }
 
 // Rust lights.rs::Shaping — the ShapingAPI cone a light applies. Both fields

@@ -162,6 +162,7 @@ fn unbound_mesh_answers_prim_name_with_no_surface() {
             displacement: None,
             has_volume: false,
             mtlx_source: None,
+            embedded_mtlx: None,
         }
     );
 }
@@ -441,6 +442,7 @@ fn binding_to_non_material_prim_answers_unbound() {
             displacement: None,
             has_volume: false,
             mtlx_source: None,
+            embedded_mtlx: None,
         }
     );
 }

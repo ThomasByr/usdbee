@@ -8,7 +8,7 @@ import type { MaterialInfo } from "../stage/types";
 import { classifyDocument } from "./classify";
 import { loadMtlxCore } from "./core";
 import { readDocument, type MtlxMaterial } from "./document";
-import { mapToPreviewSurface } from "./surfaceMapping";
+import { mapToPreviewSurface, type SurfaceMapping } from "./surfaceMapping";
 
 export interface MtlxResolution {
   resolved: ResolvedMaterial[];
@@ -125,35 +125,76 @@ async function resolveInfo(
   ignored: Map<string, { material: string; names: Set<string> }>,
 ): Promise<ResolvedMaterial> {
   const source = info.mtlx_source;
-  if (!source) return info;
+  if (source) {
+    const document = await materialsFor(source.file_path);
+    if (!document) return info; // unreadable document: keep the gray material
+    const material = document.materials.find((candidate) => candidate.name === source.material_name);
+    if (!material) {
+      console.warn(`usdbee: ${source.file_path} has no material ${source.material_name}`);
+      return info;
+    }
 
-  const document = await materialsFor(source.file_path);
-  if (!document) return info; // unreadable document: keep the gray material
-  const material = document.materials.find((candidate) => candidate.name === source.material_name);
-  if (!material) {
-    console.warn(`usdbee: ${source.file_path} has no material ${source.material_name}`);
-    return info;
-  }
-
-  const mapping = mapToPreviewSurface(material, documentDir(source.file_path));
-  const unrepresented = new Set([...classifyDocument(material), ...mapping.ignored]);
-  if (unrepresented.size > 0) {
+    const mapping = mapToPreviewSurface(material, documentDir(source.file_path));
     // Two documents can spell the same material name; the path keeps their
     // lists apart, while the notice still prints the bare name.
-    const key = `${source.file_path}\0${source.material_name}`;
-    const entry = ignored.get(key) ?? { material: source.material_name, names: new Set<string>() };
-    for (const name of unrepresented) entry.names.add(name);
-    ignored.set(key, entry);
+    recordIgnored(ignored, `${source.file_path}\0${source.material_name}`, material, mapping);
+
+    // A copy: the batch prefill shares one info object across every prim bound
+    // to that material. The document names the material it draws (the backend
+    // answered the prim's own name); a document that maps no channel keeps the
+    // backend's surface (null, so gray) instead of blanking an authored one.
+    return {
+      ...info,
+      name: material.name,
+      surface: mapping.surface ?? info.surface,
+    };
   }
 
-  // A copy: the batch prefill shares one info object across every prim bound
-  // to that material. The document names the material it draws (the backend
-  // answered the prim's own name); a document that maps no channel keeps the
-  // backend's surface (null, so gray) instead of blanking an authored one.
+  // Embedded MaterialX is a fallback only: a UsdPreviewSurface always wins.
+  const embedded = info.embedded_mtlx;
+  if (!embedded || info.surface !== null) return info;
+  const material = embeddedMaterial(embedded);
+  const mapping = mapToPreviewSurface(material, "");
+  recordIgnored(ignored, `embedded:${info.name}\0${material.name}`, material, mapping);
   return {
     ...info,
     name: material.name,
     surface: mapping.surface ?? info.surface,
+  };
+}
+
+function recordIgnored(
+  ignored: Map<string, { material: string; names: Set<string> }>,
+  key: string,
+  material: MtlxMaterial,
+  mapping: SurfaceMapping,
+): void {
+  const unrepresented = new Set([...classifyDocument(material), ...mapping.ignored]);
+  if (unrepresented.size === 0) return;
+  const entry = ignored.get(key) ?? { material: material.name, names: new Set<string>() };
+  for (const name of unrepresented) entry.names.add(name);
+  ignored.set(key, entry);
+}
+
+// The inline payload carries the same facts as a parsed document; paths are
+// already absolute, so the mapper gets no document folder.
+function embeddedMaterial(embedded: NonNullable<MaterialInfo["embedded_mtlx"]>): MtlxMaterial {
+  return {
+    name: embedded.name,
+    surfaceType: embedded.surface_type === "open_pbr_surface" ? "open_pbr_surface" : "standard_surface",
+    constants: new Map(Object.entries(embedded.constants)),
+    images: embedded.images.map((image) => ({
+      name: image.name,
+      file_path: image.file_path,
+      color_space: image.color_space === "sRGB" ? "sRGB" : "raw",
+    })),
+    normalMaps: embedded.normal_maps.map((normal) => ({
+      name: normal.name,
+      file_path: normal.file_path,
+    })),
+    authoredInputs: embedded.authored_inputs,
+    nodeTypes: embedded.node_types,
+    unresolved: embedded.unresolved,
   };
 }
 
