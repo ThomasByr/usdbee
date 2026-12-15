@@ -19,7 +19,9 @@ type Channel =
   | "ior"
   | "clearcoat"
   | "clearcoat_roughness"
-  | "normal";
+  | "normal"
+  | "transmission"
+  | "transmission_color";
 
 // MaterialX surface input -> payload channel. Every alias MaterialX allows for
 // the same authored value is listed here.
@@ -40,6 +42,8 @@ const INPUT_CHANNELS: Record<string, Channel> = {
   coat_roughness: "clearcoat_roughness",
   coating_roughness: "clearcoat_roughness",
   normal: "normal",
+  transmission: "transmission",
+  transmission_color: "transmission_color",
 };
 
 // The channels a map can feed. No MaterialX surface input maps a map to ior,
@@ -116,6 +120,8 @@ function unauthoredSurface(): PreviewSurface {
     opacity_threshold: null,
     ior: null,
     occlusion: null,
+    transmission: null,
+    transmission_color: null,
   };
 }
 
@@ -131,7 +137,8 @@ function applyConstant(
 
   switch (channel) {
     case "diffuse_color":
-    case "emissive_color": {
+    case "emissive_color":
+    case "transmission_color": {
       if (constant.value.length < COLOR_COMPONENTS) return false;
       const payload: ValuePayload = {
         type: "color3f",

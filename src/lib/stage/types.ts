@@ -194,6 +194,8 @@ export interface PreviewSurface {
   ior?: number | null;
   // Serialized for completeness; three.js has no occlusion scalar slot.
   occlusion?: number | null;
+  transmission?: number | null;
+  transmission_color?: ValuePayload | null;
 }
 
 // Rust materials.rs::Displacement — the material's displacement terminal: a

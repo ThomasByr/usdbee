@@ -217,6 +217,38 @@ describe("mapToPreviewSurface", () => {
     expect(mapped.ignored).toEqual([]);
   });
 
+  it("transmission_constants_map_and_a_transmission_image_stays_reported", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        constants: new Map([
+          ["base_color", { value: [1, 1, 1], type: "color3" }],
+          ["transmission", { value: [1], type: "float" }],
+          ["transmission_color", { value: [0.2995, 0.5, 0.450276], type: "color3" }],
+          ["subsurface", { value: [0.5], type: "float" }],
+        ]),
+        authoredInputs: ["base_color", "subsurface", "transmission", "transmission_color"],
+      }),
+      "",
+    );
+
+    expect(mapped.surface?.transmission).toBe(1);
+    expect(mapped.surface?.transmission_color).toEqual({
+      type: "color3f",
+      data: [0.2995, 0.5, 0.450276],
+    });
+    expect(mapped.ignored).toEqual(["subsurface"]);
+
+    const imaged = mapToPreviewSurface(
+      material({
+        images: [{ name: "transmission", file_path: "/tex/mask.png", color_space: "raw" }],
+        authoredInputs: ["transmission"],
+      }),
+      "",
+    );
+    expect(imaged.surface).toBeNull();
+    expect(imaged.ignored).toEqual(["transmission"]);
+  });
+
   it("a_material_with_no_mappable_input_has_no_surface", () => {
     const mapped = mapToPreviewSurface(
       material({

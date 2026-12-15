@@ -268,6 +268,84 @@ describe("convertMaterial", () => {
     expect(opaque.transparent).toBe(false);
   });
 
+  it("applies transmission without going transparent and records the authored value", () => {
+    const material = convertMaterial(
+      { name: "Glass", surface: surface({ transmission: 1.4 }) },
+      null,
+      loader,
+    );
+
+    expect(material.transmission).toBe(1);
+    expect(material.transparent).toBe(false);
+    expect(material.userData.authoredTransmission).toBe(1);
+  });
+
+  it("tints transmission_color onto a white base when transmission is on", () => {
+    const material = convertMaterial(
+      {
+        name: "PawnTop",
+        surface: surface({
+          diffuse_color: { type: "color3f", data: [1, 1, 1] },
+          transmission: 1,
+          transmission_color: { type: "color3f", data: [0.2995, 0.5, 0.450276] },
+        }),
+      },
+      null,
+      loader,
+    );
+
+    expect(material.color.r).toBeCloseTo(0.2995, 4);
+    expect(material.color.g).toBeCloseTo(0.5, 4);
+    expect(material.color.b).toBeCloseTo(0.450276, 4);
+  });
+
+  it("keeps the base color when a map or a non-white constant disagrees with the tint", async () => {
+    const mapped = convertMaterial(
+      {
+        name: "Tinted",
+        surface: surface({
+          transmission: 1,
+          transmission_color: { type: "color3f", data: [0.3, 0.5, 0.45] },
+          textures: [textureInput()],
+        }),
+      },
+      null,
+      loader,
+    );
+    await flush();
+    expect(mapped.color.r).toBeCloseTo(1, 4);
+
+    const coloured = convertMaterial(
+      {
+        name: "Tinted",
+        surface: surface({
+          diffuse_color: { type: "color3f", data: [0.8, 0.2, 0.2] },
+          transmission: 1,
+          transmission_color: { type: "color3f", data: [0.3, 0.5, 0.45] },
+        }),
+      },
+      null,
+      loader,
+    );
+    expect(coloured.color.r).toBeCloseTo(0.8, 4);
+    expect(coloured.color.g).toBeCloseTo(0.2, 4);
+
+    const opaque = convertMaterial(
+      {
+        name: "PawnTop",
+        surface: surface({
+          diffuse_color: { type: "color3f", data: [1, 1, 1] },
+          transmission: 0,
+          transmission_color: { type: "color3f", data: [0.3, 0.5, 0.45] },
+        }),
+      },
+      null,
+      loader,
+    );
+    expect(opaque.color.r).toBeCloseTo(1, 4);
+    expect(opaque.transmission).toBe(0);
+  });
+
   it("maps wrap tokens to three.js wrapping modes", async () => {
     const convert = async (over: Partial<TextureInput> = {}) => {
       const material = convertMaterial(

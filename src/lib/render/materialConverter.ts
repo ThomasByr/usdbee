@@ -203,6 +203,13 @@ function applySurfaceConstants(material: THREE.MeshPhysicalMaterial, surface: Pr
 
   if (surface.ior != null) material.ior = surface.ior;
 
+  if (surface.transmission != null) {
+    material.transmission = clamp01(surface.transmission);
+    // Kept on the material so the screen-space/opaque toggle can restore it.
+    material.userData.authoredTransmission = material.transmission;
+    applyTransmissionTint(material, surface);
+  }
+
   if (surface.opacity != null) {
     material.opacity = surface.opacity;
     material.transparent = surface.opacity < 1;
@@ -680,6 +687,30 @@ function constantColor(payload: ValuePayload | null | undefined): THREE.Color | 
   if (!payload || !Array.isArray(payload.data) || payload.data.length !== 3) return null;
   const data = payload.data as number[];
   return new THREE.Color(data[0], data[1], data[2]);
+}
+
+// three has no transmission-tint field: transmittance is diffuseColor *
+// volumeAttenuation. A white base therefore lets a transmission_color tint ride
+// material.color; a coloured base or a base map keeps its own color.
+function applyTransmissionTint(material: THREE.MeshPhysicalMaterial, surface: PreviewSurface): void {
+  if (material.transmission <= 0 || material.map !== null) return;
+  const tint = constantColor(surface.transmission_color);
+  if (!tint) return;
+  const base = constantColor(surface.diffuse_color);
+  if (base && !isWhite(base)) return;
+  // shortcut: no composition of a coloured base with a different tint and no
+  // thickness/attenuationColor; upgrade when a material authors both a colour
+  // and a transmission tint.
+  material.color = tint;
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function isWhite(color: THREE.Color): boolean {
+  const epsilon = 1e-3;
+  return color.r >= 1 - epsilon && color.g >= 1 - epsilon && color.b >= 1 - epsilon;
 }
 
 function applyConstantColor(material: THREE.MeshPhysicalMaterial, surface: PreviewSurface): void {
