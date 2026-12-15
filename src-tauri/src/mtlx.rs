@@ -794,6 +794,17 @@ mod tests {
     }
 
     #[test]
+    fn embedded_mtlx_srgb_image_is_tagged() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/TaggedImageMaterial");
+
+        assert_eq!(embedded.images.len(), 1);
+        assert_eq!(embedded.images[0].name, "base_color");
+        assert_eq!(embedded.images[0].color_space, "sRGB");
+        assert!(embedded.images[0].file_path.ends_with("checker.png"));
+    }
+
+    #[test]
     fn embedded_mtlx_direct_child_reports_constants() {
         let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
         let embedded = embedded_material(&stage, "/World/Looks/DirectMaterial");
