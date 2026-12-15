@@ -1,6 +1,6 @@
-// The classifier is pure: three tests build the smallest material that shows
-// one decision each, and the fourth reads the chess fixture so the allowed set
-// stays honest against a real document.
+// The classifier is pure: each test builds the smallest material that shows
+// one decision, and the last reads the chess fixture so the allowed set stays
+// honest against a real document.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -26,36 +26,21 @@ function material(nodeTypes: string[]): MtlxMaterial {
 }
 
 describe("classifyDocument", () => {
-  it("channels_mode_never_generates", () => {
-    const noise = material(["image", "noise", "standard_surface"]);
-    expect(classifyDocument(noise, "channels")).toEqual({ useGenerated: false, ignored: ["noise"] });
-  });
-
-  it("generated_mode_always_generates", () => {
-    const noise = material(["image", "noise", "standard_surface"]);
-    expect(classifyDocument(noise, "generated")).toEqual({ useGenerated: true, ignored: [] });
-  });
-
-  it("auto_generates_only_when_a_node_is_outside_the_channel_set", () => {
+  it("reports_node_types_outside_the_channel_set", () => {
     const noise = material(["checkerboard", "noise", "noise", "standard_surface"]);
-    expect(classifyDocument(noise, "auto")).toEqual({
-      useGenerated: true,
-      ignored: ["checkerboard", "noise"],
-    });
+    expect(classifyDocument(noise)).toEqual(["checkerboard", "noise"]);
     const mapped = material(["image", "tiledimage", "normalmap", "standard_surface"]);
-    expect(classifyDocument(mapped, "auto")).toEqual({ useGenerated: false, ignored: [] });
+    expect(classifyDocument(mapped)).toEqual([]);
   });
 
   it("a_constant_folded_channel_is_not_channel_mappable", () => {
     // document.ts collects literal inputs only: a base_color folded through a
     // multiply renders unauthored, so the channel path must not claim it.
     const folded = material(["image", "multiply", "standard_surface"]);
-    expect(classifyDocument(folded, "auto")).toEqual({ useGenerated: true, ignored: ["multiply"] });
-    // Fidelity "channels" is the user's choice: it still reports the node.
-    expect(classifyDocument(folded, "channels")).toEqual({ useGenerated: false, ignored: ["multiply"] });
+    expect(classifyDocument(folded)).toEqual(["multiply"]);
   });
 
-  it("auto_stays_channel_mapped_for_the_chess_document", async () => {
+  it("keeps_the_chess_document_channel_mapped", async () => {
     let core: MtlxCoreModule | undefined;
     core ??= await loadMtlxCore(CORE_URL);
     const text = readFileSync(fileURLToPath(new URL("King_mat.mtlx", FIXTURES)), "utf8");
@@ -63,7 +48,7 @@ describe("classifyDocument", () => {
 
     expect(materials.length).toBe(2);
     for (const chess of materials) {
-      expect(classifyDocument(chess, "auto")).toEqual({ useGenerated: false, ignored: [] });
+      expect(classifyDocument(chess)).toEqual([]);
     }
   });
 });

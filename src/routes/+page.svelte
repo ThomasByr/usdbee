@@ -652,7 +652,6 @@
             bind:lightElevation
             bind:lightingSource={viewerSettings.lightingSource}
             bind:sceneLightScale={viewerSettings.sceneLightScale}
-            bind:materialFidelity={viewerSettings.materialFidelity}
             cameras={viewer.stageCameras}
             activeCameraPath={viewer.pinnedCamera ? viewer.pinnedCameraPath : null}
             pickCamera={pickRenderingCamera}

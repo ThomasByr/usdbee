@@ -27,12 +27,7 @@ import { clearUdimAtlases } from "./materialConverter";
 import { loadTexture } from "./textureLoaders";
 import { applyMtlxResolution, clearMtlxCache } from "../materialx/resolve";
 import { mtlxDeps } from "../materialx/deps";
-import {
-  formatMtlxDowngradeNotice,
-  formatMtlxFailureNotice,
-  formatMtlxNotice,
-  type MtlxIgnoredEntry,
-} from "../materialx/notice";
+import { formatMtlxFailureNotice, formatMtlxNotice, type MtlxIgnoredEntry } from "../materialx/notice";
 import { notificationStore } from "../notifications/notificationStore.svelte";
 import * as frameDiag from "../perf/frameDiag";
 import { requestShadowUpdate } from "../three/shadowMapUpdate";
@@ -147,16 +142,10 @@ function resolveMtlx(infos: MaterialInfo[]) {
   return applyMtlxResolution(infos, mtlxDeps(stageState.activeStageId));
 }
 
-// The two MaterialX lines go to the notification channel: the approximation as
+// The MaterialX lines go to the notification channel: the approximation as
 // an info, the documents that could not be read as a warning. The ids are
-// stable, so rebuilding the same stage does not post a line twice. A material
-// the generator could not answer keeps the approximation, and its line is a
-// warning: the user asked for exact output and got the channels.
-function publishMtlxNotices(
-  ignored: MtlxIgnoredEntry[],
-  failed: string[],
-  downgraded: { material: string; reason: string }[],
-): void {
+// stable, so rebuilding the same stage does not post a line twice.
+function publishMtlxNotices(ignored: MtlxIgnoredEntry[], failed: string[]): void {
   const approximation = formatMtlxNotice(ignored);
   if (approximation !== null) {
     notificationStore.push({ kind: "info", text: approximation, id: `mtlx:info:${approximation}` });
@@ -164,10 +153,6 @@ function publishMtlxNotices(
   const failure = formatMtlxFailureNotice(failed);
   if (failure !== null) {
     notificationStore.push({ kind: "warning", text: failure, id: `mtlx:warning:${failure}` });
-  }
-  const downgrade = formatMtlxDowngradeNotice(downgraded);
-  if (downgrade !== null) {
-    notificationStore.push({ kind: "warning", text: downgrade, id: `mtlx:downgrade:${downgrade}` });
   }
 }
 
@@ -781,7 +766,6 @@ export const renderState = $state({
     // late answer is dropped instead of merging into this array.
     const ignored: MtlxIgnoredEntry[] = [];
     const failed: string[] = [];
-    const downgraded: { material: string; reason: string }[] = [];
     const loadFetchers: SceneFetchers = {
       ...fetchers,
       resolveMtlx: async (infos: MaterialInfo[]) => {
@@ -789,7 +773,6 @@ export const renderState = $state({
         if (generation === loadGeneration) {
           ignored.push(...resolution.ignored);
           failed.push(...resolution.failed);
-          downgraded.push(...resolution.downgraded);
         }
         return resolution;
       },
@@ -833,7 +816,7 @@ export const renderState = $state({
       currentPaths = indexByPath(group);
       // The build is the last resolver caller of this load: the collected
       // approximations are complete here.
-      publishMtlxNotices(ignored, failed, downgraded);
+      publishMtlxNotices(ignored, failed);
       this.status = "ready";
       // Non-blocking: playback stays continuous if it starts before the
       // codes arrive; a superseding load discards the stale reply, and a

@@ -1,4 +1,3 @@
-# Emscripten wasm builds and their preloader archives are byte-exact binaries:
-# a checkout that rewrites line endings corrupts them.
-static/materialx/*.data binary
+# Emscripten wasm builds are byte-exact binaries: a checkout that rewrites
+# line endings corrupts them.
 static/materialx/*.wasm binary

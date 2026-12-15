@@ -10,8 +10,6 @@
 import * as THREE from "three";
 import type { MaterialInfo, RenderNode } from "../stage/types";
 import type { MtlxResolution, ResolvedMaterial } from "../materialx/resolve";
-import { buildMtlxShaderMaterial, PLACEHOLDER } from "../materialx/shaderMaterial";
-import { notificationStore } from "../notifications/notificationStore.svelte";
 import { decodeGeometry, type DecodedGeometry } from "./geometryDecoder";
 import { convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 
@@ -300,8 +298,7 @@ async function fetchMaterial(
   fetchers: SceneFetchers,
   dependencies: FallbackDependencies,
   prefetched: PrefetchedMaterials = new Map(),
-  allowGeneratedShader = true,
-): Promise<THREE.MeshPhysicalMaterial | THREE.RawShaderMaterial> {
+): Promise<THREE.MeshPhysicalMaterial> {
   // An unbound prim needs no round trip: the backend answers exactly this
   // surface-less fallback for it.
   const binding = node.material;
@@ -324,26 +321,6 @@ async function fetchMaterial(
     }
   }
   const materialInfo = info ?? { name: node.name, surface: null };
-  // A document the channel path cannot draw answers its generated ESSL: it
-  // renders through the raw shader material instead of the converter.
-  if (materialInfo.mtlx_shader && allowGeneratedShader) {
-    // shortcut: the generated ESSL samples the scene's lights but no shadow
-    // map, so a generated material casts and receives nothing while the
-    // channel materials around it do; upstream has no PCF shadow node, so this
-    // needs a shadow term spliced into the generated shader.
-    return buildMtlxShaderMaterial(
-      materialInfo.mtlx_shader,
-      materialInfo.mtlx_uniforms ?? {},
-      fetchers.loadTexture,
-    );
-  }
-  // The generated ESSL has no instancing path: every copy would draw the
-  // prototype's transform. The channel approximation is drawn instead, and
-  // the user is told why rather than shown collapsed copies.
-  if (materialInfo.mtlx_shader) {
-    const text = `MaterialX material ${materialInfo.name} drawn as channels: an instanced prim cannot use a generated shader`;
-    notificationStore.push({ kind: "warning", text, group: `mtlx:instanced:${materialInfo.name}` });
-  }
   // Textures attach asynchronously onto this same material, so the mesh below
   // is built and shown with the authored constants and upgrades in place
   // when the decodes land — buildScene never waits on an image.
@@ -421,9 +398,7 @@ async function buildNode(
         // color.
         const material = await fetchMaterial(node, fetchers, dependencies, prefetchedMaterials);
         const vertexColors = geometry.getAttribute("color") != null;
-        // A generated shader has no constant colour to tint the cloud with.
-        const color =
-          vertexColors || !(material instanceof THREE.MeshPhysicalMaterial) ? 0xffffff : material.color;
+        const color = vertexColors ? 0xffffff : material.color;
         const points = new THREE.Points(
           geometry,
           new THREE.PointsMaterial({
@@ -439,7 +414,7 @@ async function buildNode(
         disposeMaterial(material);
         object.add(points);
       } else {
-        const material = await fetchMaterial(node, fetchers, dependencies, prefetchedMaterials, own === null);
+        const material = await fetchMaterial(node, fetchers, dependencies, prefetchedMaterials);
         // Each node gets its own material (convertMaterial builds one per
         // call), so the side is per-prim even on a shared binding.
         material.side = node.double_sided ? THREE.DoubleSide : THREE.FrontSide;
@@ -519,15 +494,6 @@ export async function buildScene(
 function disposeMaterial(material: THREE.Material): void {
   for (const value of Object.values(material)) {
     if (value instanceof THREE.Texture) value.dispose();
-  }
-  // A raw shader's images live in the uniform record, which is not an own
-  // property of the material. The 1x1 placeholder is shared by every generated
-  // material, so disposing it would break the next one's unbound sampler.
-  if (material instanceof THREE.RawShaderMaterial) {
-    for (const uniform of Object.values(material.uniforms)) {
-      const value: unknown = uniform.value;
-      if (value instanceof THREE.Texture && value !== PLACEHOLDER) value.dispose();
-    }
   }
   material.dispose();
 }

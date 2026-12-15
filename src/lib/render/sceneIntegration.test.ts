@@ -16,7 +16,6 @@ import {
   installPlaybackDriver,
   integrateScene,
   loadRustScene,
-  reloadMaterialsForFidelity,
   resetLoadedScene,
   sceneLightsActive,
   syncGraphicsSettings,
@@ -29,12 +28,9 @@ import { renderState, prefetchPoses } from "./renderState.svelte";
 import { invalidatePoseBuffer, isPrefetchDead, poseCoverage, takePose } from "./posePrefetch";
 import * as frameDiag from "../perf/frameDiag";
 import { loadOrchestrator } from "../state/loadOrchestrator.svelte";
-import { tabsState } from "../state/tabsState.svelte";
-import type { TabCameraView } from "../state/tabsState.svelte";
 import { stageState } from "../stage/stageState.svelte";
 import { viewerSettings } from "../state/viewerSettings.svelte";
 import { consumeShadowUpdate } from "../three/shadowMapUpdate";
-import { mtlxLightUniforms } from "./lightUniforms";
 import type { RendererKit } from "../three/RendererKit.svelte";
 import { encodePoseBatch, encodePoseFrame, emptyPoseBatch } from "./poseFrameFixture";
 
@@ -959,25 +955,6 @@ describe("syncLightRig", () => {
 
     expect(consumeShadowUpdate()).toBe(true);
   });
-
-  it("feeds_the_rig_to_the_generated_shaders", () => {
-    const kit = integrateKit();
-    kit.renderer = { toneMappingExposure: 1 } as unknown as RendererKit["renderer"];
-    kit.dirLight = new THREE.DirectionalLight(0xffffff, 2);
-    kit.sceneCenter = new THREE.Vector3(0, 1, 0);
-    kit.sceneSize = 10;
-
-    syncLightRig(kit, 45, 45);
-
-    // The studio rig has one directional light; the generated ESSL takes it as
-    // one LightData entry travelling toward the target.
-    expect(mtlxLightUniforms.u_numActiveLightSources.value).toBe(1);
-    const entry = mtlxLightUniforms.u_lightData.value[0]!;
-    expect(entry.type).toBe(1);
-    expect(entry.intensity).toBe(2);
-    const towardTarget = kit.sceneCenter.clone().sub(kit.dirLight.position).normalize();
-    expect(entry.direction.toArray()).toEqual(towardTarget.toArray());
-  });
 });
 
 describe("syncGraphicsSettings shadow triggers", () => {
@@ -1620,123 +1597,6 @@ describe("syncSceneLights", () => {
     expect(kit.ambientLight!.visible).toBe(true);
     expect(kit.dirLight!.visible).toBe(true);
     expect(consumeShadowUpdate()).toBe(false);
-  });
-});
-
-describe("material fidelity rebuild", () => {
-  const VIEW: TabCameraView = { position: [1, 2, 3], target: [0, 1, 0], fov: 40 };
-
-  afterEach(() => {
-    tabsState.readCamera = () => null;
-    tabsState.applyCamera = () => {};
-  });
-
-  it("keeps the composed view across the rebuild", async () => {
-    // A fidelity switch is an edit, not an open: reframing throws away the
-    // view the user was composing.
-    const applyCamera = vi.fn();
-    tabsState.readCamera = vi.fn(() => VIEW);
-    tabsState.applyCamera = applyCamera;
-    const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(new THREE.Group());
-    const kit = integrateKit();
-    kit.loadedGroup = new THREE.Group();
-
-    reloadMaterialsForFidelity(kit);
-
-    await vi.waitFor(() => expect(applyCamera).toHaveBeenCalledWith(VIEW));
-    spy.mockRestore();
-  });
-
-  it("does not put the old view over a scene that did not rebuild", async () => {
-    const applyCamera = vi.fn();
-    tabsState.readCamera = vi.fn(() => VIEW);
-    tabsState.applyCamera = applyCamera;
-    const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(null);
-    const kit = integrateKit();
-    kit.loadedGroup = new THREE.Group();
-
-    reloadMaterialsForFidelity(kit);
-    await vi.waitFor(() => expect(loadOrchestrator.loadingProgress).toBeNull());
-
-    expect(spy).toHaveBeenCalled();
-    expect(applyCamera).not.toHaveBeenCalled();
-    spy.mockRestore();
-  });
-
-  it("leaves a pinned view to the rebuild that restores it", async () => {
-    const applyCamera = vi.fn();
-    tabsState.readCamera = vi.fn(() => VIEW);
-    tabsState.applyCamera = applyCamera;
-    const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(new THREE.Group());
-    const kit = integrateKit();
-    kit.loadedGroup = new THREE.Group();
-    kit.pinnedCamera = { position: new THREE.Vector3(9, 8, 7), target: new THREE.Vector3(0, 0, 0) };
-
-    reloadMaterialsForFidelity(kit);
-
-    await vi.waitFor(() => expect(kit.camera.position.x).toBe(9));
-    expect(applyCamera).not.toHaveBeenCalled();
-    spy.mockRestore();
-  });
-
-  it("rebuilds the scene so the new setting is resolved", async () => {
-    let seen: unknown = null;
-    const spy = vi.spyOn(renderState, "loadRenderScene").mockImplementation(async () => {
-      seen = { ...loadOrchestrator.loadingProgress };
-      return null;
-    });
-    const kit = integrateKit();
-    kit.loadedGroup = new THREE.Group();
-
-    reloadMaterialsForFidelity(kit);
-    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
-
-    // The user sees why the viewport is empty while the materials resolve.
-    expect(seen).toEqual({ stage: "Rebuilding Materials", percent: 0 });
-    // A switch is not a load: the progress bar must not outlive the rebuild.
-    await vi.waitFor(() => expect(loadOrchestrator.loadingProgress).toBeNull());
-    expect(kit.loadedGroup).toBeNull();
-    spy.mockRestore();
-  });
-
-  it("rebuilds once when a flip lands while a load is in flight", async () => {
-    // The load may have resolved its materials before the flip, so the switch
-    // must land after it: exactly one rebuild, and not one racing the load.
-    const loaded = Promise.withResolvers<THREE.Group>();
-    const spy = vi.spyOn(renderState, "loadRenderScene").mockReturnValue(loaded.promise);
-    const kit = integrateKit();
-
-    const loading = loadRustScene(kit);
-    expect(spy).toHaveBeenCalledTimes(1);
-    renderState.status = "loading";
-    reloadMaterialsForFidelity(kit);
-    expect(spy).toHaveBeenCalledTimes(1);
-
-    renderState.status = "ready";
-    loaded.resolve(new THREE.Group());
-    await loading;
-
-    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
-    // The deferred rebuild is the only one: no third build follows it.
-    await vi.waitFor(() => expect(loadOrchestrator.loadingProgress).toBeNull());
-    expect(spy).toHaveBeenCalledTimes(2);
-    spy.mockRestore();
-  });
-
-  it("does nothing while a load is in flight, and nothing without a scene", () => {
-    const spy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(null);
-    const kit = integrateKit();
-
-    // No scene: nothing to resolve again.
-    reloadMaterialsForFidelity(kit);
-    expect(spy).not.toHaveBeenCalled();
-
-    // A load in flight resolves the materials anyway: a second build races it.
-    kit.loadedGroup = new THREE.Group();
-    renderState.status = "loading";
-    reloadMaterialsForFidelity(kit);
-    expect(spy).not.toHaveBeenCalled();
-    spy.mockRestore();
   });
 });
 

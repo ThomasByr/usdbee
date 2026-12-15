@@ -65,7 +65,6 @@ const BASE = {
   lightElevation: 45,
   lightingSource: "auto",
   sceneLightScale: 1,
-  materialFidelity: "auto",
   saveGraphicsPreferences: () => {},
 };
 
@@ -152,47 +151,6 @@ describe("RenderingTab camera picker", () => {
 
     expect([...select.options].map((option) => option.value)).toEqual(["free"]);
     expect(document.body.textContent).toContain("This stage has no cameras.");
-  });
-});
-
-// The fidelity row is found by its label, so the row order stays free.
-function fidelitySelect(): HTMLSelectElement {
-  const label = [...document.querySelectorAll("label")].find((entry) =>
-    entry.textContent?.includes("Material Fidelity"),
-  );
-  const select = label?.querySelector("select");
-  if (!select) throw new Error("no material fidelity select rendered");
-  return select;
-}
-
-describe("RenderingTab material fidelity", () => {
-  it("rendering_tab_shows_the_fidelity_options", () => {
-    render({ materialFidelity: "auto" });
-    const select = fidelitySelect();
-
-    expect([...select.options].map((option) => option.value)).toEqual(["auto", "channels", "generated"]);
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      "Auto (channels, generated when needed)",
-      "Channels only",
-      "Generated shaders",
-    ]);
-  });
-
-  it("says a cold generated load is slower, without promising otherwise", () => {
-    render({ materialFidelity: "auto" });
-
-    // The markup wraps; the sentence is the unit under test.
-    const text = (document.body.textContent ?? "").replace(/\s+/g, " ");
-    expect(text).toContain("expect a slower first load");
-  });
-
-  it("saves the chosen mode as a graphics preference", async () => {
-    const saveGraphicsPreferences = vi.fn();
-    render({ materialFidelity: "auto", saveGraphicsPreferences });
-
-    await choose(fidelitySelect(), "channels");
-
-    expect(saveGraphicsPreferences).toHaveBeenCalledTimes(1);
   });
 });
 

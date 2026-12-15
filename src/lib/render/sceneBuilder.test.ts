@@ -16,8 +16,6 @@ import {
 } from "./sceneBuilder";
 import * as materialConverter from "./materialConverter";
 import { applyMtlxResolution } from "../materialx/resolve";
-import { buildMtlxShaderMaterial, PLACEHOLDER } from "../materialx/shaderMaterial";
-import { notificationStore } from "../notifications/notificationStore.svelte";
 import type { MaterialInfo, PreviewSurface, RenderNode } from "../stage/types";
 
 const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
@@ -25,22 +23,6 @@ const KING = readFileSync(
   fileURLToPath(new URL("../materialx/fixtures/King_mat.mtlx", import.meta.url)),
   "utf8",
 );
-
-// The generated vertex source, narrowed to the parts the builder bridges.
-const GENERATED_VERTEX = `precision highp float;
-in vec3 i_position;
-in vec2 i_texcoord_0;
-out vec2 texcoord_0;
-void main() {
-    texcoord_0 = i_texcoord_0;
-}
-`;
-const GENERATED_FRAGMENT = `precision highp float;
-layout(location = 0) out vec4 outColor;
-void main() {
-    outColor = vec4(1.0);
-}
-`;
 
 // A valid packed geometry payload for one triangle (layout: geometryDecoder).
 // `y` parameterizes the third vertex's height so tests can tell payloads apart.
@@ -721,7 +703,6 @@ describe("buildScene", () => {
       resolved: infos.map((info) => ({ ...info, surface: greenSurface() })),
       ignored: [{ material: "M_King_B", ignored: ["subsurface"] }],
       failed: [],
-      downgraded: [],
     }));
     const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
 
@@ -762,7 +743,6 @@ describe("buildScene", () => {
       resolved: infos.map((info) => ({ ...info, surface: greenSurface() })),
       ignored: [],
       failed: [],
-      downgraded: [],
     }));
     const group = await buildScene(manifest, {
       ...fetchers(),
@@ -838,7 +818,6 @@ describe("buildScene", () => {
       resolved: infos,
       ignored: [],
       failed: [],
-      downgraded: [],
     }));
     await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
 
@@ -846,49 +825,7 @@ describe("buildScene", () => {
     expect(resolveMtlx).not.toHaveBeenCalled();
   });
 
-  it("uses_a_generated_shader_material_when_the_resolution_answers_one", async () => {
-    const manifest = [
-      node({
-        path: "/World",
-        children: [
-          node({
-            path: "/World/King",
-            name: "King",
-            type_name: "Mesh",
-            has_geometry: true,
-            material: "/World/Looks/King",
-          }),
-        ],
-      }),
-    ];
-    const getMaterialBatch = vi.fn(async () => [mtlxInfo("M_King_B")]);
-    // The resolver owns the document and the generator: it answers the ESSL
-    // beside the info when the channel path cannot draw the material.
-    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
-      resolved: infos.map((info) => ({
-        ...info,
-        mtlx_shader: { vertex: GENERATED_VERTEX, fragment: GENERATED_FRAGMENT },
-        mtlx_uniforms: { base: 1 },
-      })),
-      ignored: [],
-      failed: [],
-      downgraded: [],
-    }));
-    const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
-
-    const mesh = group.getObjectByName("/World/King")!.children[0] as THREE.Mesh;
-    const material = mesh.material as THREE.RawShaderMaterial;
-    expect(material).toBeInstanceOf(THREE.RawShaderMaterial);
-    expect(material.glslVersion).toBe(THREE.GLSL3);
-    expect(material.vertexShader).toContain("1.0 - uv.y");
-    // The document's uniform values reach the material that draws them.
-    expect(material.uniforms.base?.value).toBe(1);
-    disposeScene(group);
-  });
-
-  it("auto_mode_still_uses_channels_for_the_chess_document", async () => {
-    // The real resolver and classifier, not a mock: the chess document maps
-    // onto the four channels, so auto fidelity must not escalate it.
+  it("maps_the_chess_document_onto_channels", async () => {
     const manifest = [
       node({
         path: "/World",
@@ -911,74 +848,6 @@ describe("buildScene", () => {
     const mesh = group.getObjectByName("/World/King")!.children[0] as THREE.Mesh;
     expect(mesh.material).toBeInstanceOf(THREE.MeshPhysicalMaterial);
     disposeScene(group);
-  });
-
-  it("keeps_channels_for_an_instanced_prim_a_generated_shader_cannot_draw", async () => {
-    // The raw shader has no instanceMatrix path: drawn there, every copy would
-    // sit on the prototype's transform. The approximation is drawn instead, and
-    // the notice says why.
-    notificationStore.clearAll();
-    const manifest = [
-      node({
-        path: "/World/Instancer",
-        name: "Instancer",
-        type_name: "PointInstancer",
-        children: [
-          node({
-            path: "/World/Instancer/__proto_0",
-            name: "__proto_0",
-            type_name: "Mesh",
-            has_geometry: true,
-            material: "/World/Looks/King",
-            instances: [IDENTITY, IDENTITY],
-          }),
-        ],
-      }),
-    ];
-    const getMaterialBatch = vi.fn(async () => [mtlxInfo("M_King_B")]);
-    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
-      resolved: infos.map((info) => ({
-        ...info,
-        mtlx_shader: { vertex: GENERATED_VERTEX, fragment: GENERATED_FRAGMENT },
-      })),
-      ignored: [],
-      failed: [],
-      downgraded: [],
-    }));
-    const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
-
-    const instanced = group.getObjectByName("/World/Instancer/__proto_0")!.children[0] as THREE.InstancedMesh;
-    expect(instanced.isInstancedMesh).toBe(true);
-    expect(instanced.material).toBeInstanceOf(THREE.MeshPhysicalMaterial);
-    expect(notificationStore.history.map((notice) => notice.text)).toContain(
-      "MaterialX material Mat drawn as channels: an instanced prim cannot use a generated shader",
-    );
-    disposeScene(group);
-  });
-
-  it("disposes_a_generated_material's_images_but_not_the_shared_placeholder", async () => {
-    const image = new THREE.Texture();
-    const material = buildMtlxShaderMaterial(
-      { vertex: GENERATED_VERTEX, fragment: GENERATED_FRAGMENT },
-      { mtlximage1_file: "/assets/king/base.png" },
-      async () => image,
-    );
-    // The decode lands on a promise chain; one macrotask flushes it.
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    expect(material.uniforms.mtlximage1_file?.value).toBe(image);
-    const imageDispose = vi.spyOn(image, "dispose");
-    const placeholderDispose = vi.spyOn(PLACEHOLDER, "dispose");
-    const group = new THREE.Group();
-    group.add(new THREE.Mesh(new THREE.BufferGeometry(), material));
-
-    disposeScene(group);
-
-    // A uniform-valued texture is not an own property of the material, and the
-    // 1x1 placeholder is shared by every generated material.
-    expect(imageDispose).toHaveBeenCalled();
-    expect(placeholderDispose).not.toHaveBeenCalled();
-    imageDispose.mockRestore();
-    placeholderDispose.mockRestore();
   });
 
   it("skips the material lookup entirely for unbound prims", async () => {

@@ -17,7 +17,6 @@
     loadRustScene,
     installPlaybackDriver,
     refreshSceneAfterEdit,
-    reloadMaterialsForFidelity,
     resetLoadedScene,
     sceneLightsActive,
     syncGraphicsSettings,
@@ -134,19 +133,6 @@
       clearSceneLights(viewer);
       syncLightRig(viewer, lightAzimuth, lightElevation);
     }
-  });
-
-  // The fidelity in force for the loaded scene: an effect sees only the new
-  // value, so the last applied one is kept to tell a change from a rerun.
-  let appliedFidelity = viewerSettings.materialFidelity;
-
-  $effect(() => {
-    // The fidelity setting picks the material builder, so a change is not a
-    // renderer flag: the scene is rebuilt and every material resolved again.
-    const fidelity = viewerSettings.materialFidelity;
-    if (fidelity === appliedFidelity) return;
-    appliedFidelity = fidelity;
-    reloadMaterialsForFidelity(viewer);
   });
 
   $effect(() => {

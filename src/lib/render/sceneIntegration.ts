@@ -18,14 +18,12 @@ import {
   poseBufferAnchoredAt,
 } from "$lib/render/posePrefetch";
 import { disposeScene } from "$lib/render/sceneBuilder";
-import { setMtlxAmbientFill, setMtlxLightRig, type MtlxRigLight } from "$lib/render/lightUniforms";
 import { clearTextureCache } from "$lib/render/textureCache";
 import { isExrPath } from "$lib/render/textureLoaders";
 import { upAxisRotation } from "$lib/stage/upAxis";
 import * as frameDiag from "$lib/perf/frameDiag";
 import { requestShadowUpdate } from "$lib/three/shadowMapUpdate";
 import { viewerSettings } from "$lib/state/viewerSettings.svelte";
-import { tabsState } from "$lib/state/tabsState.svelte";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
 import type { LightInfo } from "$lib/stage/types";
 import { convertFileSrc } from "@tauri-apps/api/core";
@@ -208,8 +206,6 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
 
 export async function loadRustScene(viewer: RendererKit) {
   if (!viewer.scene) return;
-  // A flip from before this load is answered by the load's own resolution.
-  fidelityRebuildPending = false;
   resetLoadedScene(viewer);
   viewer.animationProgress = 0;
   // The backend stream ends at 45 %: the upper half is this build.
@@ -227,13 +223,6 @@ export async function loadRustScene(viewer: RendererKit) {
     }
   } finally {
     loadOrchestrator.loadingProgress = null;
-  }
-  // The load resolved its materials with the fidelity it read at the time: a
-  // flip made during it lands now, once, or the switch would do nothing until
-  // the next edit.
-  if (fidelityRebuildPending) {
-    fidelityRebuildPending = false;
-    reloadMaterialsForFidelity(viewer);
   }
 }
 
@@ -256,46 +245,6 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
   if (!group) return false;
   integrateScene(viewer, group);
   return true;
-}
-
-// A fidelity flip that lands while a load is in flight waits for it:
-// loadRustScene applies it when the load completes.
-let fidelityRebuildPending = false;
-
-// A fidelity change picks a different material builder, so the whole scene is
-// built again through the edit-refresh path: it re-reads the manifest and
-// resolves every material again. The generated sources stay in the resolver's
-// cache, so only the channel build is paid twice. The rebuild keeps the view
-// the user had: a material setting is an edit, not an open, so the automatic
-// framing would throw away the shot they were composing.
-export function reloadMaterialsForFidelity(viewer: RendererKit): void {
-  // A load in flight resolves the materials after this point anyway: a second
-  // build here would only race it for the load generation, so the flip is
-  // remembered and rebuilt once the load lands.
-  if (renderState.status === "loading") {
-    fidelityRebuildPending = true;
-    return;
-  }
-  if (!viewer.loadedGroup) return;
-  // A pinned view (dev bridge) and a look-through USD camera own the camera
-  // themselves; restoring a captured view over them would fight that owner.
-  const view = viewer.pinnedCamera || viewer.activeCameraIndex >= 0 ? null : tabsState.readCamera();
-  // Nothing in this path reports progress of its own, so the bar names the
-  // wait: the viewport is empty until the new build lands.
-  loadOrchestrator.loadingProgress = { stage: "Rebuilding Materials", percent: 0 };
-  void refreshSceneAfterEdit(viewer, [])
-    .then((rebuilt) => {
-      // A failed rebuild leaves the viewport empty: the old view must not land
-      // on a scene that never came back.
-      if (rebuilt && view) tabsState.applyCamera(view);
-    })
-    .catch((error: unknown) => console.warn("usdbee: material rebuild failed:", error))
-    .finally(() => {
-      // A stage load may have replaced the bar with its own in the meantime.
-      if (loadOrchestrator.loadingProgress?.stage === "Rebuilding Materials") {
-        loadOrchestrator.loadingProgress = null;
-      }
-    });
 }
 
 export function installPlaybackDriver(viewer: RendererKit) {
@@ -545,26 +494,7 @@ export function syncLightRig(viewer: RendererKit, lightAzimuth: number, lightEle
     viewer.dirLight.position.copy(viewer.sceneCenter).add(new THREE.Vector3(x, y, z));
     viewer.dirLight.target.position.copy(viewer.sceneCenter);
     viewer.dirLight.target.updateMatrixWorld();
-    setMtlxLightRig([rigLight(viewer.dirLight)]);
   }
-  // The generated path cannot see an AmbientLight: its fill is the environment
-  // block, so the same setting drives both.
-  setMtlxAmbientFill(viewerSettings.ambientIntensity);
-}
-
-// The rig as a generated shader sees it: one directional light travelling from
-// the light toward its target. The ambient fill is not a light here: it goes to
-// the environment block (setMtlxAmbientFill).
-function rigLight(light: THREE.DirectionalLight): MtlxRigLight {
-  const direction = light.target.position.clone().sub(light.position);
-  return {
-    kind: "directional",
-    color: light.color,
-    intensity: light.intensity,
-    // A light sitting on its own target has no direction: aim it at the scene,
-    // as the fallback anchor does.
-    direction: direction.lengthSq() > 0 ? direction.normalize() : new THREE.Vector3(0, -1, 0),
-  };
 }
 
 // ---- F4: stage lights ---------------------------------------------------

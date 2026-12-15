@@ -35,20 +35,3 @@ describe("graphics preferences", () => {
     viewerSettings.shadowsEnabled = true;
   });
 });
-
-describe("material fidelity", () => {
-  it("material_fidelity_defaults_to_auto", () => {
-    expect(viewerSettings.materialFidelity).toBe("auto");
-  });
-
-  it("material_fidelity_round_trips_through_preferences", () => {
-    viewerSettings.materialFidelity = "generated";
-    saveGraphicsPreferences();
-
-    viewerSettings.materialFidelity = "auto";
-    loadGraphicsPreferences();
-
-    expect(viewerSettings.materialFidelity).toBe("generated");
-    viewerSettings.materialFidelity = "auto";
-  });
-});

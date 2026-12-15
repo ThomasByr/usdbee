@@ -204,8 +204,6 @@ function imageColorSpace(node: MtlxNode, file: MtlxPort | null): MtlxImageInput[
 }
 
 // path.join equivalent for Windows and POSIX spellings; there is no fs here.
-// Exported for the generated-shader path, which gets the same document-relative
-// image paths from the generator.
 export function joinPath(baseDir: string, filePath: string): string {
   const separator = baseDir.includes("\\") ? "\\" : "/";
   const base = baseDir.replace(/[\\/]+$/, "");

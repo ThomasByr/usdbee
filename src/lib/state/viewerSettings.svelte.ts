@@ -1,5 +1,3 @@
-import type { MaterialFidelity } from "../materialx/classify";
-
 export const viewerSettings = $state({
   maxFps: 60, // 0 = Uncapped
   toneExposure: 0.4,
@@ -17,9 +15,6 @@ export const viewerSettings = $state({
   // the stage authors no light); "studio" always keeps the rig.
   lightingSource: "auto" as "auto" | "scene" | "studio",
   sceneLightScale: 1.0,
-  // Which material builder a MaterialX document gets: "auto" escalates a
-  // document the channels cannot draw, the other two force one path.
-  materialFidelity: "auto" as MaterialFidelity,
 });
 
 export function saveGraphicsPreferences() {
@@ -35,7 +30,6 @@ export function saveGraphicsPreferences() {
       toneMapping: viewerSettings.toneMapping,
       lightingSource: viewerSettings.lightingSource,
       sceneLightScale: viewerSettings.sceneLightScale,
-      materialFidelity: viewerSettings.materialFidelity,
     }),
   );
 }
@@ -54,7 +48,6 @@ export function loadGraphicsPreferences() {
       if (parsed.toneMapping !== undefined) viewerSettings.toneMapping = parsed.toneMapping;
       if (parsed.lightingSource !== undefined) viewerSettings.lightingSource = parsed.lightingSource;
       if (parsed.sceneLightScale !== undefined) viewerSettings.sceneLightScale = parsed.sceneLightScale;
-      if (parsed.materialFidelity !== undefined) viewerSettings.materialFidelity = parsed.materialFidelity;
     } catch (e) {
       console.warn("Failed to load graphics preferences", e);
     }

@@ -27,17 +27,6 @@ export function formatMtlxFailureNotice(failed: string[]): string | null {
   return `${documents.length} MaterialX ${noun} could not be read: ${summarize(documents)}`;
 }
 
-// A material the classifier sent to the generator, kept on the channel path
-// because a declared uniform had no value: the line names the material and the
-// missing uniform, so the document can be fixed instead of guessed at.
-export function formatMtlxDowngradeNotice(entries: { material: string; reason: string }[]): string | null {
-  const materials = [...new Set(entries.map((entry) => entry.material))].sort();
-  const reasons = [...new Set(entries.map((entry) => entry.reason))].sort();
-  if (materials.length === 0) return null;
-  const noun = materials.length === 1 ? "material" : "materials";
-  return `${materials.length} MaterialX ${noun} kept on the channel approximation (${summarize(reasons)}): ${summarize(materials)}`;
-}
-
 function summarize(names: string[]): string {
   const listed = names.slice(0, MAX_LISTED).join(", ");
   return names.length > MAX_LISTED ? `${listed}, …` : listed;

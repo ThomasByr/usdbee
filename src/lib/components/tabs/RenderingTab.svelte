@@ -26,7 +26,6 @@
     lightElevation = $bindable(),
     lightingSource = $bindable(),
     sceneLightScale = $bindable(),
-    materialFidelity = $bindable(),
     cameras = [],
     activeCameraPath = null,
     pickCamera = async (_path: string | null) => {},
@@ -260,18 +259,6 @@
         <option value={16}>16x (Max Quality)</option>
       </select>
     </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Material Fidelity
-      <select bind:value={materialFidelity} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value="auto">Auto (channels, generated when needed)</option>
-        <option value="channels">Channels only</option>
-        <option value="generated">Generated shaders</option>
-      </select>
-    </label>
-    <p style="margin:0; font-size:11px; color:var(--text-muted);">
-      Generated shaders compile the first time a stage's MaterialX materials are drawn: expect a slower first
-      load than the channels.
-    </p>
     <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Tone Mapping Algorithm
       <select bind:value={toneMapping} onchange={saveGraphicsPreferences} class="dropdown">
