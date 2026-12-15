@@ -811,6 +811,15 @@ mod tests {
     }
 
     #[test]
+    fn embedded_mtlx_srgb_image_reads_prim_metadata_color_space() {
+        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/Looks/MetadataTaggedMaterial");
+
+        assert_eq!(embedded.images.len(), 1);
+        assert_eq!(embedded.images[0].color_space, "sRGB");
+    }
+
+    #[test]
     fn embedded_mtlx_direct_child_reports_constants() {
         let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
         let embedded = embedded_material(&stage, "/World/Looks/DirectMaterial");

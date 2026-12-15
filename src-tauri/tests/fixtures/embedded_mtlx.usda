@@ -100,6 +100,27 @@ def Xform "World"
             }
         }
 
+        def Material "MetadataTaggedMaterial"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/MetadataTaggedMaterial/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color.connect = </World/Looks/MetadataTaggedMaterial/Image.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Image" (
+                colorSpace = "srgb_texture"
+            )
+            {
+                uniform token info:id = "ND_image_color3"
+                asset inputs:file = @./checker.png@
+                color3f outputs:out
+            }
+        }
+
         def Material "UnknownMaterial"
         {
             token outputs:mtlx:surface.connect = </World/Looks/UnknownMaterial/Surface.outputs:out>

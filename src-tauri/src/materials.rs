@@ -296,7 +296,17 @@ fn serialize_material(
         displacement: displacement(material)?,
         has_volume: material.volume_source(&[]).map_err(err)?.is_some(),
         mtlx_source: None,
-        embedded_mtlx: mtlx::embedded_from_material(material)?,
+        embedded_mtlx: match mtlx::embedded_from_material(material) {
+            Ok(embedded) => embedded,
+            Err(error) => {
+                eprintln!(
+                    "usdbee: failed to read embedded MaterialX for {}: {}",
+                    material.prim().path(),
+                    error
+                );
+                None
+            }
+        },
     })
 }
 
