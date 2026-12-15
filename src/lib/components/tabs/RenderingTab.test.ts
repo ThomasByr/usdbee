@@ -65,6 +65,9 @@ const BASE = {
   lightElevation: 45,
   lightingSource: "auto",
   sceneLightScale: 1,
+  transmissionMode: "screen-space",
+  transmissionQuality: 1,
+  normalMapStrength: 1,
   saveGraphicsPreferences: () => {},
 };
 
@@ -151,6 +154,60 @@ describe("RenderingTab camera picker", () => {
 
     expect([...select.options].map((option) => option.value)).toEqual(["free"]);
     expect(document.body.textContent).toContain("This stage has no cameras.");
+  });
+});
+
+function materialGroup(): HTMLElement {
+  const groups = [...document.querySelectorAll(".settings-group")] as HTMLElement[];
+  const found = groups.find((group) => group.querySelector("h3")?.textContent?.trim() === "Materials");
+  if (found === undefined) throw new Error("no Materials group rendered");
+  return found;
+}
+
+describe("RenderingTab material settings", () => {
+  it("offers screen-space and opaque transmission, defaulting to screen-space", () => {
+    render({});
+    const select = materialGroup().querySelector("select") as HTMLSelectElement;
+
+    expect([...select.options].map((option) => option.value)).toEqual(["screen-space", "opaque"]);
+    expect(select.value).toBe("screen-space");
+  });
+
+  it("saves the preferences when the glass mode or a slider changes", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save });
+    const select = materialGroup().querySelector("select") as HTMLSelectElement;
+
+    await choose(select, "opaque");
+    expect(save).toHaveBeenCalledTimes(1);
+
+    const sliders = [...materialGroup().querySelectorAll("input[type='range']")] as HTMLInputElement[];
+    expect(sliders).toHaveLength(2);
+    expect(sliders[0]!.min).toBe("0.25");
+    expect(sliders[0]!.max).toBe("1");
+    expect(sliders[0]!.value).toBe("1");
+    expect(sliders[1]!.min).toBe("0");
+    expect(sliders[1]!.max).toBe("2");
+    expect(sliders[1]!.value).toBe("1");
+
+    sliders[0]!.value = "0.5";
+    sliders[0]!.dispatchEvent(new Event("input", { bubbles: true }));
+    sliders[0]!.dispatchEvent(new Event("change", { bubbles: true }));
+    sliders[1]!.value = "1.5";
+    sliders[1]!.dispatchEvent(new Event("input", { bubbles: true }));
+    sliders[1]!.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(document.body.textContent).toContain("Transmission Quality: 50%");
+    expect(document.body.textContent).toContain("Normal Map Strength: 1.5");
+  });
+
+  it("shows the opaque mode when that is the bound value", async () => {
+    render({ transmissionMode: "opaque" });
+    await tick();
+    const select = materialGroup().querySelector("select") as HTMLSelectElement;
+
+    expect(select.value).toBe("opaque");
   });
 });
 

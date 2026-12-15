@@ -1019,6 +1019,46 @@ describe("syncGraphicsSettings shadow triggers", () => {
     expect(consumeShadowUpdate()).toBe(true);
   });
 
+  it("applies material settings live to every mesh material", () => {
+    const kit = graphicsKit();
+    const scene = new THREE.Scene();
+    kit.scene = scene;
+    const glass = new THREE.MeshPhysicalMaterial({ transmission: 1 });
+    glass.userData.authoredTransmission = 1;
+    const textured = new THREE.MeshPhysicalMaterial();
+    textured.normalMap = new THREE.Texture();
+    const plain = new THREE.MeshPhysicalMaterial();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(), [glass, textured]);
+    scene.add(mesh, new THREE.Mesh(new THREE.BoxGeometry(), plain));
+
+    const previous = {
+      mode: viewerSettings.transmissionMode,
+      quality: viewerSettings.transmissionQuality,
+      strength: viewerSettings.normalMapStrength,
+    };
+    try {
+      viewerSettings.transmissionMode = "opaque";
+      viewerSettings.transmissionQuality = 0.5;
+      viewerSettings.normalMapStrength = 1.5;
+      syncGraphicsSettings(kit);
+
+      expect(glass.transmission).toBe(0);
+      expect(kit.renderer.transmissionResolutionScale).toBe(0.5);
+      expect(textured.normalScale.x).toBe(1.5);
+      expect(textured.normalScale.y).toBe(1.5);
+      expect(plain.normalScale.x).toBe(1);
+
+      viewerSettings.transmissionMode = "screen-space";
+      syncGraphicsSettings(kit);
+
+      expect(glass.transmission).toBe(1);
+    } finally {
+      viewerSettings.transmissionMode = previous.mode;
+      viewerSettings.transmissionQuality = previous.quality;
+      viewerSettings.normalMapStrength = previous.strength;
+    }
+  });
+
   it("leaves the map alone when neither shadow setting changed", () => {
     const kit = graphicsKit();
     kit.renderer.shadowMap.type = THREE.VSMShadowMap;

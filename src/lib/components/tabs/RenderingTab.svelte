@@ -26,6 +26,9 @@
     lightElevation = $bindable(),
     lightingSource = $bindable(),
     sceneLightScale = $bindable(),
+    transmissionMode = $bindable(),
+    transmissionQuality = $bindable(),
+    normalMapStrength = $bindable(),
     cameras = [],
     activeCameraPath = null,
     pickCamera = async (_path: string | null) => {},
@@ -277,6 +280,41 @@
         max="3.0"
         step="0.1"
         bind:value={envMapIntensity}
+        onchange={saveGraphicsPreferences}
+      />
+    </label>
+  </div>
+
+  <div class="settings-group">
+    <h3>Materials</h3>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Glass Materials
+      <select bind:value={transmissionMode} onchange={saveGraphicsPreferences} class="dropdown">
+        <option value="screen-space">Screen-space (default)</option>
+        <option value="opaque">Opaque</option>
+      </select>
+    </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Transmission Quality: {Math.round(transmissionQuality * 100)}%
+      <input
+        type="range"
+        class="slider"
+        min="0.25"
+        max="1"
+        step="0.05"
+        bind:value={transmissionQuality}
+        onchange={saveGraphicsPreferences}
+      />
+    </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Normal Map Strength: {normalMapStrength.toFixed(1)}
+      <input
+        type="range"
+        class="slider"
+        min="0"
+        max="2"
+        step="0.1"
+        bind:value={normalMapStrength}
         onchange={saveGraphicsPreferences}
       />
     </label>

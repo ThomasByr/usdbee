@@ -652,6 +652,9 @@
             bind:lightElevation
             bind:lightingSource={viewerSettings.lightingSource}
             bind:sceneLightScale={viewerSettings.sceneLightScale}
+            bind:transmissionMode={viewerSettings.transmissionMode}
+            bind:transmissionQuality={viewerSettings.transmissionQuality}
+            bind:normalMapStrength={viewerSettings.normalMapStrength}
             cameras={viewer.stageCameras}
             activeCameraPath={viewer.pinnedCamera ? viewer.pinnedCameraPath : null}
             pickCamera={pickRenderingCamera}

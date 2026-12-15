@@ -15,6 +15,9 @@ export const viewerSettings = $state({
   // the stage authors no light); "studio" always keeps the rig.
   lightingSource: "auto" as "auto" | "scene" | "studio",
   sceneLightScale: 1.0,
+  transmissionMode: "screen-space" as "screen-space" | "opaque",
+  transmissionQuality: 1.0,
+  normalMapStrength: 1.0,
 });
 
 export function saveGraphicsPreferences() {
@@ -30,6 +33,9 @@ export function saveGraphicsPreferences() {
       toneMapping: viewerSettings.toneMapping,
       lightingSource: viewerSettings.lightingSource,
       sceneLightScale: viewerSettings.sceneLightScale,
+      transmissionMode: viewerSettings.transmissionMode,
+      transmissionQuality: viewerSettings.transmissionQuality,
+      normalMapStrength: viewerSettings.normalMapStrength,
     }),
   );
 }
@@ -48,6 +54,10 @@ export function loadGraphicsPreferences() {
       if (parsed.toneMapping !== undefined) viewerSettings.toneMapping = parsed.toneMapping;
       if (parsed.lightingSource !== undefined) viewerSettings.lightingSource = parsed.lightingSource;
       if (parsed.sceneLightScale !== undefined) viewerSettings.sceneLightScale = parsed.sceneLightScale;
+      if (parsed.transmissionMode !== undefined) viewerSettings.transmissionMode = parsed.transmissionMode;
+      if (parsed.transmissionQuality !== undefined)
+        viewerSettings.transmissionQuality = parsed.transmissionQuality;
+      if (parsed.normalMapStrength !== undefined) viewerSettings.normalMapStrength = parsed.normalMapStrength;
     } catch (e) {
       console.warn("Failed to load graphics preferences", e);
     }

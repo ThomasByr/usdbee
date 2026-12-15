@@ -380,10 +380,13 @@ export function syncGraphicsSettings(viewer: RendererKit) {
   const tMapping = viewerSettings.toneMapping;
   const aniso = viewerSettings.anisotropy;
   const eIntensity = viewerSettings.envMapIntensity;
+  const transmissionMode = viewerSettings.transmissionMode;
+  const normalStrength = viewerSettings.normalMapStrength;
   const _groupTrigger = viewer.loadedGroup;
 
   if (viewer.renderer) {
     viewer.renderer.setPixelRatio(window.devicePixelRatio * scale);
+    viewer.renderer.transmissionResolutionScale = viewerSettings.transmissionQuality;
 
     let needsMaterialUpdate = false;
 
@@ -424,6 +427,17 @@ export function syncGraphicsSettings(viewer: RendererKit) {
             let localMaterialUpdate = false;
             if (m.envMapIntensity !== eIntensity) {
               m.envMapIntensity = eIntensity;
+              localMaterialUpdate = true;
+            }
+            if (typeof m.userData?.authoredTransmission === "number") {
+              const transmission = transmissionMode === "opaque" ? 0 : m.userData.authoredTransmission;
+              if (m.transmission !== transmission) {
+                m.transmission = transmission;
+                localMaterialUpdate = true;
+              }
+            }
+            if (m.normalMap && m.normalScale && m.normalScale.x !== normalStrength) {
+              m.normalScale.set(normalStrength, normalStrength);
               localMaterialUpdate = true;
             }
             const textureKeys = [
