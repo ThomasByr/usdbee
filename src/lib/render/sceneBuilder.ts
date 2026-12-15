@@ -39,10 +39,11 @@ export interface SceneFetchers {
   // builder then falls back to getMaterial, which stays the single-binding
   // refetch path.
   getMaterialBatch?: (paths: string[]) => Promise<(MaterialInfo | null)[]>;
-  // MaterialX resolution (materialx/resolve.ts), run on the bindings whose
-  // `mtlx_source` points into a document: one batched call after the prefill,
-  // one per-binding call on the fallback path below. Absent in tests that do
-  // not exercise MTLX, which then keep the backend's gray materials.
+  // MaterialX resolution (materialx/resolve.ts), run on the bindings that
+  // carry an `mtlx_source` document or an `embedded_mtlx` graph: one batched
+  // call after the prefill, one per-binding call on the fallback path below.
+  // Absent in tests that do not exercise MTLX, which then keep the backend's
+  // gray materials.
   resolveMtlx?: (infos: MaterialInfo[]) => Promise<MtlxResolution>;
   // Playback pose (Task 2 of the pose-latency plan): ONE invoke returns the
   // delta manifest plus its animated-geometry slots, already decoded and
@@ -231,15 +232,19 @@ async function preloadGeometry(
   return prefetched;
 }
 
-// The MaterialX answer for the prefilled bindings that name a document. One
-// call for the whole slice, fail-soft: a throwing resolver leaves the backend's
-// materials in place.
+// The MaterialX answer for the prefilled bindings that carry a document source
+// or an embedded graph. One call for the whole slice, fail-soft: a throwing
+// resolver leaves the backend's materials in place.
 async function resolveMaterials(prefetched: PrefetchedMaterials, fetchers: SceneFetchers): Promise<void> {
   const resolveMtlx = fetchers.resolveMtlx;
   if (!resolveMtlx) return;
-  // A binding with no MaterialX source needs no call and no parse.
+  // A binding with neither a MaterialX source nor an embedded graph needs no
+  // call and no parse. Embedded payloads carry no path, so the resolver's
+  // document prewarm skips them.
   const sourced: [string, MaterialInfo][] = [];
-  for (const [path, info] of prefetched) if (info?.mtlx_source) sourced.push([path, info]);
+  for (const [path, info] of prefetched) {
+    if (info?.mtlx_source || info?.embedded_mtlx) sourced.push([path, info]);
+  }
   if (sourced.length === 0) return;
   try {
     const { resolved } = await resolveMtlx(sourced.map(([, info]) => info));
@@ -337,7 +342,7 @@ async function fetchMaterial(
 // backend's material.
 async function resolveMaterialInfo(info: MaterialInfo, fetchers: SceneFetchers): Promise<ResolvedMaterial> {
   const resolveMtlx = fetchers.resolveMtlx;
-  if (!resolveMtlx || !info.mtlx_source) return info;
+  if (!resolveMtlx || (!info.mtlx_source && !info.embedded_mtlx)) return info;
   try {
     const { resolved } = await resolveMtlx([info]);
     return resolved[0] ?? info;

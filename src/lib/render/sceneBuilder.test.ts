@@ -114,6 +114,23 @@ function mtlxInfo(materialName: string): MaterialInfo {
   };
 }
 
+function embeddedInfo(): MaterialInfo {
+  return {
+    name: "Mat",
+    surface: null,
+    embedded_mtlx: {
+      name: "Mat",
+      surface_type: "standard_surface",
+      constants: { base_color: { value: [0, 1, 0], type: "color3f" } },
+      images: [],
+      normal_maps: [],
+      authored_inputs: ["base_color"],
+      node_types: ["standard_surface"],
+      unresolved: [],
+    },
+  };
+}
+
 function greenSurface(): PreviewSurface {
   return {
     diffuse_color: { type: "color3f", data: [0, 1, 0] },
@@ -812,6 +829,75 @@ describe("buildScene", () => {
     expect(getMaterial).toHaveBeenCalledWith("/World/Looks/King");
     expect(resolveMtlx).toHaveBeenCalledTimes(1);
     const mesh = group.getObjectByName("/World/King")!.children[0] as THREE.Mesh;
+    const material = mesh.material as THREE.MeshPhysicalMaterial;
+    expect(material.color.getHex()).toBe(new THREE.Color(0, 1, 0).getHex());
+    material.dispose();
+    warn.mockRestore();
+  });
+
+  it("preload_resolves_embedded_materialx_without_fetching_a_document", async () => {
+    const manifest = [
+      node({
+        path: "/World",
+        children: [
+          node({
+            path: "/World/Embedded",
+            name: "Embedded",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/World/Looks/Embedded",
+          }),
+        ],
+      }),
+    ];
+    const getMaterialBatch = vi.fn(async () => [embeddedInfo()]);
+    const fetchDocument = vi.fn(async () => KING);
+    const resolveMtlx = (infos: MaterialInfo[]) =>
+      applyMtlxResolution(infos, { fetchDocument, coreUrl: CORE_URL });
+    const group = await buildScene(manifest, { ...fetchers(), getMaterialBatch, resolveMtlx });
+
+    expect(fetchDocument).not.toHaveBeenCalled();
+    const mesh = group.getObjectByName("/World/Embedded")!.children[0] as THREE.Mesh;
+    const material = mesh.material as THREE.MeshPhysicalMaterial;
+    expect(material.color.getHex()).toBe(new THREE.Color(0, 1, 0).getHex());
+    material.dispose();
+  });
+
+  it("fetch_material_resolves_an_embedded_material_the_batch_missed", async () => {
+    const manifest = [
+      node({
+        path: "/World",
+        children: [
+          node({
+            path: "/World/Embedded",
+            name: "Embedded",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: "/World/Looks/Embedded",
+          }),
+        ],
+      }),
+    ];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const getMaterialBatch = vi.fn(async () => {
+      throw new Error("no stage open");
+    });
+    const getMaterial = vi.fn(async () => embeddedInfo());
+    const resolveMtlx = vi.fn(async (infos: MaterialInfo[]) => ({
+      resolved: infos.map((info) => ({ ...info, surface: greenSurface() })),
+      ignored: [],
+      failed: [],
+    }));
+    const group = await buildScene(manifest, {
+      ...fetchers(),
+      getMaterial,
+      getMaterialBatch,
+      resolveMtlx,
+    });
+
+    expect(resolveMtlx).toHaveBeenCalledTimes(1);
+    expect(resolveMtlx.mock.calls[0][0][0].embedded_mtlx?.name).toBe("Mat");
+    const mesh = group.getObjectByName("/World/Embedded")!.children[0] as THREE.Mesh;
     const material = mesh.material as THREE.MeshPhysicalMaterial;
     expect(material.color.getHex()).toBe(new THREE.Color(0, 1, 0).getHex());
     material.dispose();

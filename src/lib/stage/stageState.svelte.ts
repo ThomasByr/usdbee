@@ -260,15 +260,16 @@ export const stageState = $state({
 
   // The prim's bound-material report (get_material_data); null when the
   // command fails. Unbound answers the prim's own name with a null surface; a
-  // binding into a MaterialX document is resolved here, through the same
-  // document cache as the load, so the caller sees what the viewport draws.
+  // binding into a MaterialX document or an embedded MaterialX graph is
+  // resolved here, through the same cache as the load, so the caller sees what
+  // the viewport draws.
   async getMaterialInfo(path: string): Promise<MaterialInfo | null> {
     try {
       const info = await invoke<MaterialInfo>("get_material_data", {
         stageId: this.activeStageId,
         path,
       });
-      if (!info.mtlx_source) return info;
+      if (!info.mtlx_source && !info.embedded_mtlx) return info;
       return await resolveOne(info, mtlxDeps(this.activeStageId)).catch(() => info);
     } catch {
       return null;

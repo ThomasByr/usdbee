@@ -496,6 +496,30 @@ describe("stageState", () => {
     expect(material?.mtlx_source).toEqual(source);
   });
 
+  it("appearance_material_data_resolves_an_embedded_materialx_graph", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    const embedded = {
+      name: "Mat",
+      surface_type: "standard_surface",
+      constants: { base_color: { value: [0, 1, 0], type: "color3f" } },
+      images: [],
+      normal_maps: [],
+      authored_inputs: ["base_color"],
+      node_types: ["standard_surface"],
+      unresolved: [],
+    };
+    mockedInvoke.mockImplementation((async (cmd: string) => {
+      if (cmd === "get_material_data") return { name: "Mat", surface: null, embedded_mtlx: embedded };
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as never);
+
+    const material = await stageState.getMaterialInfo("/B");
+
+    expect(material?.surface?.diffuse_color).toEqual({ type: "color3f", data: [0, 1, 0] });
+    expect(mockedInvoke.mock.calls.map(([cmd]) => cmd)).toEqual(["open_usd_path", "get_material_data"]);
+  });
+
   it("materialx_document_is_requested_with_the_camel_case_payload", async () => {
     mockedInvoke.mockResolvedValueOnce(info);
     await stageState.loadStage("/a.usda");
