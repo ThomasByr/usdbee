@@ -202,10 +202,12 @@ fn err(error: impl std::fmt::Display) -> String {
 /// The composed material target path bound to `prim`: `preview` purpose first,
 /// then `full`, resolving ancestor, collection and direct bindings. A target
 /// counts when it is a composed `Material` prim or names a dangling MaterialX
-/// document; other targets answer `None`.
+/// document; an unacceptable target falls through to the next purpose and an
+/// unacceptable `full` target answers `None`.
 pub(crate) fn bound_material_target(
     stage: &Stage,
     prim: &openusd::usd::Prim,
+    cache: &mut BindingCache,
 ) -> Result<Option<sdf::Path>, String> {
     // Spec R1: the viewport renders the preview purpose, so that query comes
     // first; `full` then rescues a mesh bound only at full purpose.
@@ -216,33 +218,26 @@ pub(crate) fn bound_material_target(
     // `legacy` keeps a binding on a prim that does not apply MaterialBindingAPI
     // counted, as C++ `supportLegacyBindings` does.
     let binding = MaterialBindingAPI::from_prim_unchecked(prim.clone());
-    let mut cache = BindingCache::default();
-    let resolved = match binding
-        .resolve_binding("preview", true, &mut cache)
-        .map_err(err)?
-    {
-        Some(resolved) => Some(resolved),
-        None => binding
-            .resolve_binding("full", true, &mut cache)
-            .map_err(err)?,
-    };
-    let Some(resolved) = resolved else {
-        return Ok(None);
-    };
-    let target = resolved.material_path().clone();
+    for purpose in ["preview", "full"] {
+        let Some(resolved) = binding.resolve_binding(purpose, true, cache).map_err(err)? else {
+            continue;
+        };
+        let target = resolved.material_path().clone();
+        if material_target_is_acceptable(stage, &target)? {
+            return Ok(Some(target));
+        }
+    }
+    Ok(None)
+}
+
+fn material_target_is_acceptable(stage: &Stage, target: &sdf::Path) -> Result<bool, String> {
     let target_prim = stage
         .prim(target.clone())
         .map_err(|error| format!("invalid material path '{}': {}", target, error))?;
     if target_prim.is_valid().map_err(err)? {
-        if Material::from_prim(target_prim).map_err(err)?.is_some() {
-            return Ok(Some(target));
-        }
-        return Ok(None);
+        return Ok(Material::from_prim(target_prim).map_err(err)?.is_some());
     }
-    if mtlx::source_for(stage, target.as_str()).is_some() {
-        return Ok(Some(target));
-    }
-    Ok(None)
+    Ok(mtlx::source_for(stage, target.as_str()).is_some())
 }
 
 /// How many UsdTransform2d hops an `st` chain is followed through.
@@ -251,9 +246,10 @@ const MAX_ST_HOPS: usize = 4;
 /// Serialize the material for `path`. Controller resolution (Task 3): `path`
 /// may be the mesh prim OR the material prim. A Material serializes directly;
 /// any other prim resolves its bound Material (collections, purpose-specific
-/// and ancestor bindings included) and serializes it. An unbound prim (or a
-/// binding with no / non-Material target) answers the prim's own name with
-/// `surface: None`.
+/// and ancestor bindings included) and serializes it. An unbound prim answers
+/// the prim's own name with `surface: None`; a binding whose target is a
+/// dangling `.mtlx` MaterialX document answers the target's name with
+/// `mtlx_source` set and `surface: None`.
 pub fn material_info(stage: &Stage, path: &str) -> Result<MaterialInfo, String> {
     material_info_memoized(stage, path, &mut UdimMemo::new())
 }
@@ -285,7 +281,8 @@ pub fn material_info_memoized(
         return serialize_material(&material, udim_memo);
     }
 
-    let Some(target) = bound_material_target(stage, &prim)? else {
+    let mut bindings = BindingCache::default();
+    let Some(target) = bound_material_target(stage, &prim, &mut bindings)? else {
         return Ok(unbound(prim.path().name().unwrap_or_default(), None));
     };
     let target_prim = stage.prim(target.clone()).map_err(err)?;

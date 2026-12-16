@@ -416,6 +416,18 @@ fn full_purpose_only_binding_resolves() {
 }
 
 #[test]
+fn full_purpose_binding_wins_when_preview_target_is_not_a_material() {
+    let state = spawn_stage_owner();
+    open_via_owner(&state, "materials_full.usda");
+
+    assert_eq!(
+        bound_diffuse(&state, "/Root/Tri_preview_bad"),
+        color(0.1, 0.8, 0.8),
+        "an unacceptable preview-purpose target falls through to the full-purpose Material"
+    );
+}
+
+#[test]
 fn ancestor_collection_binding_outranks_descendant_direct() {
     let state = spawn_stage_owner();
     open_via_owner(&state, "materials_full.usda");

@@ -352,6 +352,19 @@ def Xform "Root"
         rel material:binding:full = </Materials/Cyan>
     }
 
+    # The preview-purpose target is a Scope, not a Material; the full-purpose
+    # Material binding must win.
+    def Mesh "Tri_preview_bad" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(-1, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel material:binding:preview = </Materials>
+        rel material:binding:full = </Materials/Cyan>
+    }
+
     # Bound to a Scope, not a Material: must answer unbound, never an error.
     def Mesh "Tri_nonmat" (
         prepend apiSchemas = ["MaterialBindingAPI"]

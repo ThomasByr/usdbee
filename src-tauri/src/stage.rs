@@ -21,7 +21,7 @@ use openusd_schemas::geom::{
     Visibility,
 };
 use openusd_schemas::shade::nodes::{PreviewSurface, UVTexture};
-use openusd_schemas::shade::{Connectable, Material, MaterialBindingAPI};
+use openusd_schemas::shade::{BindingCache, Connectable, Material, MaterialBindingAPI};
 use serde::{Deserialize, Serialize};
 
 use crate::cameras::{stage_cameras, CameraInfo};
@@ -3205,7 +3205,8 @@ fn stage_err(error: openusd::Error) -> String {
 /// or any imageable ancestor clears it, re-authoring `inherited` stops the
 /// walk); geometry nodes (Mesh/BasisCurves/NurbsCurves/Points/Sphere/Cube/
 /// Plane/Cylinder/Cylinder_1/Cone/Capsule/Capsule_1) carry
-/// their direct `material:binding` target path, and `double_sided` is the
+/// their composed `material:binding` target path (ancestor bindings included),
+/// and `double_sided` is the
 /// gprim's computed `doubleSided` (a `Plane` defaults to true) so the
 /// renderer can show both faces where USD says they exist;
 /// PointInstancer nodes carry one synthetic child per prototype with the
@@ -3278,8 +3279,8 @@ struct SkeletonFacts {
     /// the per-call visibility read flips across times, so the delta walk
     /// must include the prim even when nothing else about it samples.
     self_visibility_animated: bool,
-    /// Direct `material:binding` target, loaded for geometry prims exactly
-    /// where the per-call walk used to look it up.
+    /// Composed `material:binding` target (ancestor bindings included), loaded
+    /// for geometry prims exactly where the per-call walk used to look it up.
     material: Option<String>,
     /// Computed `doubleSided`, read for geometry prims only (it is `uniform`,
     /// so the build-time value holds for every queried time).
@@ -3332,29 +3333,25 @@ impl ManifestSkeleton {
             time_codes: Vec::new(),
             signals: HashMap::new(),
         };
-        let mut skel_memo = SkelAnimMemo::new();
-        // Every attribute the walk finds with authored time samples; the
-        // post-walk union below derives `time_codes` from them.
-        let mut sampled_attrs: Vec<Attribute> = Vec::new();
-        let mut pending: Vec<sdf::Path> = Vec::new();
+        let mut facts = SkeletonBuild {
+            pending: Vec::new(),
+            skel_memo: SkelAnimMemo::new(),
+            // Every attribute the walk finds with authored time samples; the
+            // post-walk union below derives `time_codes` from them.
+            sampled_attrs: Vec::new(),
+            bindings: BindingCache::default(),
+        };
         let pseudo_root = stage
             .prim(sdf::Path::abs_root())
             .map_err(|e| format!("invalid pseudo-root path: {}", e))?;
-        skeleton.root_children = build_facts(
-            stage,
-            &pseudo_root,
-            &mut skeleton,
-            &mut pending,
-            &mut skel_memo,
-            &mut sampled_attrs,
-            false,
-        )?;
+        skeleton.root_children =
+            build_facts(stage, &pseudo_root, &mut skeleton, &mut facts, false)?;
         // Native prototype roots (and any prototype target outside the
         // walked tree) only exist as prims once their instances composed,
         // which the walk above just did — build their facts now, feeding
         // prototypes discovered inside prototype subtrees back into the
         // same queue.
-        while let Some(path) = pending.pop() {
+        while let Some(path) = facts.pending.pop() {
             let key = path.to_string();
             if skeleton.facts.contains_key(&key) {
                 continue;
@@ -3373,13 +3370,12 @@ impl ManifestSkeleton {
                 stage,
                 &prim,
                 &mut skeleton,
-                &mut pending,
-                &mut skel_memo,
-                &mut sampled_attrs,
+                &mut facts,
                 ancestor_visibility_animated,
             )?;
         }
-        skeleton.time_codes = Attribute::unioned_time_samples(&sampled_attrs).map_err(stage_err)?;
+        skeleton.time_codes =
+            Attribute::unioned_time_samples(&facts.sampled_attrs).map_err(stage_err)?;
         for key in skeleton.facts.keys().cloned().collect::<Vec<String>>() {
             signal_of(&skeleton.facts, &key, &mut skeleton.signals);
         }
@@ -3391,6 +3387,15 @@ impl ManifestSkeleton {
     }
 }
 
+/// Mutable state shared across one skeleton build: the prototype fixpoint
+/// queue, motion audit, sampled attributes and one binding cache.
+struct SkeletonBuild {
+    pending: Vec<sdf::Path>,
+    skel_memo: SkelAnimMemo,
+    sampled_attrs: Vec<Attribute>,
+    bindings: BindingCache,
+}
+
 /// Facts for one prim and (recursively) its whole subtree, inserted keyed by
 /// the composed path; returns the prim's children keys in walk order, so the
 /// caller can link them. Discoveries that name prims outside the walked
@@ -3399,9 +3404,7 @@ fn build_facts(
     stage: &Stage,
     prim: &openusd::usd::Prim,
     skeleton: &mut ManifestSkeleton,
-    pending: &mut Vec<sdf::Path>,
-    skel_memo: &mut SkelAnimMemo,
-    sampled_attrs: &mut Vec<Attribute>,
+    build: &mut SkeletonBuild,
     ancestor_visibility_animated: bool,
 ) -> Result<Vec<String>, String> {
     let type_name = prim
@@ -3417,14 +3420,14 @@ fn build_facts(
             .prototypes_rel()
             .forwarded_targets()
             .map_err(stage_err)?;
-        pending.append(&mut prototypes.clone());
+        build.pending.append(&mut prototypes.clone());
         SkeletonKind::PointInstancer { prototypes }
     } else if prim.is_instance().map_err(stage_err)? {
         // Native prototype roots live outside the walked namespace, so their
         // facts come from the post-walk fixpoint.
         let prototype = prim.prototype().map_err(stage_err)?;
         if let Some(path) = &prototype {
-            pending.push(path.clone());
+            build.pending.push(path.clone());
         }
         SkeletonKind::NativeInstance { prototype }
     } else {
@@ -3446,8 +3449,8 @@ fn build_facts(
         &type_name,
         renders,
         imageable,
-        skel_memo,
-        sampled_attrs,
+        &mut build.skel_memo,
+        &mut build.sampled_attrs,
     )?;
     // The walk threads this down as its `vis` force; the excluded lift and
     // the prototype expansions decide it their own way, so it is recorded
@@ -3463,15 +3466,7 @@ fn build_facts(
     if matches!(kind, SkeletonKind::Plain) {
         for child in visible_children(prim)? {
             let child_key = child.path().to_string();
-            build_facts(
-                stage,
-                &child,
-                skeleton,
-                pending,
-                skel_memo,
-                sampled_attrs,
-                visibility_animated,
-            )?;
+            build_facts(stage, &child, skeleton, build, visibility_animated)?;
             children.push(child_key);
         }
     }
@@ -3506,7 +3501,7 @@ fn build_facts(
             static_visible,
             self_visibility_animated,
             material: if renders {
-                resolved_material(stage, prim)
+                resolved_material(stage, prim, &mut build.bindings)
             } else {
                 None
             },
@@ -3563,8 +3558,12 @@ fn gprim_double_sided(prim: &openusd::usd::Prim) -> bool {
 /// The composed material target path, the same resolution get_material_data
 /// applies for a mesh (the manifest value is informational; the frontend
 /// passes the mesh path to get_material_data).
-fn resolved_material(stage: &Stage, prim: &openusd::usd::Prim) -> Option<String> {
-    match crate::materials::bound_material_target(stage, prim) {
+fn resolved_material(
+    stage: &Stage,
+    prim: &openusd::usd::Prim,
+    bindings: &mut BindingCache,
+) -> Option<String> {
+    match crate::materials::bound_material_target(stage, prim, bindings) {
         Ok(target) => target.map(|path| path.to_string()),
         Err(error) => {
             eprintln!(
@@ -3951,7 +3950,7 @@ fn prototype_children(
         children.push(RenderNode {
             path: synthetic_path,
             name: format!("{}{}", PROTO_PREFIX, index),
-            material: resolved_material(prim.stage(), &prototype.prim),
+            material: resolved_material(prim.stage(), &prototype.prim, &mut ctx.bindings),
             double_sided: if proto_renders_geometry {
                 prototype.double_sided
             } else {
@@ -4004,6 +4003,8 @@ struct WalkCtx<'a> {
     prototypes: PrototypeMemo,
     transforms: &'a mut TransformMemo,
     queries: &'a mut XformQueries,
+    /// Binding cache for prototype-root resolutions within one walk.
+    bindings: BindingCache,
 }
 
 impl<'a> WalkCtx<'a> {
@@ -4012,6 +4013,7 @@ impl<'a> WalkCtx<'a> {
             prototypes: PrototypeMemo::new(),
             transforms,
             queries,
+            bindings: BindingCache::default(),
         }
     }
 }
