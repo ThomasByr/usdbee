@@ -578,9 +578,15 @@ function copyTilePixels(
 // identity — three copies `material.map.matrix` into `mapTransform`, so a shared
 // stand-in could not carry a per-material SRT. That SRT rides the
 // `usdbeeUdimTransform` uniform instead, built by the same applyUvTransform.
+// The 1x1 stand-in is shared by every UDIM material, so material disposal
+// must never dispose it.
 const UDIM_STAND_IN = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 UDIM_STAND_IN.colorSpace = THREE.NoColorSpace;
 UDIM_STAND_IN.needsUpdate = true;
+
+export function isSharedMaterialTexture(texture: THREE.Texture): boolean {
+  return texture === UDIM_STAND_IN || texture.userData?.isUdimAtlas === true;
+}
 
 function udimTransform(transform: UvTransform | null | undefined): THREE.Matrix3 {
   // A bare Texture has no image, so it is never uploaded; it only runs three's

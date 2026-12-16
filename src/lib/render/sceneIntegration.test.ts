@@ -1240,6 +1240,81 @@ describe("refreshSceneAfterEdit", () => {
       refreshSpy.mockRestore();
     }
   });
+
+  it("applies the surviving stage light or camera when the other fetch fails", async () => {
+    const kit = integrateKit();
+    kit.stageLights = [];
+    kit.stageCameras = [];
+    const previous = stageState.activeStageId;
+    stageState.activeStageId = 7;
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(false);
+    try {
+      mockedInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "get_stage_lights") throw new Error("lights unavailable");
+        if (cmd === "get_stage_cameras") return [{ path: "/cam", name: "cam" } as CameraInfo];
+        throw new Error(`unexpected command: ${cmd}`);
+      });
+      expect(await refreshSceneAfterEdit(kit, ["/Scene/Shape"])).toBe(false);
+      expect(kit.stageLights).toEqual([]);
+      expect(kit.stageCameras).toHaveLength(1);
+
+      mockedInvoke.mockImplementation(async (cmd: string) => {
+        if (cmd === "get_stage_lights") return [{ path: "/light" } as LightInfo];
+        if (cmd === "get_stage_cameras") throw new Error("cameras unavailable");
+        throw new Error(`unexpected command: ${cmd}`);
+      });
+      expect(await refreshSceneAfterEdit(kit, ["/Scene/Shape"])).toBe(false);
+      expect(kit.stageLights).toHaveLength(1);
+      expect(kit.stageCameras).toEqual([]);
+    } finally {
+      stageState.activeStageId = previous;
+      refreshSpy.mockRestore();
+    }
+  });
+
+  it("reapplies current graphics settings to materials swapped in place", async () => {
+    const kit = integrateKit();
+    kit.renderer = {
+      setPixelRatio: vi.fn(),
+      transmissionResolutionScale: 1,
+      toneMapping: THREE.ACESFilmicToneMapping,
+      shadowMap: { type: THREE.PCFSoftShadowMap },
+      capabilities: { getMaxAnisotropy: () => 16 },
+    } as unknown as RendererKit["renderer"];
+    kit.showWireframe = true;
+    kit.sceneSize = 10;
+    kit.sceneCenter = new THREE.Vector3();
+    const material = new THREE.MeshPhysicalMaterial({ transmission: 1, roughness: 0.5 });
+    material.userData.authoredTransmission = 1;
+    material.userData.authoredRoughness = 0.5;
+    const group = new THREE.Group();
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+    kit.loadedGroup = group;
+    kit.scene!.add(group);
+    const previous = {
+      mode: viewerSettings.transmissionMode,
+      roughness: viewerSettings.roughnessScale,
+      env: viewerSettings.envMapIntensity,
+    };
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(false);
+    vi.stubGlobal("window", { devicePixelRatio: 1 });
+    try {
+      viewerSettings.transmissionMode = "opaque";
+      viewerSettings.roughnessScale = 2;
+      viewerSettings.envMapIntensity = 0.5;
+      expect(await refreshSceneAfterEdit(kit, ["/Scene/Shape"])).toBe(false);
+      expect(material.wireframe).toBe(true);
+      expect(material.transmission).toBe(0);
+      expect(material.roughness).toBeCloseTo(1, 5);
+      expect(material.envMapIntensity).toBeCloseTo(0.5, 5);
+    } finally {
+      viewerSettings.transmissionMode = previous.mode;
+      viewerSettings.roughnessScale = previous.roughness;
+      viewerSettings.envMapIntensity = previous.env;
+      refreshSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("syncLightRig", () => {

@@ -225,11 +225,21 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
 async function refreshStageLightsAndCameras(viewer: RendererKit): Promise<void> {
   const stageId = stageState.activeStageId;
   if (!stageId) return;
-  const [lights, cameras] = await Promise.all([getStageLights(stageId), getStageCameras(stageId)]);
-  // A late answer for a stage that is already gone must not relight it.
-  if (stageState.activeStageId !== stageId) return;
-  viewer.stageLights = lights;
-  viewer.stageCameras = cameras;
+  // Each fetch lands independently: one failing read leaves the other update
+  // intact and never rejects a non-rebuild refresh.
+  const lights = getStageLights(stageId).then(
+    (value) => {
+      if (stageState.activeStageId === stageId) viewer.stageLights = value;
+    },
+    () => {},
+  );
+  const cameras = getStageCameras(stageId).then(
+    (value) => {
+      if (stageState.activeStageId === stageId) viewer.stageCameras = value;
+    },
+    () => {},
+  );
+  await Promise.all([lights, cameras]);
 }
 
 export async function loadRustScene(viewer: RendererKit) {
@@ -269,6 +279,10 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
     console.warn("usdbee: edit refresh failed; rebuilding the scene:", e);
   }
   if (!needsRebuild) {
+    // A material/edit refresh can swap materials in place: re-apply the live
+    // graphics settings (wireframe, env, transmission clamp, scales,
+    // anisotropy) before returning, since the reactive sync did not rerun.
+    syncGraphicsSettings(viewer);
     // A material/edit refresh can change stage lights or cameras without a
     // structural rebuild: refetch them so Viewport's light-sync effect and
     // the look-through picker see the new stage answer.
@@ -434,9 +448,8 @@ export function syncGraphicsSettings(viewer: RendererKit) {
   const sMapType = viewerSettings.shadowMapType;
   const tMapping = viewerSettings.toneMapping;
   const aniso = viewerSettings.anisotropy;
-  const eIntensity = viewerSettings.envMapIntensity;
-  const transmissionMode = viewerSettings.transmissionMode;
   const shadowBiasScale = viewerSettings.shadowBiasScale;
+  const wireframe = viewer.showWireframe;
   const _groupTrigger = viewer.loadedGroup;
 
   if (viewer.renderer) {
@@ -480,16 +493,9 @@ export function syncGraphicsSettings(viewer: RendererKit) {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           mats.forEach((m: any) => {
             let localMaterialUpdate = false;
-            if (m.envMapIntensity !== eIntensity) {
-              m.envMapIntensity = eIntensity;
+            if (typeof wireframe === "boolean" && m.wireframe !== wireframe) {
+              m.wireframe = wireframe;
               localMaterialUpdate = true;
-            }
-            if (typeof m.userData?.authoredTransmission === "number") {
-              const transmission = transmissionMode === "opaque" ? 0 : m.userData.authoredTransmission;
-              if (m.transmission !== transmission) {
-                m.transmission = transmission;
-                localMaterialUpdate = true;
-              }
             }
             if (applyMaterialSettings(m)) localMaterialUpdate = true;
             const textureKeys = [

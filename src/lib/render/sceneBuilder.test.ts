@@ -1452,6 +1452,107 @@ describe("refreshMaterials", () => {
     expect(mesh.material).toBe(original);
     expect(disposeSpy).not.toHaveBeenCalled();
   });
+  it("applies current graphics settings and Opaque transmission to swapped materials", async () => {
+    const binding = "/World/Looks/Glass";
+    const manifest = [
+      node({
+        path: "/World/Ball",
+        name: "Ball",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: binding,
+      }),
+    ];
+    let info: MaterialInfo = {
+      name: "Glass",
+      surface: {
+        ...greenSurface(),
+        diffuse_color: null,
+        roughness: 0.5,
+        transmission: 1,
+      },
+    };
+    const f = fetchers({ getMaterialBatch: vi.fn(async () => [info]) });
+    const group = await buildScene(manifest, f);
+    const mesh = group.getObjectByName("/World/Ball")!.children[0] as THREE.Mesh;
+    const previous = {
+      mode: viewerSettings.transmissionMode,
+      roughness: viewerSettings.roughnessScale,
+      env: viewerSettings.envMapIntensity,
+    };
+    try {
+      viewerSettings.transmissionMode = "opaque";
+      viewerSettings.roughnessScale = 2;
+      viewerSettings.envMapIntensity = 0.5;
+      info = { ...info, name: "Glass2" };
+      await refreshMaterials(manifest, f, {}, byPathOf(group), () => false);
+
+      const material = mesh.material as THREE.MeshPhysicalMaterial;
+      expect(material.transmission).toBe(0);
+      expect(material.userData.authoredTransmission).toBe(1);
+      expect(material.roughness).toBeCloseTo(1, 10);
+      expect(material.envMapIntensity).toBeCloseTo(0.5, 10);
+    } finally {
+      viewerSettings.transmissionMode = previous.mode;
+      viewerSettings.roughnessScale = previous.roughness;
+      viewerSettings.envMapIntensity = previous.env;
+    }
+  });
+
+  it("updates the side when only double_sided changes", async () => {
+    const binding = "/World/Looks/Mat";
+    const info = meshInfo("Mat", [0, 1, 0]);
+    const manifest = [
+      node({
+        path: "/World/Ball",
+        name: "Ball",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: binding,
+      }),
+    ];
+    const f = fetchers({ getMaterialBatch: vi.fn(async () => [info]) });
+    const group = await buildScene(manifest, f);
+    const mesh = group.getObjectByName("/World/Ball")!.children[0] as THREE.Mesh;
+    expect((mesh.material as THREE.MeshPhysicalMaterial).side).toBe(THREE.FrontSide);
+
+    const twoSided = [node({ ...manifest[0]!, double_sided: true })];
+    await refreshMaterials(twoSided, f, {}, byPathOf(group), () => false);
+
+    expect((mesh.material as THREE.MeshPhysicalMaterial).side).toBe(THREE.DoubleSide);
+  });
+
+  it("does not dispose the shared UDIM stand-in texture with a material", async () => {
+    const info: MaterialInfo = {
+      name: "Udim",
+      surface: {
+        ...greenSurface(),
+        diffuse_color: null,
+        textures: [
+          {
+            input: "diffuseColor",
+            file_path: "/cache/standin.<UDIM>.png",
+            st_primvar: "st",
+            udim_tiles: [{ tile: 1001, file_path: "/cache/standin.1001.png" }],
+          },
+        ],
+      },
+    };
+    const loader = vi.fn(async () => new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1));
+    const material = materialConverter.convertMaterial(info, null, loader);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const standIn = material.map!;
+    const disposed = vi.fn();
+    standIn.addEventListener("dispose", disposed);
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.BufferGeometry(), material));
+    try {
+      disposeScene(root);
+      expect(disposed).not.toHaveBeenCalled();
+    } finally {
+      materialConverter.clearUdimAtlases();
+    }
+  });
 });
 
 describe("applyPackedGeometryInPlace", () => {

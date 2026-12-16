@@ -83,7 +83,7 @@ fn variant_selection_authors_on_the_session_layer_and_composes() {
 }
 
 #[test]
-fn variant_selection_and_its_undo_redo_announce_root_refresh() {
+fn variant_selection_and_its_undo_redo_announce_the_variant_path() {
     let (state, events) = owner_with_events();
     open_via_owner(&state, "variants.usda");
 

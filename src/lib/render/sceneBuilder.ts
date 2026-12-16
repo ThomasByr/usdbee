@@ -11,7 +11,7 @@ import * as THREE from "three";
 import type { MaterialInfo, RenderNode } from "../stage/types";
 import type { MtlxResolution, ResolvedMaterial } from "../materialx/resolve";
 import { decodeGeometry, type DecodedGeometry } from "./geometryDecoder";
-import { convertMaterial, type MaterialTextureLoader } from "./materialConverter";
+import { convertMaterial, isSharedMaterialTexture, type MaterialTextureLoader } from "./materialConverter";
 import { applyMaterialSettings } from "./materialSettings";
 
 export interface FallbackDependency {
@@ -307,6 +307,8 @@ interface NodeMaterial {
 interface AppliedMaterial {
   binding: string | null;
   info: MaterialInfo;
+  doubleSided: boolean;
+  vertexColors: boolean;
 }
 
 async function resolveNodeMaterial(
@@ -389,36 +391,47 @@ export async function refreshMaterials(
           const info = await resolveNodeMaterial(node, fetchers, prefetched);
           if (isStale()) return;
           const applied = drawable.userData.appliedMaterial as AppliedMaterial | undefined;
+          const points = isPoints ? (drawable as THREE.Points) : null;
+          const mesh = isPoints ? null : (drawable as THREE.Mesh);
+          const geometry = (points ?? mesh)!.geometry;
+          const vertexColors = isPoints
+            ? geometry.getAttribute("color") != null
+            : node.material === null && geometry.getAttribute("color") != null;
           const unchanged =
             applied !== undefined &&
             applied.binding === node.material &&
+            applied.doubleSided === node.double_sided &&
+            applied.vertexColors === vertexColors &&
             JSON.stringify(applied.info) === JSON.stringify(info);
           if (!unchanged) {
-            if (isPoints) {
+            if (points) {
               const temp = materialFromInfo(info, dependencies, fetchers);
-              const points = drawable as THREE.Points;
-              const vertexColors = points.geometry.getAttribute("color") != null;
               const material = points.material as THREE.PointsMaterial;
               material.vertexColors = vertexColors;
               material.color.set(vertexColors ? 0xffffff : temp.color);
               material.needsUpdate = true;
               disposeMaterial(temp);
             } else {
-              const mesh = drawable as THREE.Mesh;
               const material = materialFromInfo(info, dependencies, fetchers);
               material.side = node.double_sided ? THREE.DoubleSide : THREE.FrontSide;
-              material.vertexColors = node.material === null && mesh.geometry.getAttribute("color") != null;
+              material.vertexColors = vertexColors;
+              applyMaterialSettings(material);
               if (isStale()) {
                 disposeMaterial(material);
                 return;
               }
-              const old = mesh.material;
-              mesh.material = material;
+              const old = mesh!.material;
+              mesh!.material = material;
               for (const oldMaterial of Array.isArray(old) ? old : [old]) {
                 if (oldMaterial) disposeMaterial(oldMaterial);
               }
             }
-            drawable.userData.appliedMaterial = { binding: node.material, info };
+            drawable.userData.appliedMaterial = {
+              binding: node.material,
+              info,
+              doubleSided: node.double_sided,
+              vertexColors,
+            } satisfies AppliedMaterial;
           }
         }
       }
@@ -515,7 +528,12 @@ async function buildNode(
           }),
         );
         points.name = node.path;
-        points.userData.appliedMaterial = { binding: node.material, info };
+        points.userData.appliedMaterial = {
+          binding: node.material,
+          info,
+          doubleSided: node.double_sided,
+          vertexColors,
+        } satisfies AppliedMaterial;
         // The fetched material is only used for its color here; Material
         // dispose() does not cascade to textures, so drop those too.
         disposeMaterial(material);
@@ -530,9 +548,8 @@ async function buildNode(
         // material wins over displayColor, which stays off there (a bound
         // diffuse map would not be untinted anyway, and a constant diffuse
         // color would multiply with the vertex colors).
-        if (node.material === null && geometry.getAttribute("color") != null) {
-          material.vertexColors = true;
-        }
+        const vertexColors = node.material === null && geometry.getAttribute("color") != null;
+        if (vertexColors) material.vertexColors = true;
         let mesh: THREE.Mesh | THREE.InstancedMesh;
         if (own) {
           const instanced = new THREE.InstancedMesh(geometry, material, own.length);
@@ -547,7 +564,12 @@ async function buildNode(
         mesh.name = node.path;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        mesh.userData.appliedMaterial = { binding: node.material, info };
+        mesh.userData.appliedMaterial = {
+          binding: node.material,
+          info,
+          doubleSided: node.double_sided,
+          vertexColors,
+        } satisfies AppliedMaterial;
         object.add(mesh);
       }
     }
@@ -603,7 +625,7 @@ function disposeMaterial(material: THREE.Material): void {
   // Late async texture attaches observe this flag and drop their clone.
   material.userData.disposed = true;
   for (const value of Object.values(material)) {
-    if (value instanceof THREE.Texture) value.dispose();
+    if (value instanceof THREE.Texture && !isSharedMaterialTexture(value)) value.dispose();
   }
   material.dispose();
 }

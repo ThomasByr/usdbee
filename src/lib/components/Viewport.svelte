@@ -136,17 +136,6 @@
   });
 
   $effect(() => {
-    if (viewer.loadedGroup) {
-      viewer.loadedGroup.traverse((obj: any) => {
-        if (obj.isMesh && obj.material) {
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          mats.forEach((m: any) => (m.wireframe = viewer.showWireframe));
-        }
-      });
-    }
-  });
-
-  $effect(() => {
     const mLeft = controlsState.mouseButtonLeft;
     const mMiddle = controlsState.mouseButtonMiddle;
     const mRight = controlsState.mouseButtonRight;
