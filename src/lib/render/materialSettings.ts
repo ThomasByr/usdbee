@@ -12,14 +12,27 @@ function applyMaterialScale(m: any, baseKey: string, prop: string, scale: number
   return true;
 }
 
+// Per-material settings captured once per sync so a reactive caller
+// subscribes to every knob before any scene guard can return early.
+export interface MaterialSettings {
+  transmissionMode: "screen-space" | "opaque";
+  normalMapStrength: number;
+  normalMapFlipGreen: boolean;
+  clearcoatScale: number;
+  clearcoatRoughnessScale: number;
+  roughnessScale: number;
+  metalnessScale: number;
+  udimMipmaps: boolean;
+}
+
 // Applies the live per-material settings to one material: normal strength and
 // green flip, the recorded base scales, the UDIM atlas mipmap toggle and the
 // authored transmission's Opaque clamp.
 // Returns true when a material property changed (the caller marks needsUpdate).
-export function applyMaterialSettings(m: any): boolean {
+export function applyMaterialSettings(m: any, settings: MaterialSettings = viewerSettings): boolean {
   let changed = false;
-  const normalStrength = viewerSettings.normalMapStrength;
-  const normalFlipGreen = viewerSettings.normalMapFlipGreen;
+  const normalStrength = settings.normalMapStrength;
+  const normalFlipGreen = settings.normalMapFlipGreen;
   if (m.normalMap && m.normalScale) {
     const normalY = normalStrength * (normalFlipGreen ? -1 : 1);
     if (m.normalScale.x !== normalStrength || m.normalScale.y !== normalY) {
@@ -28,13 +41,13 @@ export function applyMaterialSettings(m: any): boolean {
     }
   }
   if (typeof m.userData?.authoredTransmission === "number") {
-    const transmission = viewerSettings.transmissionMode === "opaque" ? 0 : m.userData.authoredTransmission;
+    const transmission = settings.transmissionMode === "opaque" ? 0 : m.userData.authoredTransmission;
     if (m.transmission !== transmission) {
       m.transmission = transmission;
       changed = true;
     }
   }
-  if (applyMaterialScale(m, "authoredClearcoat", "clearcoat", viewerSettings.clearcoatScale)) {
+  if (applyMaterialScale(m, "authoredClearcoat", "clearcoat", settings.clearcoatScale)) {
     changed = true;
   }
   if (
@@ -42,15 +55,15 @@ export function applyMaterialSettings(m: any): boolean {
       m,
       "authoredClearcoatRoughness",
       "clearcoatRoughness",
-      viewerSettings.clearcoatRoughnessScale,
+      settings.clearcoatRoughnessScale,
     )
   ) {
     changed = true;
   }
-  if (applyMaterialScale(m, "authoredRoughness", "roughness", viewerSettings.roughnessScale)) {
+  if (applyMaterialScale(m, "authoredRoughness", "roughness", settings.roughnessScale)) {
     changed = true;
   }
-  if (applyMaterialScale(m, "authoredMetalness", "metalness", viewerSettings.metalnessScale)) {
+  if (applyMaterialScale(m, "authoredMetalness", "metalness", settings.metalnessScale)) {
     changed = true;
   }
   const udimAtlas = m.userData?.udimAtlas;
@@ -62,7 +75,7 @@ export function applyMaterialSettings(m: any): boolean {
     const baseFilter = udimAtlas.userData.udimBaseMinFilter;
     // Only byte atlases (linear base filter) can take a mip chain; float
     // atlases stay at their nearest base filter.
-    const enableMipmaps = viewerSettings.udimMipmaps && baseFilter === THREE.LinearFilter;
+    const enableMipmaps = settings.udimMipmaps && baseFilter === THREE.LinearFilter;
     const targetFilter = enableMipmaps ? THREE.LinearMipmapLinearFilter : baseFilter;
     if (udimAtlas.generateMipmaps !== enableMipmaps || udimAtlas.minFilter !== targetFilter) {
       udimAtlas.generateMipmaps = enableMipmaps;

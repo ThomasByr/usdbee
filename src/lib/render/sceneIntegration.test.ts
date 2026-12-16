@@ -1626,6 +1626,41 @@ describe("syncGraphicsSettings shadow triggers", () => {
     }
   });
 
+  it("applies the settings snapshot read before the scene walk", () => {
+    const kit = graphicsKit();
+    const scene = new THREE.Scene();
+    kit.scene = scene;
+    const first = new THREE.MeshPhysicalMaterial();
+    first.normalMap = new THREE.Texture();
+    first.userData.authoredRoughness = 0.5;
+    const second = new THREE.MeshPhysicalMaterial();
+    second.userData.authoredRoughness = 0.5;
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), first));
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), second));
+    const setNormalScale = first.normalScale.set.bind(first.normalScale);
+    // Mutate a global while the walk runs: the snapshot read at the top must
+    // still reach every material in this sync.
+    first.normalScale.set = (x: number, y: number) => {
+      viewerSettings.roughnessScale = 4;
+      return setNormalScale(x, y);
+    };
+    const previous = {
+      strength: viewerSettings.normalMapStrength,
+      roughness: viewerSettings.roughnessScale,
+    };
+    try {
+      viewerSettings.normalMapStrength = 1.5;
+      viewerSettings.roughnessScale = 2;
+      syncGraphicsSettings(kit);
+
+      expect(first.roughness).toBeCloseTo(1, 10);
+      expect(second.roughness).toBeCloseTo(1, 10);
+    } finally {
+      viewerSettings.normalMapStrength = previous.strength;
+      viewerSettings.roughnessScale = previous.roughness;
+    }
+  });
+
   it("scales shadow bias and normal bias from the base on the rig and scene lights", () => {
     const kit = graphicsKit();
     const dirLight = new THREE.DirectionalLight();

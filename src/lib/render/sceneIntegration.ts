@@ -25,7 +25,7 @@ import { upAxisRotation } from "$lib/stage/upAxis";
 import * as frameDiag from "$lib/perf/frameDiag";
 import { requestShadowUpdate, SHADOW_BASE_BIAS } from "$lib/three/shadowMapUpdate";
 import { viewerSettings } from "$lib/state/viewerSettings.svelte";
-import { applyMaterialSettings } from "$lib/render/materialSettings";
+import { applyMaterialSettings, type MaterialSettings } from "$lib/render/materialSettings";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
 import type { LightInfo } from "$lib/stage/types";
 import { usdLightIntensity, type LightUnits } from "$lib/render/lightUnits";
@@ -452,6 +452,16 @@ export function syncGraphicsSettings(viewer: RendererKit) {
   const shadowBiasScale = viewerSettings.shadowBiasScale;
   const wireframe = viewer.showWireframe;
   const envMapIntensity = viewerSettings.envMapIntensity;
+  const materialSettings: MaterialSettings = {
+    transmissionMode: viewerSettings.transmissionMode,
+    normalMapStrength: viewerSettings.normalMapStrength,
+    normalMapFlipGreen: viewerSettings.normalMapFlipGreen,
+    clearcoatScale: viewerSettings.clearcoatScale,
+    clearcoatRoughnessScale: viewerSettings.clearcoatRoughnessScale,
+    roughnessScale: viewerSettings.roughnessScale,
+    metalnessScale: viewerSettings.metalnessScale,
+    udimMipmaps: viewerSettings.udimMipmaps,
+  };
   const _groupTrigger = viewer.loadedGroup;
 
   if (viewer.scene?.environment) {
@@ -503,7 +513,7 @@ export function syncGraphicsSettings(viewer: RendererKit) {
               m.wireframe = wireframe;
               localMaterialUpdate = true;
             }
-            if (applyMaterialSettings(m)) localMaterialUpdate = true;
+            if (applyMaterialSettings(m, materialSettings)) localMaterialUpdate = true;
             const textureKeys = [
               "map",
               "normalMap",

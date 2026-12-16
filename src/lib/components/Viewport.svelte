@@ -118,7 +118,9 @@
 
   // The graphics-sync bodies live in sceneIntegration.ts; the reads inside
   // them are still tracked because they run synchronously within these
-  // effects.
+  // effects. syncGraphicsSettings snapshots every per-material knob at its
+  // top, before its scene guards, so this effect subscribes to those knobs
+  // even when the scene is empty and the next load picks up live values.
   $effect(() => {
     syncGraphicsSettings(viewer);
   });
