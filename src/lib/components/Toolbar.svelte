@@ -305,7 +305,7 @@
     box-sizing: border-box;
     width: 22px;
     height: 22px;
-    background: var(--panel-inset);
+    background: var(--tile-anchor-bg);
     border: 1px solid var(--control-border);
     border-radius: 5px;
     color: var(--text-bright);

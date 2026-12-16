@@ -222,13 +222,13 @@
 </Modal>
 
 <style>
-  :global(.variant-modal-content) {
+  :global(.modal-content.variant-modal-content) {
     position: relative;
     display: flex;
     flex-direction: column;
     width: min(620px, 90vw);
     max-width: 90vw;
-    max-height: 85vh;
+    max-height: 80vh;
     padding: 0;
     overflow: hidden;
     background: var(--bg);
@@ -239,6 +239,7 @@
   }
 
   :global(.variant-modal-content > h3) {
+    flex-shrink: 0;
     margin: 0;
     padding: 14px 44px 14px 18px;
     border-bottom: 1px solid var(--border);
@@ -303,14 +304,35 @@
   }
 
   .variant-modal-body {
-    flex: 1;
+    flex: 1 1 auto;
     min-height: 0;
-    max-height: calc(85vh - 98px);
     overflow-y: auto;
     padding: 12px 16px 16px;
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+
+  .variant-modal-body > * {
+    flex-shrink: 0;
+  }
+
+  .variant-modal-body::-webkit-scrollbar {
+    width: 10px;
+  }
+
+  .variant-modal-body::-webkit-scrollbar-track {
+    background: var(--bg-sunken);
+  }
+
+  .variant-modal-body::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border: 2px solid var(--bg-sunken);
+    border-radius: 5px;
+  }
+
+  .variant-modal-body::-webkit-scrollbar-thumb:hover {
+    background: var(--border-heavy);
   }
 
   .variant-modal-empty {

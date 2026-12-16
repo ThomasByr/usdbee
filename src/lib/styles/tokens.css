@@ -14,7 +14,8 @@ Vocabulary:
              --input-border-soft / --input-bg-soft (translucent inputs),
              --focus-border, --danger-focus-border
   Controls   --control-bg, --control-bg-hover, --control-bg-active,
-             --btn-secondary-bg, --btn-secondary-hover, --row-hover
+             --tile-anchor-bg, --btn-secondary-bg, --btn-secondary-hover,
+             --row-hover
   Text       --text, --text-body, --text-bright, --text-strong, --text-mid,
              --text-dim, --text-faint, --text-muted, --text-input
   Accent     --accent, --accent-hover, --accent-contrast (text on accent),
@@ -75,6 +76,7 @@ Rules:
   --control-bg: #3c3c3c;
   --control-bg-hover: #4a4d4e;
   --control-bg-active: #505050;
+  --tile-anchor-bg: #505050;
   --btn-secondary-bg: #444444;
   --btn-secondary-hover: #555555;
   --row-hover: #2a2d2e;
@@ -182,6 +184,7 @@ Rules:
   --control-bg: #e0e0e0;
   --control-bg-hover: #cfcfcf;
   --control-bg-active: #c8c8c8;
+  --tile-anchor-bg: #f2f2f2;
   --btn-secondary-bg: #c8c8c8;
   --btn-secondary-hover: #b8b8b8;
   --row-hover: #e8e8e8;
