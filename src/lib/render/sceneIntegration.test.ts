@@ -21,6 +21,7 @@ import {
   syncGraphicsSettings,
   syncLightRig,
   syncSceneLights,
+  type SceneLightSettings,
 } from "./sceneIntegration";
 import type { LightInfo, PreviewSurface } from "../stage/types";
 import { clearUdimAtlases, convertMaterial, type MaterialTextureLoader } from "./materialConverter";
@@ -1333,11 +1334,12 @@ function lightKit(): RendererKit {
   }) as unknown as RendererKit;
 }
 
-const LIGHT_SETTINGS = {
+const LIGHT_SETTINGS: SceneLightSettings = {
   sceneLightScale: 1,
   shadowsEnabled: true,
   shadowMapSize: 2048,
   shadowBiasScale: 1,
+  lightUnits: "raw",
 };
 
 // Row-major 4x4 in the USD row-vector convention (translation in the last row),
@@ -1602,6 +1604,55 @@ describe("syncSceneLights", () => {
     });
 
     expect(kit.sceneLights[0]!.intensity).toBeCloseTo(0.9 * 4 * 0.5, 5);
+  });
+
+  it("converts scene lights with USD units and still applies the scene light scale", () => {
+    const kit = lightKit();
+
+    syncSceneLights(kit, [stageLight({ kind: "sphere", intensity: 2, exposure: 1, radius: 0.5 })], {
+      ...LIGHT_SETTINGS,
+      lightUnits: "usd",
+      sceneLightScale: 0.5,
+    });
+
+    expect(kit.sceneLights[0]!.intensity).toBeCloseTo(4 * Math.PI * 0.5 ** 2 * 0.5, 10);
+  });
+
+  it("keeps raw legacy intensity when raw light units are selected", () => {
+    const kit = lightKit();
+
+    syncSceneLights(kit, [stageLight({ kind: "sphere", intensity: 2, exposure: 1, radius: 0.5 })], {
+      ...LIGHT_SETTINGS,
+      lightUnits: "raw",
+      sceneLightScale: 0.5,
+    });
+
+    expect(kit.sceneLights[0]!.intensity).toBeCloseTo(4 * 0.5, 10);
+  });
+
+  it("converts an untextured dome to ambient radiance in USD units", () => {
+    const kit = lightKit();
+
+    syncSceneLights(kit, [stageLight({ kind: "dome", intensity: 2, exposure: 1 })], {
+      ...LIGHT_SETTINGS,
+      lightUnits: "usd",
+      sceneLightScale: 0.5,
+    });
+
+    expect(kit.sceneLights[0]!.intensity).toBeCloseTo(4 * Math.PI * 0.5, 10);
+  });
+
+  it("converts a textured dome's environment intensity in USD units", () => {
+    stubImageDocument();
+    const kit = lightKit();
+
+    syncSceneLights(
+      kit,
+      [stageLight({ kind: "dome", intensity: 2, exposure: 1, texture_file: "/tex/checker.png" })],
+      { ...LIGHT_SETTINGS, lightUnits: "usd", sceneLightScale: 0.5 },
+    );
+
+    expect(kit.scene.environmentIntensity).toBeCloseTo(4 * 0.5, 10);
   });
 
   it("carries the authored color", () => {

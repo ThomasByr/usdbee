@@ -27,7 +27,10 @@ import { viewerSettings } from "$lib/state/viewerSettings.svelte";
 import { applyMaterialSettings } from "$lib/render/materialSettings";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
 import type { LightInfo } from "$lib/stage/types";
+import { usdLightIntensity, type LightUnits } from "$lib/render/lightUnits";
 import { convertFileSrc } from "@tauri-apps/api/core";
+
+export { usdLightIntensity };
 
 // Renderer-side step functions shared with the page shell: the scene
 // pipeline (reset / integrate / load / edit-refresh) and the reactive
@@ -538,6 +541,7 @@ export interface SceneLightSettings {
   shadowsEnabled: boolean;
   shadowMapSize: number;
   shadowBiasScale: number;
+  lightUnits?: LightUnits;
 }
 
 // Spec R1: "auto" lights the stage from its own light prims as soon as it has
@@ -549,13 +553,10 @@ export function sceneLightsActive(source: string, lights: LightInfo[]): boolean 
   return source === "scene" || lights.some((light) => light.enabled);
 }
 
-// USD exposure is stops; three has no light units at all, so one global scale
-// lets the eye calibrate per asset instead of us guessing a constant.
-// shortcut: `normalize` (radiance per unit area) folds into that same scale
-// rather than being integrated per kind; upgrade if a normalized light reads
-// wrong next to an unnormalized one.
-function lightIntensity(info: LightInfo, scale: number): number {
-  return info.intensity * 2 ** info.exposure * scale;
+// USD exposure is stops. Raw legacy mode leaves the authored intensity alone
+// apart from that exposure; the caller applies the global artistic scale.
+function lightIntensity(info: LightInfo): number {
+  return info.intensity * 2 ** info.exposure;
 }
 
 // The scene branch never reaches syncLightRig, so the exposure write lives in
@@ -652,7 +653,9 @@ function buildSceneLight(
   info: LightInfo,
   settings: SceneLightSettings,
 ): THREE.Light | null {
-  const intensity = lightIntensity(info, settings.sceneLightScale);
+  const units = settings.lightUnits ?? "usd";
+  const intensity =
+    (units === "usd" ? usdLightIntensity(info) : lightIntensity(info)) * settings.sceneLightScale;
   const color = new THREE.Color(info.color[0] ?? 1, info.color[1] ?? 1, info.color[2] ?? 1);
 
   if (info.kind === "dome") {

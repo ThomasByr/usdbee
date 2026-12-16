@@ -652,6 +652,7 @@
             bind:lightElevation
             bind:lightingSource={viewerSettings.lightingSource}
             bind:sceneLightScale={viewerSettings.sceneLightScale}
+            bind:lightUnits={viewerSettings.lightUnits}
             bind:transmissionMode={viewerSettings.transmissionMode}
             bind:transmissionQuality={viewerSettings.transmissionQuality}
             bind:normalMapStrength={viewerSettings.normalMapStrength}

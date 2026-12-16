@@ -17,6 +17,7 @@ describe("+page.svelte RenderingTab bindings", () => {
       "metalnessScale",
       "udimMipmaps",
       "shadowBiasScale",
+      "lightUnits",
     ];
     for (const prop of props) {
       expect(page).toContain(`bind:${prop}={viewerSettings.${prop}}`);

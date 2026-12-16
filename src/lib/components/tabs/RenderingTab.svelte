@@ -26,6 +26,7 @@
     lightElevation = $bindable(),
     lightingSource = $bindable(),
     sceneLightScale = $bindable(),
+    lightUnits = $bindable("usd"),
     transmissionMode = $bindable(),
     transmissionQuality = $bindable(),
     normalMapStrength = $bindable(),
@@ -170,6 +171,13 @@
         <option value="auto">Auto (stage lights when present)</option>
         <option value="scene">Stage Lights Only</option>
         <option value="studio">Studio Rig Only</option>
+      </select>
+    </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      Light Units
+      <select bind:value={lightUnits} onchange={saveGraphicsPreferences} class="dropdown">
+        <option value="usd">USD (physical)</option>
+        <option value="raw">Raw (legacy)</option>
       </select>
     </label>
     <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">

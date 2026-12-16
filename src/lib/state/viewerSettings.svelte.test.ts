@@ -9,6 +9,7 @@ beforeEach(() => {
   localStorage.clear();
   viewerSettings.lightingSource = "auto";
   viewerSettings.sceneLightScale = 1;
+  viewerSettings.lightUnits = "usd";
   viewerSettings.transmissionMode = "screen-space";
   viewerSettings.transmissionQuality = 1;
   viewerSettings.normalMapStrength = 1;
@@ -33,6 +34,16 @@ describe("graphics preferences", () => {
 
     expect(viewerSettings.lightingSource).toBe("scene");
     expect(viewerSettings.sceneLightScale).toBe(2.5);
+  });
+
+  it("round-trips the light units", () => {
+    viewerSettings.lightUnits = "raw";
+    saveGraphicsPreferences();
+
+    viewerSettings.lightUnits = "usd";
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.lightUnits).toBe("raw");
   });
 
   it("round-trips the transmission and normal-map settings", () => {
@@ -86,6 +97,7 @@ describe("graphics preferences", () => {
 
     expect(viewerSettings.lightingSource).toBe("auto");
     expect(viewerSettings.sceneLightScale).toBe(1);
+    expect(viewerSettings.lightUnits).toBe("usd");
     expect(viewerSettings.transmissionMode).toBe("screen-space");
     expect(viewerSettings.transmissionQuality).toBe(1);
     expect(viewerSettings.normalMapStrength).toBe(1);

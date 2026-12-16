@@ -65,6 +65,7 @@ const BASE = {
   lightElevation: 45,
   lightingSource: "auto",
   sceneLightScale: 1,
+  lightUnits: "usd",
   transmissionMode: "screen-space",
   transmissionQuality: 1,
   normalMapStrength: 1,
@@ -170,6 +171,50 @@ function groupNamed(name: string): HTMLElement {
   if (found === undefined) throw new Error(`no ${name} group rendered`);
   return found;
 }
+
+function lightUnitsSelect(): HTMLSelectElement {
+  const group = groupNamed("Lighting Source");
+  const label = [...group.querySelectorAll("label")].find((entry) =>
+    entry.textContent?.includes("Light Units"),
+  );
+  const select = label?.querySelector("select") as HTMLSelectElement | null;
+  if (select === null) throw new Error("no Light Units select rendered");
+  return select;
+}
+
+describe("RenderingTab light units setting", () => {
+  it("offers USD physical and raw legacy options from the bound prop", async () => {
+    render({ lightUnits: "raw" });
+    await tick();
+    const select = lightUnitsSelect();
+
+    expect([...select.options].map((option) => option.value)).toEqual(["usd", "raw"]);
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "USD (physical)",
+      "Raw (legacy)",
+    ]);
+    expect(select.value).toBe("raw");
+  });
+
+  it("defaults to USD physical when no unit prop is supplied", () => {
+    const { lightUnits: _lightUnits, ...withoutUnits } = BASE;
+    instance = mount(RenderingTab, { target: document.body, props: withoutUnits });
+
+    expect(lightUnitsSelect().value).toBe("usd");
+  });
+
+  it("saves the preferences when the light units change", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save });
+    await tick();
+    const select = lightUnitsSelect();
+
+    await choose(select, "raw");
+
+    expect(select.value).toBe("raw");
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+});
 
 function materialGroup(): HTMLElement {
   return groupNamed("Materials");
