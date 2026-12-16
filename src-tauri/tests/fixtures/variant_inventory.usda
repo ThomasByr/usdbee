@@ -1,0 +1,66 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# Multiple variant-bearing prims (one nested, one set with no authored
+# selection) plus a prim without variant sets for the inventory walk.
+def Xform "World"
+{
+    def Xform "Prop" (
+        prepend variantSets = ["color", "unset"]
+        variants = {
+            string color = "red"
+        }
+    )
+    {
+        variantSet "color" = {
+            "red" {
+                def Sphere "Shape"
+                {
+                    color3f[] primvars:displayColor = [(1, 0, 0)]
+                }
+            }
+            "blue" {
+                def Sphere "Shape"
+                {
+                    color3f[] primvars:displayColor = [(0, 0, 1)]
+                }
+            }
+        }
+        variantSet "unset" = {
+            "a" {
+                double scale = 1
+            }
+            "b" {
+                double scale = 2
+            }
+        }
+
+        def Xform "Nested"
+        {
+            def Xform "Inner" (
+                prepend variantSets = "trim"
+                variants = {
+                    string trim = "base"
+                }
+            )
+            {
+                variantSet "trim" = {
+                    "base" {
+                    }
+                    "sport" {
+                        def Cube "Spoiler"
+                        {
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    def Sphere "Plain"
+    {
+        double radius = 1
+    }
+}

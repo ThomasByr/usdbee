@@ -236,6 +236,7 @@ pub fn run() {
             stage::list_stages,
             stage::get_stage_tree,
             stage::get_prim_details,
+            stage::list_variant_sets,
             stage::get_scene_manifest,
             stage::get_time_codes,
             stage::get_geometry_data,

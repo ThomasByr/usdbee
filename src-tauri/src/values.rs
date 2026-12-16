@@ -3,7 +3,7 @@ use std::fmt;
 use openusd::gf;
 use openusd::sdf::{self, AssetPath, ListOp, ValueTypeName};
 use openusd::tf::Token;
-use openusd::usd::{Attribute, AttributeQuery, Prim, Stage, TimeCode};
+use openusd::usd::{Attribute, AttributeQuery, Prim, PrimPredicate, Stage, TimeCode};
 use openusd::vt::Value;
 use openusd_schemas::geom::XformOp;
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,13 @@ pub struct VariantSetInfo {
     pub name: String,
     pub authored_selection: Option<String>,
     pub options: Vec<String>,
+}
+
+/// Every variant set on one prim, as the stage-wide inventory reports it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrimVariantSets {
+    pub path: String,
+    pub sets: Vec<VariantSetInfo>,
 }
 
 /// Everything the inspector panel needs about one prim. `metadata` is a
@@ -691,7 +698,7 @@ fn attribute_info(attribute: &Attribute, time: Option<f64>) -> Result<AttributeI
     })
 }
 
-fn variant_sets(prim: &Prim) -> Result<Vec<VariantSetInfo>, String> {
+pub(crate) fn variant_sets(prim: &Prim) -> Result<Vec<VariantSetInfo>, String> {
     // The composed variant API answers what pxr's `UsdVariantSets`
     // answers: set names in composed order, each set's options and the
     // selection composition made for it. A set whose layer authors only
@@ -710,6 +717,43 @@ fn variant_sets(prim: &Prim) -> Result<Vec<VariantSetInfo>, String> {
             })
         })
         .collect()
+}
+
+/// Every composed prim carrying at least one variant set, sorted by path.
+/// A stage with no variants returns an empty vec. Per-prim errors propagate
+/// instead of dropping entries.
+pub fn stage_variant_sets(stage: &Stage) -> Result<Vec<PrimVariantSets>, String> {
+    let mut entries = Vec::new();
+    let mut first_error: Option<String> = None;
+    stage
+        .traverse(PrimPredicate::ALL, |path| {
+            if first_error.is_some() {
+                return;
+            }
+            let result = (|| -> Result<(), String> {
+                let prim = stage.prim(path.clone()).map_err(err)?;
+                if !prim.is_valid().map_err(err)? || prim.is_instance_proxy().map_err(err)? {
+                    return Ok(());
+                }
+                let sets = variant_sets(&prim)?;
+                if !sets.is_empty() {
+                    entries.push(PrimVariantSets {
+                        path: path.to_string(),
+                        sets,
+                    });
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                first_error = Some(error);
+            }
+        })
+        .map_err(err)?;
+    if let Some(error) = first_error {
+        return Err(error);
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(entries)
 }
 
 /// Human-readable composition arc summaries, read from the composed list-op

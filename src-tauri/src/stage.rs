@@ -33,7 +33,8 @@ use crate::resolver::stage_resolver;
 use crate::skinning::{skel_joint_transforms_vary, SkelAnimMemo, SkelCache};
 use crate::tessellation::{pack_geometry, tessellate_prim_with};
 use crate::values::{
-    local_transform, serialize_details, value_payload_to_sdf, PrimDetails, ValuePayload, XformQuery,
+    local_transform, serialize_details, stage_variant_sets, value_payload_to_sdf, PrimDetails,
+    PrimVariantSets, ValuePayload, XformQuery,
 };
 
 /// One attribute value a batched commit authors: the write
@@ -76,6 +77,10 @@ pub enum StageRequest {
         path: String,
         time: Option<f64>,
         reply: mpsc::Sender<Result<PrimDetails, String>>,
+    },
+    // Every composed prim carrying variant sets, sorted by path.
+    ListVariantSets {
+        reply: mpsc::Sender<Result<Vec<PrimVariantSets>, String>>,
     },
     GetManifest {
         time: Option<f64>,
@@ -854,6 +859,16 @@ fn spawn_stage_owner_for(
                     let response = match current_stage {
                         Some(ref stage) => {
                             catch_unwind(AssertUnwindSafe(|| serialize_details(stage, &path, time)))
+                                .unwrap_or_else(panic_reply)
+                        }
+                        None => Err("no stage open".to_string()),
+                    };
+                    let _ = reply.send(response);
+                }
+                StageRequest::ListVariantSets { reply } => {
+                    let response = match current_stage {
+                        Some(ref stage) => {
+                            catch_unwind(AssertUnwindSafe(|| stage_variant_sets(stage)))
                                 .unwrap_or_else(panic_reply)
                         }
                         None => Err("no stage open".to_string()),
@@ -5287,6 +5302,28 @@ pub fn request_stage_details(
             time,
             reply,
         })
+        .map_err(|_| "stage service unavailable".to_string())?;
+    response
+        .recv()
+        .map_err(|_| "stage service unavailable".to_string())?
+}
+
+// Async command so Tauri runs it off the main thread; the body stays
+// synchronous and blocks its runtime worker until the stage owner replies.
+#[tauri::command]
+pub async fn list_variant_sets(
+    stage_id: u64,
+    state: tauri::State<'_, StageState>,
+) -> Result<Vec<PrimVariantSets>, String> {
+    request_list_variant_sets(&state.sender(stage_id)?)
+}
+
+pub fn request_list_variant_sets(
+    sender: &mpsc::Sender<StageRequest>,
+) -> Result<Vec<PrimVariantSets>, String> {
+    let (reply, response) = mpsc::channel();
+    sender
+        .send(StageRequest::ListVariantSets { reply })
         .map_err(|_| "stage service unavailable".to_string())?;
     response
         .recv()

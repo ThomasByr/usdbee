@@ -323,3 +323,59 @@ fn set_metadata_active_true_reactivates_an_inactive_prim() {
     .expect_err("non-reactivation metadata on an inactive prim must fail");
     assert!(error.contains("inactive"), "got: {}", error);
 }
+
+#[test]
+fn stage_variant_sets_lists_only_variant_prims_sorted() {
+    let (state, _events) = owner_with_events();
+    open_via_owner(&state, "variant_inventory.usda");
+
+    // Select then clear: clearing drops the session opinion and the root's
+    // authored `color = "red"` composes again.
+    request_set_variant_selection(&state, "/World/Prop", "color", Some("blue"))
+        .expect("selecting a variant should succeed");
+    request_set_variant_selection(&state, "/World/Prop", "color", None)
+        .expect("clearing a variant should succeed");
+
+    let inventory = usdbee_lib::stage::request_list_variant_sets(&state.sender())
+        .expect("variant sets should serialize");
+    let paths: Vec<&str> = inventory.iter().map(|entry| entry.path.as_str()).collect();
+    assert_eq!(paths, vec!["/World/Prop", "/World/Prop/Nested/Inner"]);
+
+    for entry in &inventory {
+        let details = details_via_owner(&state, &entry.path, None);
+        assert_eq!(
+            entry.sets, details.variant_sets,
+            "inventory sets must match details for {}",
+            entry.path
+        );
+    }
+
+    let prop = &inventory[0];
+    assert_eq!(prop.sets.len(), 2);
+    assert_eq!(prop.sets[0].name, "color");
+    assert_eq!(prop.sets[0].options, vec!["blue", "red"]);
+    assert_eq!(prop.sets[0].authored_selection.as_deref(), Some("red"));
+    assert_eq!(prop.sets[1].name, "unset");
+    assert_eq!(prop.sets[1].options, vec!["a", "b"]);
+    assert_eq!(prop.sets[1].authored_selection, None);
+
+    let inner = &inventory[1];
+    assert_eq!(inner.sets.len(), 1);
+    assert_eq!(inner.sets[0].name, "trim");
+    assert_eq!(inner.sets[0].options, vec!["base", "sport"]);
+    assert_eq!(inner.sets[0].authored_selection.as_deref(), Some("base"));
+}
+
+#[test]
+fn stage_variant_sets_empty_for_stage_without_variants() {
+    let (state, _events) = owner_with_events();
+    open_via_owner(&state, "basic.usda");
+
+    let inventory = usdbee_lib::stage::request_list_variant_sets(&state.sender())
+        .expect("a stage without variants should return an empty list");
+    assert!(
+        inventory.is_empty(),
+        "expected no variant sets, got {:?}",
+        inventory
+    );
+}
