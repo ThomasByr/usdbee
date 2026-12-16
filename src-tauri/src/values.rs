@@ -955,7 +955,10 @@ pub(crate) fn world_transform(prim: &Prim, time: Option<f64>) -> Result<Option<[
             // An unevaluable ancestor would make the composed world wrong.
             return Ok(None);
         };
-        acc = matrix * acc;
+        // Row-vector convention: the world chain is local times every parent
+        // (`p * L_local * L_parent * ...`), so each ancestor multiplies on the
+        // right as the walk climbs from the prim.
+        acc = acc * matrix;
         if resets {
             break;
         }
@@ -1187,6 +1190,41 @@ mod tests {
             world_transform(&prim, None).unwrap(),
             Some(gf::Mat4d::translation([10.0, 0.0, 0.0]).0),
             "the world still composes the parent translate"
+        );
+    }
+
+    #[test]
+    fn world_composes_child_after_parent_in_row_vector_order() {
+        let stage = xforms_stage();
+        let world = |path: &str| {
+            let prim = stage
+                .prim(path)
+                .unwrap_or_else(|e| panic!("{path} resolvable: {e}"));
+            world_transform(&prim, None)
+                .unwrap_or_else(|e| panic!("{path} evaluates: {e}"))
+                .unwrap_or_else(|| panic!("{path} reports a world transform"))
+        };
+
+        // /World/Nested/Rotated: child rotateZ(90) under parent translate
+        // (10,0,0), itself under /World's translate (10,0,0). p * Rz * T(20)
+        // keeps the child origin at the parent's position (20,0,0).
+        let rotated = world("/World/Nested/Rotated");
+        assert_close(
+            &[
+                0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 20.0, 0.0, 0.0, 1.0,
+            ],
+            &rotated,
+        );
+
+        // /World/Scaled/Rotated: child rotateZ(90) under parent scale
+        // (2,1,1), under /World's translate (10,0,0). p * Rz * S preserves
+        // the parent's x scale before the child's rotation.
+        let scaled = world("/World/Scaled/Rotated");
+        assert_close(
+            &[
+                0.0, 1.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0,
+            ],
+            &scaled,
         );
     }
 

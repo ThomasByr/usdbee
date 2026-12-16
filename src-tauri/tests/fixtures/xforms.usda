@@ -89,6 +89,30 @@ def Xform "World"
     {
     }
 
+    def Xform "Nested"
+    {
+        double3 xformOp:translate = (10, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Xform "Rotated"
+        {
+            double xformOp:rotateZ = 90
+            uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+        }
+    }
+
+    def Xform "Scaled"
+    {
+        double3 xformOp:scale = (2, 1, 1)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+
+        def Xform "Rotated"
+        {
+            double xformOp:rotateZ = 90
+            uniform token[] xformOpOrder = ["xformOp:rotateZ"]
+        }
+    }
+
     def Xform "Matrix"
     {
         matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2, 3, 4, 1) )
