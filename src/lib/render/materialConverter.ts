@@ -236,8 +236,10 @@ function applySurfaceConstants(material: THREE.MeshPhysicalMaterial, surface: Pr
   }
   // The threshold discards fragments in any pass: three.js defines
   // USE_ALPHATEST from alphaTest alone. transparent = true is the spec R8 rule
-  // here, not a requirement of the discard, and it costs pass sorting.
-  if (surface.opacity_threshold != null) {
+  // here, not a requirement of the discard, and it costs pass sorting. Only a
+  // positive threshold activates it so the default 0 keeps opaque materials
+  // visible to the transmission opaque target.
+  if (typeof surface.opacity_threshold === "number" && surface.opacity_threshold > 0) {
     material.alphaTest = surface.opacity_threshold;
     material.transparent = true;
   }

@@ -270,6 +270,48 @@ describe("convertMaterial", () => {
     expect(opaque.transparent).toBe(false);
   });
 
+  it("ignores zero and negative opacity thresholds", () => {
+    for (const threshold of [0, -0.1]) {
+      const material = convertMaterial(
+        { name: "Opaque", surface: surface({ opacity_threshold: threshold }) },
+        null,
+        loader,
+      );
+      expect(material.alphaTest).toBe(0);
+      expect(material.transparent).toBe(false);
+    }
+  });
+
+  it("keeps the opacity rule with a zero threshold", () => {
+    const material = convertMaterial(
+      { name: "Glass", surface: surface({ opacity: 0.5, opacity_threshold: 0 }) },
+      null,
+      loader,
+    );
+    expect(material.opacity).toBe(0.5);
+    expect(material.transparent).toBe(true);
+  });
+
+  it("keeps opaque with a null threshold", () => {
+    const material = convertMaterial(
+      { name: "Opaque", surface: surface({ opacity_threshold: null }) },
+      null,
+      loader,
+    );
+    expect(material.alphaTest).toBe(0);
+    expect(material.transparent).toBe(false);
+  });
+
+  it("applies a positive opacity threshold", () => {
+    const material = convertMaterial(
+      { name: "Trim", surface: surface({ opacity_threshold: 0.4 }) },
+      null,
+      loader,
+    );
+    expect(material.alphaTest).toBe(0.4);
+    expect(material.transparent).toBe(true);
+  });
+
   it("applies transmission without going transparent and records the authored value", () => {
     const material = convertMaterial(
       { name: "Glass", surface: surface({ transmission: 1.4 }) },
