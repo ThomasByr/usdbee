@@ -21,7 +21,7 @@ use openusd_schemas::shade::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::mtlx::{self, MtlxSource};
+use crate::mtlx::{self, MtlxMemo, MtlxSource};
 use crate::parser::display_path;
 use crate::resolver::stage_resolver;
 use crate::values::{serialize_payload, ValuePayload};
@@ -208,6 +208,7 @@ pub(crate) fn bound_material_target(
     stage: &Stage,
     prim: &openusd::usd::Prim,
     cache: &mut BindingCache,
+    mtlx_memo: &mut MtlxMemo,
 ) -> Result<Option<sdf::Path>, String> {
     // Spec R1: the viewport renders the preview purpose, so that query comes
     // first; `full` then rescues a mesh bound only at full purpose.
@@ -223,21 +224,25 @@ pub(crate) fn bound_material_target(
             continue;
         };
         let target = resolved.material_path().clone();
-        if material_target_is_acceptable(stage, &target)? {
+        if material_target_is_acceptable(stage, &target, mtlx_memo)? {
             return Ok(Some(target));
         }
     }
     Ok(None)
 }
 
-fn material_target_is_acceptable(stage: &Stage, target: &sdf::Path) -> Result<bool, String> {
+fn material_target_is_acceptable(
+    stage: &Stage,
+    target: &sdf::Path,
+    mtlx_memo: &mut MtlxMemo,
+) -> Result<bool, String> {
     let target_prim = stage
         .prim(target.clone())
         .map_err(|error| format!("invalid material path '{}': {}", target, error))?;
     if target_prim.is_valid().map_err(err)? {
         return Ok(Material::from_prim(target_prim).map_err(err)?.is_some());
     }
-    Ok(mtlx::source_for(stage, target.as_str()).is_some())
+    Ok(mtlx::source_for_with_memo(stage, target.as_str(), mtlx_memo).is_some())
 }
 
 /// How many UsdTransform2d hops an `st` chain is followed through.
@@ -251,7 +256,7 @@ const MAX_ST_HOPS: usize = 4;
 /// dangling `.mtlx` MaterialX document answers the target's name with
 /// `mtlx_source` set and `surface: None`.
 pub fn material_info(stage: &Stage, path: &str) -> Result<MaterialInfo, String> {
-    material_info_memoized(stage, path, &mut UdimMemo::new())
+    material_info_with_memos(stage, path, &mut UdimMemo::new(), &mut MtlxMemo::new())
 }
 
 /// `material_info` through a stage-open's UDIM memo, so a texture shared by
@@ -261,6 +266,18 @@ pub fn material_info_memoized(
     path: &str,
     udim_memo: &mut UdimMemo,
 ) -> Result<MaterialInfo, String> {
+    material_info_with_memos(stage, path, udim_memo, &mut MtlxMemo::new())
+}
+
+/// `material_info` through the stage owner's UDIM and MaterialX declaration
+/// memos; the owner also memoizes the whole result per resolved path in
+/// `ResolveMemo` for the current edit epoch.
+pub fn material_info_with_memos(
+    stage: &Stage,
+    path: &str,
+    udim_memo: &mut UdimMemo,
+    mtlx_memo: &mut MtlxMemo,
+) -> Result<MaterialInfo, String> {
     let prim_path =
         sdf::try_into_path(path).map_err(|e| format!("invalid prim path '{}': {}", path, e))?;
     let prim = stage.prim(prim_path).map_err(err)?;
@@ -268,7 +285,7 @@ pub fn material_info_memoized(
         // A MaterialX binding target never composes (no `.mtlx` layer format),
         // yet the frontend asks for it by the path it holds. The arc above it
         // names the document, so answer from there instead of failing.
-        let Some(mtlx_source) = mtlx::source_for(stage, path) else {
+        let Some(mtlx_source) = mtlx::source_for_with_memo(stage, path, mtlx_memo) else {
             return Err(format!("prim not found: {}", path));
         };
         return Ok(unbound(
@@ -282,7 +299,7 @@ pub fn material_info_memoized(
     }
 
     let mut bindings = BindingCache::default();
-    let Some(target) = bound_material_target(stage, &prim, &mut bindings)? else {
+    let Some(target) = bound_material_target(stage, &prim, &mut bindings, mtlx_memo)? else {
         return Ok(unbound(prim.path().name().unwrap_or_default(), None));
     };
     let target_prim = stage.prim(target.clone()).map_err(err)?;
@@ -291,7 +308,7 @@ pub fn material_info_memoized(
             return serialize_material(&material, udim_memo);
         }
     }
-    let mtlx_source = mtlx::source_for(stage, target.as_str());
+    let mtlx_source = mtlx::source_for_with_memo(stage, target.as_str(), mtlx_memo);
     Ok(unbound(target.name().unwrap_or_default(), mtlx_source))
 }
 
@@ -321,7 +338,7 @@ fn serialize_material(
         displacement: displacement(material)?,
         has_volume: material.volume_source(&[]).map_err(err)?.is_some(),
         mtlx_source: None,
-        embedded_mtlx: match mtlx::embedded_from_material(material) {
+        embedded_mtlx: match embedded_mtlx(material) {
             Ok(embedded) => embedded,
             Err(error) => {
                 eprintln!(
@@ -333,6 +350,21 @@ fn serialize_material(
             }
         },
     })
+}
+
+#[cfg(test)]
+static EMBEDDED_EXTRACTIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn embedded_extractions() -> usize {
+    EMBEDDED_EXTRACTIONS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn embedded_mtlx(material: &Material) -> Result<Option<mtlx::EmbeddedMtlx>, String> {
+    #[cfg(test)]
+    EMBEDDED_EXTRACTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    mtlx::embedded_from_material(material)
 }
 
 /// The Material's displacement terminal (spec R6). The terminal walk stops on

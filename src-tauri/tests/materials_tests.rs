@@ -6,7 +6,9 @@ use common::spawn_stage_owner;
 use usdbee_lib::materials::{
     material_info, MaterialInfo, PreviewSurface, TextureInput, UvTransform,
 };
-use usdbee_lib::stage::{open_stage, request_material_batch, request_material_data};
+use usdbee_lib::stage::{
+    open_stage, request_material_batch, request_material_data, request_set_variant_selection,
+};
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -513,6 +515,37 @@ fn material_request_without_open_stage_fails() {
     // command shape (including get_material_data) routes through.
     let state = spawn_stage_owner();
     assert_eq!(state.state.sender(0).unwrap_err(), "no stage 0");
+}
+
+#[test]
+fn material_memo_is_cleared_by_a_variant_selection_edit() {
+    let state = spawn_stage_owner();
+    open_via_owner(&state, "embedded_mtlx.usda");
+
+    let before = request_material_data(&state.sender(), "/World/Looks/GraphMaterial")
+        .expect("material resolves");
+    let embedded = before.embedded_mtlx.as_ref().expect("embedded graph");
+    assert_eq!(embedded.surface_type, "standard_surface");
+    // A repeat read is the memo hit path, still answering the same material.
+    let again = request_material_data(&state.sender(), "/World/Looks/GraphMaterial")
+        .expect("material resolves");
+    assert_eq!(again, before);
+
+    request_set_variant_selection(
+        &state.sender(),
+        "/World/Looks",
+        "material_model",
+        Some("open_pbr_surface"),
+    )
+    .expect("variant selection should succeed");
+
+    let after = request_material_data(&state.sender(), "/World/Looks/GraphMaterial")
+        .expect("material resolves after the edit");
+    let after_embedded = after.embedded_mtlx.as_ref().expect("embedded graph");
+    assert_eq!(
+        after_embedded.surface_type, "open_pbr_surface",
+        "the post-edit extraction reflects the selected variant"
+    );
 }
 
 #[test]

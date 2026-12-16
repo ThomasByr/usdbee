@@ -3,6 +3,8 @@
 // scene centers on would depend on how long the load took.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -27,7 +29,8 @@ import {
 import type { LightInfo, PreviewSurface } from "../stage/types";
 import { clearUdimAtlases, convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 import { loadCachedTexture } from "./textureCache";
-import { renderState, prefetchPoses } from "./renderState.svelte";
+import { applyMtlxResolution } from "../materialx/resolve";
+import { clearRenderCaches, renderState, prefetchPoses } from "./renderState.svelte";
 import { invalidatePoseBuffer, isPrefetchDead, poseCoverage, takePose } from "./posePrefetch";
 import * as frameDiag from "../perf/frameDiag";
 import { loadOrchestrator } from "../state/loadOrchestrator.svelte";
@@ -872,6 +875,117 @@ describe("resetLoadedScene", () => {
     expect(kit.hasAnimation).toBe(false);
     expect(kit.animationDuration).toBe(0);
     expect(kit.animationProgress).toBe(0);
+  });
+});
+
+describe("render cache lifetime", () => {
+  const KING = readFileSync(
+    fileURLToPath(new URL("../materialx/fixtures/King_mat.mtlx", import.meta.url)),
+    "utf8",
+  );
+  const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
+
+  it("keeps texture and MaterialX caches across a same-stage rebuild and clears them on reset/close", async () => {
+    clearRenderCaches();
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(true);
+    const loadSceneSpy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockResolvedValue(namedGroup("/Scene/Shape").group);
+    try {
+      const load = vi.fn((onLoad: () => void) => {
+        onLoad();
+        return new THREE.Texture();
+      });
+      await loadCachedTexture("/Textures/cache_life.png", () => {}, load);
+      expect(load).toHaveBeenCalledTimes(1);
+
+      const fetchDocument = vi.fn(async () => KING);
+      const deps = { fetchDocument, coreUrl: CORE_URL };
+      const info = {
+        name: "Mat",
+        surface: null,
+        mtlx_source: { file_path: "/assets/cache-life/King_mat.mtlx", material_name: "M_King_B" },
+      };
+      await applyMtlxResolution([info], deps);
+      expect(fetchDocument).toHaveBeenCalledTimes(1);
+
+      const kit = integrateKit();
+      kit.loadedGroup = new THREE.Group();
+      kit.scene!.add(kit.loadedGroup);
+      const rebuilt = await refreshSceneAfterEdit(kit, ["/"]);
+      expect(rebuilt).toBe(true);
+
+      await loadCachedTexture("/Textures/cache_life.png", () => {}, load);
+      expect(load).toHaveBeenCalledTimes(1);
+      await applyMtlxResolution([info], deps);
+      expect(fetchDocument).toHaveBeenCalledTimes(1);
+
+      resetLoadedScene(kit);
+      await loadCachedTexture("/Textures/cache_life.png", () => {}, load);
+      expect(load).toHaveBeenCalledTimes(2);
+      await applyMtlxResolution([info], deps);
+      expect(fetchDocument).toHaveBeenCalledTimes(2);
+    } finally {
+      refreshSpy.mockRestore();
+      loadSceneSpy.mockRestore();
+      clearRenderCaches();
+    }
+  });
+
+  it("clears the stage caches when a new stage enters through loadRustScene", async () => {
+    clearRenderCaches();
+    const loadSceneSpy = vi.spyOn(renderState, "loadRenderScene").mockResolvedValue(null);
+    try {
+      const load = vi.fn((onLoad: () => void) => {
+        onLoad();
+        return new THREE.Texture();
+      });
+      await loadCachedTexture("/Textures/stage_enter.png", () => {}, load);
+      expect(load).toHaveBeenCalledTimes(1);
+
+      await loadRustScene({ scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit);
+      await loadCachedTexture("/Textures/stage_enter.png", () => {}, load);
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      loadSceneSpy.mockRestore();
+      clearRenderCaches();
+    }
+  });
+
+  it("keeps the UDIM atlas cache across a keepCaches reset and drops it on a full reset", async () => {
+    clearRenderCaches();
+    const kit = integrateKit();
+    const loader = vi.fn(async () => new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1));
+    const surface: PreviewSurface = {
+      diffuse_color: null,
+      roughness: null,
+      metallic: null,
+      opacity: null,
+      normal: null,
+      textures: [
+        {
+          input: "diffuseColor",
+          file_path: "/cache/cache_life.<UDIM>.png",
+          st_primvar: "st",
+          udim_tiles: [{ tile: 1001, file_path: "/cache/cache_life.1001.png" }],
+        },
+      ],
+    };
+    try {
+      convertMaterial({ name: "Udim", surface }, null, loader);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(loader).toHaveBeenCalledTimes(1);
+
+      resetLoadedScene(kit, { keepCaches: true });
+      convertMaterial({ name: "Udim", surface }, null, loader);
+      expect(loader).toHaveBeenCalledTimes(1);
+
+      resetLoadedScene(kit);
+      convertMaterial({ name: "Udim", surface }, null, loader);
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      clearRenderCaches();
+    }
   });
 });
 

@@ -27,7 +27,8 @@ use serde::{Deserialize, Serialize};
 use crate::cameras::{stage_cameras, CameraInfo};
 use crate::fetcher::get_usdbee_cache_dir;
 use crate::lights::{stage_lights, LightInfo};
-use crate::materials::{material_info_memoized, MaterialInfo};
+use crate::materials::{material_info_with_memos, MaterialInfo};
+use crate::mtlx::MtlxMemo;
 use crate::parser::{dependency_scan_from_stage, display_path, DependencyScan};
 use crate::resolver::stage_resolver;
 use crate::skinning::{skel_joint_transforms_vary, SkelAnimMemo, SkelCache};
@@ -879,12 +880,17 @@ fn spawn_stage_owner_for(
                     let response = match current_stage {
                         Some(ref stage) => catch_unwind(AssertUnwindSafe(|| {
                             if manifest_skeleton.is_none() {
-                                manifest_skeleton = Some(ManifestSkeleton::build(stage)?);
+                                manifest_skeleton =
+                                    Some(ManifestSkeleton::build(stage, &mut resolve_memo.mtlx)?);
                             }
                             let skeleton = manifest_skeleton
                                 .as_ref()
                                 .ok_or_else(|| "manifest skeleton build failed".to_string())?;
-                            let mut ctx = WalkCtx::new(&mut transform_memo, &mut xform_queries);
+                            let mut ctx = WalkCtx::new(
+                                &mut transform_memo,
+                                &mut xform_queries,
+                                &mut resolve_memo.mtlx,
+                            );
                             render_children(
                                 skeleton,
                                 &skeleton.root_children,
@@ -902,12 +908,17 @@ fn spawn_stage_owner_for(
                     let response = match current_stage {
                         Some(ref stage) => catch_unwind(AssertUnwindSafe(|| {
                             if manifest_skeleton.is_none() {
-                                manifest_skeleton = Some(ManifestSkeleton::build(stage)?);
+                                manifest_skeleton =
+                                    Some(ManifestSkeleton::build(stage, &mut resolve_memo.mtlx)?);
                             }
                             let skeleton = manifest_skeleton
                                 .as_ref()
                                 .ok_or_else(|| "manifest skeleton build failed".to_string())?;
-                            let mut ctx = WalkCtx::new(&mut transform_memo, &mut xform_queries);
+                            let mut ctx = WalkCtx::new(
+                                &mut transform_memo,
+                                &mut xform_queries,
+                                &mut resolve_memo.mtlx,
+                            );
                             delta_children(
                                 skeleton,
                                 &skeleton.root_children,
@@ -927,7 +938,8 @@ fn spawn_stage_owner_for(
                     let response = match current_stage {
                         Some(ref stage) => catch_unwind(AssertUnwindSafe(|| {
                             if manifest_skeleton.is_none() {
-                                manifest_skeleton = Some(ManifestSkeleton::build(stage)?);
+                                manifest_skeleton =
+                                    Some(ManifestSkeleton::build(stage, &mut resolve_memo.mtlx)?);
                             }
                             Ok(manifest_skeleton
                                 .as_ref()
@@ -3326,7 +3338,7 @@ struct ManifestSkeleton {
 }
 
 impl ManifestSkeleton {
-    fn build(stage: &Stage) -> Result<ManifestSkeleton, String> {
+    fn build(stage: &Stage, mtlx_memo: &mut MtlxMemo) -> Result<ManifestSkeleton, String> {
         let mut skeleton = ManifestSkeleton {
             facts: HashMap::new(),
             root_children: Vec::new(),
@@ -3340,6 +3352,7 @@ impl ManifestSkeleton {
             // post-walk union below derives `time_codes` from them.
             sampled_attrs: Vec::new(),
             bindings: BindingCache::default(),
+            mtlx: mtlx_memo,
         };
         let pseudo_root = stage
             .prim(sdf::Path::abs_root())
@@ -3389,11 +3402,12 @@ impl ManifestSkeleton {
 
 /// Mutable state shared across one skeleton build: the prototype fixpoint
 /// queue, motion audit, sampled attributes and one binding cache.
-struct SkeletonBuild {
+struct SkeletonBuild<'a> {
     pending: Vec<sdf::Path>,
     skel_memo: SkelAnimMemo,
     sampled_attrs: Vec<Attribute>,
     bindings: BindingCache,
+    mtlx: &'a mut MtlxMemo,
 }
 
 /// Facts for one prim and (recursively) its whole subtree, inserted keyed by
@@ -3404,7 +3418,7 @@ fn build_facts(
     stage: &Stage,
     prim: &openusd::usd::Prim,
     skeleton: &mut ManifestSkeleton,
-    build: &mut SkeletonBuild,
+    build: &mut SkeletonBuild<'_>,
     ancestor_visibility_animated: bool,
 ) -> Result<Vec<String>, String> {
     let type_name = prim
@@ -3501,7 +3515,7 @@ fn build_facts(
             static_visible,
             self_visibility_animated,
             material: if renders {
-                resolved_material(stage, prim, &mut build.bindings)
+                resolved_material(stage, prim, &mut build.bindings, build.mtlx)
             } else {
                 None
             },
@@ -3562,8 +3576,9 @@ fn resolved_material(
     stage: &Stage,
     prim: &openusd::usd::Prim,
     bindings: &mut BindingCache,
+    mtlx_memo: &mut MtlxMemo,
 ) -> Option<String> {
-    match crate::materials::bound_material_target(stage, prim, bindings) {
+    match crate::materials::bound_material_target(stage, prim, bindings, mtlx_memo) {
         Ok(target) => target.map(|path| path.to_string()),
         Err(error) => {
             eprintln!(
@@ -3950,7 +3965,7 @@ fn prototype_children(
         children.push(RenderNode {
             path: synthetic_path,
             name: format!("{}{}", PROTO_PREFIX, index),
-            material: resolved_material(prim.stage(), &prototype.prim, &mut ctx.bindings),
+            material: resolved_material(prim.stage(), &prototype.prim, &mut ctx.bindings, ctx.mtlx),
             double_sided: if proto_renders_geometry {
                 prototype.double_sided
             } else {
@@ -4005,15 +4020,22 @@ struct WalkCtx<'a> {
     queries: &'a mut XformQueries,
     /// Binding cache for prototype-root resolutions within one walk.
     bindings: BindingCache,
+    /// Stage-owned MaterialX declaration memo, reused across walks.
+    mtlx: &'a mut MtlxMemo,
 }
 
 impl<'a> WalkCtx<'a> {
-    fn new(transforms: &'a mut TransformMemo, queries: &'a mut XformQueries) -> Self {
+    fn new(
+        transforms: &'a mut TransformMemo,
+        queries: &'a mut XformQueries,
+        mtlx: &'a mut MtlxMemo,
+    ) -> Self {
         Self {
             prototypes: PrototypeMemo::new(),
             transforms,
             queries,
             bindings: BindingCache::default(),
+            mtlx,
         }
     }
 }
@@ -4432,10 +4454,11 @@ pub fn serialize_render_manifest(
     // reuses it; this free entry point (used by tests and any direct caller)
     // rebuilds it per call so the walk stays self-contained. Output shape
     // and semantics are unchanged either way — a pure perf refactor.
-    let skeleton = ManifestSkeleton::build(stage)?;
     let mut transforms = new_transform_memo();
     let mut queries = new_xform_queries();
-    let mut ctx = WalkCtx::new(&mut transforms, &mut queries);
+    let mut mtlx = MtlxMemo::new();
+    let skeleton = ManifestSkeleton::build(stage, &mut mtlx)?;
+    let mut ctx = WalkCtx::new(&mut transforms, &mut queries, &mut mtlx);
     render_children(&skeleton, &skeleton.root_children, time, false, &mut ctx)
 }
 
@@ -4443,10 +4466,11 @@ pub fn serialize_animated_manifest(
     stage: &Stage,
     time: Option<f64>,
 ) -> Result<Vec<RenderNode>, String> {
-    let skeleton = ManifestSkeleton::build(stage)?;
     let mut transforms = new_transform_memo();
     let mut queries = new_xform_queries();
-    let mut ctx = WalkCtx::new(&mut transforms, &mut queries);
+    let mut mtlx = MtlxMemo::new();
+    let skeleton = ManifestSkeleton::build(stage, &mut mtlx)?;
+    let mut ctx = WalkCtx::new(&mut transforms, &mut queries, &mut mtlx);
     delta_children(
         &skeleton,
         &skeleton.root_children,
@@ -4866,6 +4890,11 @@ struct ResolveMemo {
     by_path: HashMap<String, String>,
     /// The material arms' resolved UDIM tile lists (see materials::UdimMemo).
     udim: crate::materials::UdimMemo,
+    /// Document declaration scans for MaterialX source lookups (stage epoch).
+    mtlx: MtlxMemo,
+    /// One serialized material per resolved prim/binding path, cleared with
+    /// the rest of the memo after every committed mutation.
+    materials: HashMap<String, MaterialInfo>,
 }
 
 impl ResolveMemo {
@@ -4873,12 +4902,16 @@ impl ResolveMemo {
         Self {
             by_path: HashMap::new(),
             udim: crate::materials::UdimMemo::new(),
+            mtlx: MtlxMemo::new(),
+            materials: HashMap::new(),
         }
     }
 
     fn clear(&mut self) {
         self.by_path.clear();
         self.udim.clear();
+        self.mtlx.clear();
+        self.materials.clear();
     }
 }
 
@@ -5082,13 +5115,13 @@ fn pose_frame_bytes(
         return Ok(frame.to_vec());
     }
     if manifest_skeleton.is_none() {
-        *manifest_skeleton = Some(ManifestSkeleton::build(stage)?);
+        *manifest_skeleton = Some(ManifestSkeleton::build(stage, &mut resolve_memo.mtlx)?);
     }
     let skeleton = manifest_skeleton
         .as_ref()
         .ok_or_else(|| "manifest skeleton build failed".to_string())?;
     let nodes = {
-        let mut ctx = WalkCtx::new(transforms, xform_queries);
+        let mut ctx = WalkCtx::new(transforms, xform_queries, &mut resolve_memo.mtlx);
         delta_children(
             skeleton,
             &skeleton.root_children,
@@ -5207,8 +5240,14 @@ fn resolved_material_info(
     memo: &mut ResolveMemo,
     path: &str,
 ) -> Result<MaterialInfo, String> {
-    let resolved = resolved_render_path(stage, memo, path)?.to_string();
-    material_info_memoized(stage, &resolved, &mut memo.udim)
+    let resolved = resolved_render_path(stage, memo, path)?;
+    let key = resolved.to_string();
+    if let Some(info) = memo.materials.get(&key) {
+        return Ok(info.clone());
+    }
+    let info = material_info_with_memos(stage, &key, &mut memo.udim, &mut memo.mtlx)?;
+    memo.materials.insert(key, info.clone());
+    Ok(info)
 }
 
 /// Packed geometry bytes for one prim, tessellating on demand and caching the
@@ -6095,6 +6134,51 @@ pub fn request_list_stage_layers(
     response
         .recv()
         .map_err(|_| "stage service unavailable".to_string())?
+}
+
+#[cfg(test)]
+mod material_memo_tests {
+    use super::*;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    #[test]
+    fn material_lookup_is_memoized_and_refreshes_after_clear() {
+        let (stage, _) = open_stage(&fixture("embedded_mtlx.usda")).expect("stage opens");
+        let mut memo = ResolveMemo::new();
+        let before = crate::materials::embedded_extractions();
+
+        let first = resolved_material_info(&stage, &mut memo, "/World/Looks/GraphMaterial")
+            .expect("material resolves");
+        assert_eq!(
+            crate::materials::embedded_extractions() - before,
+            1,
+            "first lookup extracts the embedded MaterialX once"
+        );
+
+        let second = resolved_material_info(&stage, &mut memo, "/World/Looks/GraphMaterial")
+            .expect("material resolves");
+        assert_eq!(second, first);
+        assert_eq!(
+            crate::materials::embedded_extractions() - before,
+            1,
+            "repeated lookup is a memo hit, not another extraction"
+        );
+
+        memo.clear();
+        let third = resolved_material_info(&stage, &mut memo, "/World/Looks/GraphMaterial")
+            .expect("material resolves");
+        assert_eq!(third, first);
+        assert_eq!(
+            crate::materials::embedded_extractions() - before,
+            2,
+            "clear forces a fresh extraction"
+        );
+    }
 }
 
 #[cfg(test)]

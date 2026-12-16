@@ -18,7 +18,7 @@ import {
   poseBufferAnchoredAt,
 } from "$lib/render/posePrefetch";
 import { disposeScene } from "$lib/render/sceneBuilder";
-import { clearTextureCache } from "$lib/render/textureCache";
+import { clearRenderCaches } from "$lib/render/renderState.svelte";
 import { isExrPath } from "$lib/render/textureLoaders";
 import { upAxisRotation } from "$lib/stage/upAxis";
 import * as frameDiag from "$lib/perf/frameDiag";
@@ -61,7 +61,7 @@ export function bindSelectionBox(viewer: SelectionTarget, node: THREE.Object3D |
   viewer.scene.add(viewer.selectionHelper);
 }
 
-export function resetLoadedScene(viewer: RendererKit) {
+export function resetLoadedScene(viewer: RendererKit, options: { keepCaches?: boolean } = {}) {
   if (viewer.loadedGroup && viewer.scene) {
     viewer.scene.remove(viewer.loadedGroup);
     disposeScene(viewer.loadedGroup);
@@ -72,9 +72,11 @@ export function resetLoadedScene(viewer: RendererKit) {
   // subtree was disposed. A rebuild re-binds both in integrateScene.
   viewer.selectedNode = null;
   if (viewer.selectionHelper) viewer.selectionHelper.visible = false;
-  // The only images the memo holds belong to the scene just dropped: a
-  // stage closed with no reload after it would keep them for the session.
-  clearTextureCache();
+  // The only images, atlases and MaterialX documents the caches hold belong
+  // to the stage just dropped: a stage closed with no reload after it would
+  // keep them for the session. A same-stage structural rebuild passes
+  // keepCaches so the stage's decoded data survives the fallback rebuild.
+  if (!options.keepCaches) clearRenderCaches();
   // The timeline bar reads these: left set, it would hang over the empty
   // view after a close and over the next stage for the whole load.
   viewer.hasAnimation = false;
@@ -231,6 +233,7 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
 
 export async function loadRustScene(viewer: RendererKit) {
   if (!viewer.scene) return;
+  // New stage/tab enter: the default reset drops the previous stage's caches.
   resetLoadedScene(viewer);
   viewer.animationProgress = 0;
   // The backend stream ends at 45 %: the upper half is this build.
@@ -276,7 +279,9 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
           fov: viewer.camera.fov,
         }
       : null;
-  resetLoadedScene(viewer);
+  // A same-stage structural fallback rebuild reuses the stage's decoded
+  // textures, UDIM atlases and parsed MaterialX documents.
+  resetLoadedScene(viewer, { keepCaches: true });
   const group = await renderState.loadRenderScene(renderState.time ?? 0, loadOrchestrator.dependencies ?? {});
   if (!group) return false;
   integrateScene(viewer, group);

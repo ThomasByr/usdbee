@@ -77,6 +77,18 @@ let queuedRefresh: string[] | null = null;
 // the whole scene. Plain, like the other queue state — never rendered.
 let queuedVerdict: ReturnType<typeof Promise.withResolvers<boolean>> | null = null;
 
+// Stage-owned caches: kept across same-stage rebuilds, cleared on stage
+// open and close/reset. The material/texture caches key everything by file
+// path, so a new stage cannot reuse the old stage's images or documents.
+export function clearRenderCaches(): void {
+  clearTextureCache();
+  // Atlases are shared per tile set and are not disposed by material removal
+  // (disposeScene only disposes top-level material textures), so they can
+  // outlive one scene like the decoded tiles they were built from.
+  clearUdimAtlases();
+  clearMtlxCache();
+}
+
 // Reads and clears the queued step in one go: every drain does exactly this.
 function takeQueuedTime(): QueuedStep | null {
   const pending = queuedTime;
@@ -751,16 +763,9 @@ export const renderState = $state({
   ): Promise<THREE.Group | null> {
     const generation = ++loadGeneration;
     const loadId = ++sceneLoadId;
-    // F6: the texture memo covers ONE load — the old scene's clones were
-    // disposed by whoever dropped it, so the images they shared go too
-    // before the new build repopulates the memo.
-    clearTextureCache();
-    // UDIM atlases are shared per tile set for one load, so they follow the
-    // same lifetime: the materials that sampled them are already gone.
-    clearUdimAtlases();
-    // The parsed MaterialX documents follow the load too: a .mtlx edited on
-    // disk must be read again, not served from the first parse.
-    clearMtlxCache();
+    // Cache lifetime spans the open stage: clearRenderCaches runs on stage
+    // open/close, not per load, so same-stage rebuilds reuse decoded textures,
+    // UDIM atlases and parsed MaterialX documents.
     // Only this load's resolver answers may reach its notice: its own fetcher
     // compares the generation before it collects, so a superseded build's
     // late answer is dropped instead of merging into this array.

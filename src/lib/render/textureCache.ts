@@ -92,9 +92,10 @@ function cloneWhenDecoded(entry: CacheEntry): Promise<THREE.Texture> {
   return entry.decoded.then(() => entry.texture!.clone());
 }
 
-// Called at the start of every scene load, right after the previous scene
-// was disposed: the next scene decodes from scratch, so no image from a
-// closed or superseded scene can resurface.
+// Called on stage open/close (renderState.clearRenderCaches): the next
+// stage decodes from scratch, so no image from a closed or superseded stage
+// can resurface. Material disposal disposes clones, never the shared source,
+// so entries stay usable across same-stage rebuilds.
 export function clearTextureCache(): void {
   cache.clear();
 }

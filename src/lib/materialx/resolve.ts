@@ -56,7 +56,9 @@ function readMaterials(filePath: string, deps: MtlxResolverDeps): Promise<MtlxDo
   return document;
 }
 
-// The parse follows the load, so a document edited on disk is read again.
+// The parse stays cached for the open stage: cleared on stage open/close
+// (renderState.clearRenderCaches), not per rebuild. A .mtlx edited on disk
+// while the stage stays open is read again only after reopening the stage.
 export function clearMtlxCache(): void {
   documents.clear();
 }

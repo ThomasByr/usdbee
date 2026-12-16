@@ -376,8 +376,8 @@ function atlasKey(input: TextureInput, tiles: UdimTile[]): string {
   return [space, ...tiles.map((tile) => `${tile.tile}:${tile.file_path}`)].join("|");
 }
 
-// Called where the texture cache is cleared (a new scene load): the materials
-// that sampled these atlases are already disposed.
+// Called on stage open/close (renderState.clearRenderCaches): the materials
+// that sampled these atlases are disposed, and no atlas survives the stage.
 export function clearUdimAtlases(): void {
   for (const built of atlases.values()) built.atlas.dispose();
   atlases.clear();

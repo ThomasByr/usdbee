@@ -22,6 +22,7 @@ import { invoke } from "@tauri-apps/api/core";
 import * as THREE from "three";
 import {
   advanceStageTime,
+  clearRenderCaches,
   prefetchPoses,
   renderState,
   snapToTimeCodes,
@@ -1842,14 +1843,21 @@ describe("texture dedup", () => {
       expect(maps[0]!.map).not.toBe(maps[1]!.map);
       expect(maps[0]!.map!.source).toBe(maps[1]!.map!.source);
 
-      // Scene disposal must not leave the memo behind: the next build loads
-      // the file again instead of serving a texture from the closed scene.
+      // A same-stage rebuild reuses the cached decode; only a stage
+      // open/close clear (clearRenderCaches) drops it.
       disposeScene(group!);
       const rebuilt = await renderState.loadRenderScene();
       await flushTextures();
       expect(rebuilt).toBeTruthy();
+      expect(loadSpy).toHaveBeenCalledOnce();
+
+      clearRenderCaches();
+      const afterClear = await renderState.loadRenderScene();
+      await flushTextures();
+      expect(afterClear).toBeTruthy();
       expect(loadSpy).toHaveBeenCalledTimes(2);
     } finally {
+      clearRenderCaches();
       loadSpy.mockRestore();
     }
   });

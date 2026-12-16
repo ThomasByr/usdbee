@@ -2,8 +2,9 @@
 //! file and the material name inside it. Nothing is parsed here, so the
 //! frontend can decide what to do with the document later.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use openusd::sdf;
 use openusd::usd::{self, PrimPredicate, SchemaBase, Stage};
@@ -25,6 +26,73 @@ pub struct MtlxSource {
     pub material_name: String,
 }
 
+/// One document's declaration scan, stamped with the file facts that produced
+/// it. A rewrite changes at least the length or the modification time.
+struct CachedDeclarations {
+    len: u64,
+    modified: Option<SystemTime>,
+    names: HashSet<String>,
+}
+
+/// Owner-thread `.mtlx` declaration cache: one read+XML scan per candidate
+/// document per stage epoch, checked against the file's (len, mtime) stamp.
+/// Owned beside ResolveMemo and cleared on stage open/close; deliberately not
+/// a process-global map so stages cannot share stale file facts.
+#[derive(Default)]
+pub struct MtlxMemo {
+    declarations: HashMap<String, CachedDeclarations>,
+    #[cfg(test)]
+    reads: usize,
+}
+
+impl MtlxMemo {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.declarations.clear();
+    }
+
+    /// Whether the document at `file_path` declares a material named
+    /// `material_name`. An unreadable or unstatable file answers `false` and
+    /// is not cached, so a repaired file is retried on the next lookup.
+    // shortcut: stamp is (len, mtime); same-second same-length rewrite on a
+    // coarse filesystem stays cached until the stage reopens or memo clears
+    fn declares_material(&mut self, file_path: &str, material_name: &str) -> bool {
+        let Ok(metadata) = std::fs::metadata(file_path) else {
+            self.declarations.remove(file_path);
+            return false;
+        };
+        let len = metadata.len();
+        let modified = metadata.modified().ok();
+        if let Some(cached) = self.declarations.get(file_path) {
+            if cached.len == len && cached.modified == modified {
+                return cached.names.contains(material_name);
+            }
+        }
+        let Ok(text) = read_document(file_path) else {
+            self.declarations.remove(file_path);
+            return false;
+        };
+        #[cfg(test)]
+        {
+            self.reads += 1;
+        }
+        let names = declared_materials(&text);
+        let declared = names.contains(material_name);
+        self.declarations.insert(
+            file_path.to_string(),
+            CachedDeclarations {
+                len,
+                modified,
+                names,
+            },
+        );
+        declared
+    }
+}
+
 /// The MaterialX document behind the binding target `target_path`, `None` when
 /// no ancestor of the target references a `.mtlx` file. The target prim is
 /// never composed, so its reference arcs are read from its ancestors' paths;
@@ -32,6 +100,16 @@ pub struct MtlxSource {
 /// the first arc stands when none does. Fail-soft: a broken path, a partial
 /// read or a document that is not MaterialX is no match, never an error.
 pub fn source_for(stage: &Stage, target_path: &str) -> Option<MtlxSource> {
+    source_for_with_memo(stage, target_path, &mut MtlxMemo::new())
+}
+
+/// `source_for` through a stage-owned `MtlxMemo`, so repeated lookups within
+/// one stage epoch do not re-read and re-scan the same candidate documents.
+pub fn source_for_with_memo(
+    stage: &Stage,
+    target_path: &str,
+    memo: &mut MtlxMemo,
+) -> Option<MtlxSource> {
     let target = sdf::try_into_path(target_path).ok()?;
     let material_name = target.name()?.to_string();
     let mut arcs = Vec::new();
@@ -43,9 +121,7 @@ pub fn source_for(stage: &Stage, target_path: &str) -> Option<MtlxSource> {
         .iter()
         .find(|(asset_path, layer_dir)| {
             let file_path = resolved(asset_path, layer_dir.as_deref());
-            read_document(&file_path)
-                .map(|text| declares_material(&text, &material_name))
-                .unwrap_or(false)
+            memo.declares_material(&file_path, &material_name)
         })
         .unwrap_or(first);
     Some(MtlxSource {
@@ -179,37 +255,39 @@ pub fn image_paths(text: &str, base_dir: &Path) -> Vec<String> {
     paths
 }
 
-/// Whether the MaterialX document `text` declares a material element with
-/// `material_name`. A malformed document answers what it declared before the
-/// parse stopped.
-fn declares_material(text: &str, material_name: &str) -> bool {
+/// Every material element name the document `text` declares. A malformed
+/// document answers what it declared before the parse stopped.
+fn declared_materials(text: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
     let mut reader = Reader::from_str(text);
     loop {
         match reader.read_event() {
             Ok(Event::Start(element)) | Ok(Event::Empty(element)) => {
-                if material_element(&element, material_name) {
-                    return true;
+                if let Some(name) = material_element_name(&element) {
+                    names.insert(name);
                 }
             }
-            Ok(Event::Eof) | Err(_) => return false,
+            Ok(Event::Eof) | Err(_) => return names,
             Ok(_) => {}
         }
     }
 }
 
-fn material_element(element: &BytesStart, material_name: &str) -> bool {
+fn material_element_name(element: &BytesStart) -> Option<String> {
     if !matches!(
         element.name().as_ref(),
         "surfacematerial" | "material" | "volumematerial"
     ) {
-        return false;
+        return None;
     }
-    element.attributes().flatten().any(|attribute| {
-        attribute.key.as_ref() == "name"
-            && attribute
-                .normalized_value(XmlVersion::Explicit1_0)
-                .map(|name| name.as_ref() == material_name)
-                .unwrap_or(false)
+    element.attributes().flatten().find_map(|attribute| {
+        if attribute.key.as_ref() != "name" {
+            return None;
+        }
+        attribute
+            .normalized_value(XmlVersion::Explicit1_0)
+            .ok()
+            .map(|name| name.to_string())
     })
 }
 
@@ -672,7 +750,10 @@ pub async fn get_mtlx_document(
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{document_paths, image_paths, read_document, resolved, source_for};
+    use super::{
+        document_paths, image_paths, read_document, resolved, source_for, source_for_with_memo,
+        MtlxMemo,
+    };
     use crate::materials::material_info;
     use crate::stage::open_stage;
     use openusd::usd::{SchemaBase, Stage};
@@ -1241,6 +1322,104 @@ def Xform "World" (
             vec!["tex/input.jpg".to_string()],
             "only an input names a file"
         );
+    }
+
+    #[test]
+    fn source_for_reuses_cached_declarations_within_a_memo() {
+        let (stage, _) = open_stage(&fixture("multiple.usda")).expect("stage opens");
+        let mut memo = MtlxMemo::new();
+        let first =
+            source_for_with_memo(&stage, "/World/Looks/M_Rough", &mut memo).expect("a source");
+        assert!(first.file_path.replace('\\', "/").ends_with("second.mtlx"));
+        let reads = memo.reads;
+        assert_eq!(reads, 2, "both candidate documents were scanned once");
+
+        let again =
+            source_for_with_memo(&stage, "/World/Looks/M_Rough", &mut memo).expect("a source");
+        assert_eq!(again, first);
+        assert_eq!(memo.reads, reads, "repeat lookup reads no file");
+
+        let textured =
+            source_for_with_memo(&stage, "/World/Looks/M_Textured", &mut memo).expect("a source");
+        assert!(textured
+            .file_path
+            .replace('\\', "/")
+            .ends_with("with_texture.mtlx"));
+        assert_eq!(
+            memo.reads, reads,
+            "per-file declarations serve other materials"
+        );
+
+        let fallback =
+            source_for_with_memo(&stage, "/World/Looks/M_Absent", &mut memo).expect("a source");
+        assert!(fallback
+            .file_path
+            .replace('\\', "/")
+            .ends_with("with_texture.mtlx"));
+        assert_eq!(
+            memo.reads, reads,
+            "a miss across cached files reads nothing"
+        );
+
+        memo.clear();
+        source_for_with_memo(&stage, "/World/Looks/M_Rough", &mut memo).expect("a source");
+        assert_eq!(memo.reads, reads + 2, "clear drops the cached declarations");
+    }
+
+    #[test]
+    fn source_for_rescans_a_changed_document_and_retries_unreadable_ones() {
+        let dir = tempfile::tempdir().expect("a scratch directory");
+        let fixtures = fixture("");
+        let usda = dir.path().join("multiple.usda");
+        std::fs::copy(fixtures.join("multiple.usda"), &usda).expect("copy stage");
+        std::fs::copy(
+            fixtures.join("with_texture.mtlx"),
+            dir.path().join("with_texture.mtlx"),
+        )
+        .expect("copy first document");
+        let second = dir.path().join("second.mtlx");
+        std::fs::copy(fixtures.join("second.mtlx"), &second).expect("copy second document");
+
+        let (stage, _) = open_stage(&usda).expect("stage opens");
+        let mut memo = MtlxMemo::new();
+        let chosen =
+            source_for_with_memo(&stage, "/World/Looks/M_Rough", &mut memo).expect("a source");
+        assert!(chosen.file_path.replace('\\', "/").ends_with("second.mtlx"));
+
+        // Rewrite the declaring document without M_Rough and with a new length:
+        // the stamp changes, so the next lookup rescans and falls back to the
+        // first arc.
+        std::fs::write(&second, "<materialx version=\"1.39\">\n</materialx>\n")
+            .expect("rewrite document");
+        let rescanned =
+            source_for_with_memo(&stage, "/World/Looks/M_Rough", &mut memo).expect("a source");
+        assert!(
+            rescanned
+                .file_path
+                .replace('\\', "/")
+                .ends_with("with_texture.mtlx"),
+            "changed stamp rescans: {}",
+            rescanned.file_path
+        );
+
+        // A missing candidate is never cached: once it appears it is read.
+        let missing = dir.path().join("appearing.mtlx");
+        let appears = dir.path().join("appears.usda");
+        std::fs::write(
+            &appears,
+            "#usda 1.0\n(defaultPrim = \"World\")\ndef Xform \"World\"\n{\n    def Scope \"Looks\" (\n        prepend references = [@./appearing.mtlx@</MaterialX/Materials>]\n    )\n    {\n    }\n}\n",
+        )
+        .expect("write stage");
+        let (appears_stage, _) = open_stage(&appears).expect("stage opens");
+        source_for_with_memo(&appears_stage, "/World/Looks/M_New", &mut memo);
+        std::fs::write(
+            &missing,
+            "<materialx version=\"1.39\">\n  <surfacematerial name=\"M_New\" type=\"material\" />\n</materialx>\n",
+        )
+        .expect("write document");
+        let now = source_for_with_memo(&appears_stage, "/World/Looks/M_New", &mut memo)
+            .expect("a source");
+        assert!(now.file_path.replace('\\', "/").ends_with("appearing.mtlx"));
     }
 
     #[test]
