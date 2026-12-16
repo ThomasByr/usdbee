@@ -2143,14 +2143,90 @@ describe("syncSceneLights", () => {
     expect(kit.scene.environment).toBeNull();
   });
 
+  it("keeps the studio environment in Auto when a non-dome light is the only light", () => {
+    const kit = lightKit();
+    kit.baseEnvironment = new THREE.Texture();
+    kit.scene.environmentIntensity = 0.25;
+
+    syncSceneLights(kit, [stageLight({ kind: "distant" })], { ...LIGHT_SETTINGS, lightingSource: "auto" });
+
+    // Spec R1: Auto keeps the studio IBL when the stage authors no DomeLight.
+    expect(kit.scene.environment).toBe(kit.baseEnvironment);
+    expect(kit.scene.environmentIntensity).toBe(1);
+  });
+
+  it("leaves the environment null in explicit Scene when there is no dome", () => {
+    const kit = lightKit();
+    kit.baseEnvironment = new THREE.Texture();
+    kit.scene.environment = kit.baseEnvironment;
+
+    syncSceneLights(kit, [stageLight({ kind: "distant" })], { ...LIGHT_SETTINGS, lightingSource: "scene" });
+
+    // Explicit Scene is the pure no-studio-fill mode.
+    expect(kit.scene.environment).toBeNull();
+  });
+
+  it("keeps legacy no-environment behavior when lightingSource is missing", () => {
+    const kit = lightKit();
+    kit.baseEnvironment = new THREE.Texture();
+    kit.scene.environment = kit.baseEnvironment;
+
+    syncSceneLights(kit, [stageLight({ kind: "distant" })], LIGHT_SETTINGS);
+
+    expect(kit.scene.environment).toBeNull();
+  });
+
+  it("uses the authored dome texture instead of the studio environment in Auto", () => {
+    stubImageDocument();
+    const kit = lightKit();
+    kit.baseEnvironment = new THREE.Texture();
+    kit.scene.environment = kit.baseEnvironment;
+
+    syncSceneLights(kit, [stageLight({ kind: "dome", texture_file: "/tex/auto.png" })], {
+      ...LIGHT_SETTINGS,
+      lightingSource: "auto",
+    });
+
+    expect(kit.scene.environment).toBe(kit.sceneEnv);
+    expect(kit.scene.environment).not.toBe(kit.baseEnvironment);
+  });
+
+  it("does not fall back to the studio environment for an untextured dome in Auto", () => {
+    const kit = lightKit();
+    kit.baseEnvironment = new THREE.Texture();
+    kit.scene.environment = kit.baseEnvironment;
+
+    syncSceneLights(kit, [stageLight({ kind: "dome", color: [0.5, 0.6, 0.7] })], {
+      ...LIGHT_SETTINGS,
+      lightingSource: "auto",
+    });
+
+    // The untextured dome authors its own ambient fill; no studio IBL is added.
+    expect(kit.scene.environment).toBeNull();
+  });
+
+  it("restores the studio environment when Auto scene lights are cleared", () => {
+    const kit = lightKit();
+    kit.baseEnvironment = new THREE.Texture();
+
+    syncSceneLights(kit, [stageLight({ kind: "distant" })], { ...LIGHT_SETTINGS, lightingSource: "auto" });
+    expect(kit.scene.environment).toBe(kit.baseEnvironment);
+
+    clearSceneLights(kit);
+
+    expect(kit.scene.environment).toBe(kit.baseEnvironment);
+    expect(kit.scene.environmentIntensity).toBe(1);
+  });
+
   it("leaves a lightless stage in scene mode with no environment", () => {
     const kit = lightKit();
     kit.baseEnvironment = new THREE.Texture();
     // The studio view starts on this environment (RendererKit's setup).
     kit.scene.environment = kit.baseEnvironment;
 
-    // Spec R1: "scene" on a stage that authors no light renders dark. The
-    // studio RoomEnvironment would be fill the stage never authored.
+    // Spec R1: explicit "scene" (and legacy settings with no lightingSource)
+    // leaves a lightless stage dark; Auto keeps the studio environment as a
+    // fallback when no dome is enabled.
     syncSceneLights(kit, [], LIGHT_SETTINGS);
 
     expect(kit.scene.environment).toBeNull();

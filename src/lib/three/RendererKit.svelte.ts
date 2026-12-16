@@ -40,6 +40,7 @@ export class RendererKit {
   // The file the dome environment was built from: an unchanged path reuses the
   // texture instead of re-fetching it on every rig rebuild.
   sceneEnvPath: string | null = null;
+  // Studio RoomEnvironment PMREM: Auto's fallback when the stage authors no dome.
   baseEnvironment: THREE.Texture | null = null;
   stats: any = null;
 
@@ -136,8 +137,9 @@ export class RendererKit {
 
     const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    // A stage dome light replaces the environment for as long as the scene
-    // lights are on; the studio one comes back when they are cleared.
+    // A stage dome light replaces the studio environment while scene lights
+    // are on; Auto keeps it when no dome is authored, explicit Scene clears it,
+    // and clearing scene lights restores it.
     this.baseEnvironment = this.scene.environment;
     // One global init for the LTC tables the rect area light shader samples.
     RectAreaLightUniformsLib.init();

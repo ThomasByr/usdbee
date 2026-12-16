@@ -578,12 +578,17 @@ export interface SceneLightSettings {
   shadowMapSize: number;
   shadowBiasScale: number;
   lightUnits?: LightUnits;
+  // Missing/unknown keeps legacy scene behavior (no studio environment).
+  lightingSource?: "auto" | "scene" | "studio";
 }
 
 // Spec R1: "auto" lights the stage from its own light prims as soon as it has
 // one, "scene" never falls back to the rig, "studio" always keeps it.
 // "auto" probes ENABLED lights only: an invisible prim emits nothing, so a
 // stage whose only light is off falls back to the rig as a user expects.
+// With no enabled dome, Auto keeps the studio environment as its fallback;
+// explicit "scene" leaves the environment null, and an authored dome governs
+// it instead.
 export function sceneLightsActive(source: string, lights: LightInfo[]): boolean {
   if (source === "studio") return false;
   return source === "scene" || lights.some((light) => light.enabled);
@@ -633,8 +638,8 @@ function lightPose(viewer: RendererKit, info: LightInfo): LightPose | null {
 }
 
 // Drops the dome texture; true when there was one. The environment itself is
-// the caller's: scene mode falls back to no environment, the studio path to
-// baseEnvironment.
+// the caller's: explicit Scene leaves it null, Auto uses baseEnvironment when
+// no dome is enabled, and clearSceneLights restores baseEnvironment.
 function releaseDome(viewer: RendererKit): boolean {
   if (!viewer.sceneEnv) return false;
   viewer.sceneEnv.dispose();
@@ -643,9 +648,10 @@ function releaseDome(viewer: RendererKit): boolean {
   return true;
 }
 
-// Spec R1: in scene mode the environment is the authored dome or nothing. The
-// studio RoomEnvironment is fill the stage never authored, so a lightless stage
-// then renders with the light it declares: none.
+// Spec R1: explicit Scene keeps the environment to the authored dome or null.
+// Auto uses the authored dome when present and otherwise falls back to the
+// studio baseEnvironment; an untextured dome authors its own ambient fill, so
+// it does not get the studio fallback either.
 function setSceneEnvironment(viewer: RendererKit, texture: THREE.Texture | null, intensity: number) {
   if (!viewer.scene) return;
   viewer.scene.environment = texture;
@@ -796,7 +802,8 @@ function buildSceneLight(
 }
 
 // Spec R3: scene lights replace the rig entirely. Rebuilds per load and per
-// settings change, so the previous build is disposed first.
+// settings change, so the previous build is disposed first. Auto keeps the
+// studio environment when no dome is enabled; explicit Scene leaves it null.
 export function syncSceneLights(viewer: RendererKit, lights: LightInfo[], settings: SceneLightSettings) {
   // The lights go, the dome stays: a scale-slider tick rebuilds the rig and
   // must not re-fetch and re-dispose the environment image.
@@ -806,12 +813,15 @@ export function syncSceneLights(viewer: RendererKit, lights: LightInfo[], settin
   if (viewer.dirLight) viewer.dirLight.visible = false;
   applyToneExposure(viewer);
 
-  // A build with no textured dome leaves the stage with no environment: the
-  // studio one would light it from a source it never authored.
+  // Auto keeps the studio fallback only when the stage authors no dome at all.
+  // Explicit/legacy Scene leaves the environment null, and an untextured dome
+  // keeps its own no-environment behavior.
+  const hasEnabledDome = lights.some((info) => info.enabled && info.kind === "dome");
   const texturedDome = lights.some((info) => info.enabled && info.kind === "dome" && info.texture_file);
   if (!texturedDome) {
     releaseDome(viewer);
-    setSceneEnvironment(viewer, null, 1);
+    const fallback = settings.lightingSource === "auto" && !hasEnabledDome ? viewer.baseEnvironment : null;
+    setSceneEnvironment(viewer, fallback, 1);
   }
 
   for (const info of lights) {
@@ -859,8 +869,8 @@ function restoreRig(viewer: RendererKit): boolean {
 
 // Back to the studio rig: drop the stage lights, put the studio environment
 // back and show the rig again. The rig and environment restores are
-// unconditional — scene mode may have left no environment at all, so an early
-// return would keep the viewport dark on the studio source.
+// unconditional — explicit Scene may have left no environment at all, so an
+// early return would keep the viewport dark on the studio source.
 export function clearSceneLights(viewer: RendererKit) {
   const released = releaseSceneLights(viewer);
   const dome = releaseDome(viewer);
