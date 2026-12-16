@@ -3,6 +3,9 @@
   import { tabsState } from "$lib/state/tabsState.svelte";
   import type { RendererKit } from "$lib/three/RendererKit.svelte";
   import type { GizmoMode } from "$lib/render/xformOps";
+  import { formatCompactCount } from "$lib/compactCount";
+  import Icon from "./icons/Icon.svelte";
+  import type { IconName } from "./icons/icons";
 
   // The toolbar toggles live on the shared RendererKit (the page keeps it
   // for the sidebar tabs); mode + gate status come from the Viewport's
@@ -22,151 +25,177 @@
   } = $props();
 
   let showFovSlider = $state<boolean>(false);
+  let gizmoSegments = $state<HTMLDivElement | null>(null);
+
+  const gizmoModes: { mode: GizmoMode; label: string; title: string; icon: IconName }[] = [
+    {
+      mode: "translate",
+      label: "Move",
+      title: "Move the selected prim (viewport gizmo)",
+      icon: "move",
+    },
+    {
+      mode: "rotate",
+      label: "Rotate",
+      title: "Rotate the selected prim (XYZ Euler degrees)",
+      icon: "rotate",
+    },
+    { mode: "scale", label: "Scale", title: "Scale the selected prim", icon: "scale" },
+  ];
+
+  let gizmoIndex = $derived(
+    Math.max(
+      0,
+      gizmoModes.findIndex((item) => item.mode === gizmoMode),
+    ),
+  );
+
+  function selectGizmo(mode: GizmoMode) {
+    if (!attachable) return;
+    gizmoMode = mode;
+  }
+
+  function onGizmoKeydown(event: KeyboardEvent, index: number) {
+    if (!attachable) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      selectGizmo(gizmoModes[index].mode);
+      return;
+    }
+    let next: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      next = (index + 1) % gizmoModes.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      next = (index - 1 + gizmoModes.length) % gizmoModes.length;
+    } else if (event.key === "Home") {
+      next = 0;
+    } else if (event.key === "End") {
+      next = gizmoModes.length - 1;
+    }
+    if (next === null) return;
+    event.preventDefault();
+    selectGizmo(gizmoModes[next].mode);
+    gizmoSegments?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+  }
 </script>
 
 <div class="top-toolbar" class:disabled inert={disabled}>
   <button
-    class="tool-btn"
+    class="tool-btn icon-btn"
     disabled={!editState.canUndo}
     onclick={() => void editState.undo()}
     title="Undo (Ctrl+Z)"
+    aria-label="Undo"
   >
-    <span>Undo</span>
+    <Icon name="undo" size={14} />
   </button>
   <button
-    class="tool-btn"
+    class="tool-btn icon-btn"
     disabled={!editState.canRedo}
     onclick={() => void editState.redo()}
     title="Redo (Ctrl+Y or Ctrl+Shift+Z)"
+    aria-label="Redo"
   >
-    <span>Redo</span>
-  </button>
-  <div class="gizmo-sep"></div>
-  <button
-    class="tool-btn"
-    onclick={() => {
-      tabsState.forgetActiveCamera();
-      viewer.resetCameraView();
-    }}
-    title="Reset View"
-  >
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
-    >
-      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-      <path d="M3 3v5h5"></path>
-    </svg>
-    <span>Reset View</span>
+    <Icon name="redo" size={14} />
   </button>
 
-  <div style="position: relative;">
-    <button class="tool-btn" onclick={() => (showFovSlider = !showFovSlider)} title="Field of View">
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M2 12A10 10 0 1 0 22 12 10 10 0 1 0 2 12Z"></path>
-        <circle cx="12" cy="12" r="3"></circle>
-      </svg>
-      <span>FOV: {viewer.fov.toFixed(2)}°</span>
+  <div class="tile camera-tile" role="group" aria-label="Camera">
+    <span class="tile-anchor" aria-hidden="true">
+      <Icon name="camera" size={14} />
+    </span>
+    <button
+      class="tool-btn tile-btn"
+      onclick={() => {
+        tabsState.forgetActiveCamera();
+        viewer.resetCameraView();
+      }}
+      title="Reset View"
+      aria-label="Reset View"
+    >
+      <Icon name="reset" size={14} />
     </button>
-    {#if showFovSlider}
-      <div class="slider-dropdown">
-        <input
-          type="range"
-          class="slider"
-          min="10"
-          max="120"
-          step="1"
-          bind:value={viewer.fov}
-          oninput={() => {
-            if (viewer.camera) {
-              viewer.camera.fov = viewer.fov;
-              viewer.camera.updateProjectionMatrix();
-            }
-          }}
-          onchange={() => localStorage.setItem("cameraFov", viewer.fov.toString())}
-        />
-      </div>
-    {/if}
+
+    <div class="fov-wrap">
+      <button
+        class="tool-btn tile-btn"
+        onclick={() => (showFovSlider = !showFovSlider)}
+        title="Field of View"
+        aria-label="Field of View"
+        aria-expanded={showFovSlider}
+      >
+        <Icon name="fov" size={14} />
+      </button>
+      {#if showFovSlider}
+        <div class="slider-dropdown">
+          <input
+            type="range"
+            class="slider"
+            min="10"
+            max="120"
+            step="1"
+            bind:value={viewer.fov}
+            oninput={() => {
+              if (viewer.camera) {
+                viewer.camera.fov = viewer.fov;
+                viewer.camera.updateProjectionMatrix();
+              }
+            }}
+            onchange={() => localStorage.setItem("cameraFov", viewer.fov.toString())}
+          />
+        </div>
+      {/if}
+    </div>
+
+    <button
+      class="tool-btn tile-btn"
+      class:on={viewer.enableDamping}
+      aria-pressed={viewer.enableDamping}
+      onclick={() => {
+        viewer.enableDamping = !viewer.enableDamping;
+        if (viewer.controls) viewer.controls.enableDamping = viewer.enableDamping;
+        localStorage.setItem("cameraDamping", viewer.enableDamping.toString());
+      }}
+      title="Toggle Camera Inertia"
+      aria-label="Toggle Camera Inertia"
+    >
+      <Icon name={viewer.enableDamping ? "inertia-on" : "inertia-off"} size={14} />
+    </button>
   </div>
 
-  <button
-    class="tool-btn"
-    style={viewer.enableDamping ? "color: var(--accent);" : ""}
-    onclick={() => {
-      viewer.enableDamping = !viewer.enableDamping;
-      if (viewer.controls) viewer.controls.enableDamping = viewer.enableDamping;
-      localStorage.setItem("cameraDamping", viewer.enableDamping.toString());
-    }}
-    title="Toggle Camera Inertia"
-  >
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      stroke-width="2"
-      stroke-linecap="round"
-      stroke-linejoin="round"
+  <div class="tile gizmo-tile">
+    <span class="tile-anchor" aria-hidden="true">
+      <Icon name="box" size={14} />
+    </span>
+    <div
+      class="gizmo-segments"
+      role="radiogroup"
+      aria-label="Transform gizmo"
+      aria-disabled={!attachable}
+      bind:this={gizmoSegments}
     >
-      {#if viewer.enableDamping}
-        <path d="M9.59 4.59A2 2 0 1 1 11 8H2"></path>
-        <path d="M12.59 19.41A2 2 0 1 0 14 16H2"></path>
-        <path d="M17.73 7.73A2.5 2.5 0 1 1 19.5 12H2"></path>
-      {:else}
-        <circle cx="12" cy="12" r="10"></circle>
-        <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
-      {/if}
-    </svg>
-    <span>Inertia: {viewer.enableDamping ? "On" : "Off"}</span>
-  </button>
-
-  <div class="gizmo-sep"></div>
-  <button
-    class="tool-btn"
-    class:active={gizmoMode === "translate"}
-    disabled={!attachable}
-    onclick={() => (gizmoMode = "translate")}
-    title="Move the selected prim (viewport gizmo)"
-  >
-    <span>Move</span>
-  </button>
-  <button
-    class="tool-btn"
-    class:active={gizmoMode === "rotate"}
-    disabled={!attachable}
-    onclick={() => (gizmoMode = "rotate")}
-    title="Rotate the selected prim (XYZ Euler degrees)"
-  >
-    <span>Rotate</span>
-  </button>
-  <button
-    class="tool-btn"
-    class:active={gizmoMode === "scale"}
-    disabled={!attachable}
-    onclick={() => (gizmoMode = "scale")}
-    title="Scale the selected prim"
-  >
-    <span>Scale</span>
-  </button>
+      <span class="gizmo-thumb" aria-hidden="true" style:transform={`translateX(${gizmoIndex * 100}%)`}
+      ></span>
+      {#each gizmoModes as item, index (item.mode)}
+        <button
+          class="tool-btn gizmo-btn"
+          class:active={gizmoMode === item.mode}
+          role="radio"
+          aria-checked={gizmoMode === item.mode}
+          aria-label={item.label}
+          title={item.title}
+          tabindex={gizmoMode === item.mode ? 0 : -1}
+          disabled={!attachable}
+          onclick={() => selectGizmo(item.mode)}
+          onkeydown={(event) => onGizmoKeydown(event, index)}
+        >
+          <Icon name={item.icon} size={14} />
+        </button>
+      {/each}
+    </div>
+  </div>
   {#if gizmoMessage}<span class="gizmo-status" title={gizmoMessage}>⚠</span>{/if}
 
-  <div class="triangle-count" style="gap: 4px;">
+  <div class="triangle-count" title={viewer.triangleCount.toLocaleString()}>
     <svg
       width="14"
       height="14"
@@ -176,10 +205,11 @@
       stroke-width="2"
       stroke-linecap="round"
       stroke-linejoin="round"
+      aria-hidden="true"
     >
       <path d="M12 2L2 22h20L12 2z"></path>
     </svg>
-    <span>{viewer.triangleCount.toLocaleString()}</span>
+    <span>{formatCompactCount(viewer.triangleCount)}</span>
   </div>
 </div>
 
@@ -192,9 +222,10 @@
     width: max-content;
     max-width: calc(100% - 20px);
     display: flex;
-    gap: 8px;
+    flex-wrap: nowrap;
+    gap: 4px;
     background: var(--toolbar-bg);
-    padding: 6px 12px;
+    padding: 4px 6px;
     border-radius: 6px;
     border: 1px solid var(--control-border);
     z-index: 10;
@@ -202,32 +233,121 @@
     align-items: center;
   }
 
-  /* Fit on one line when there is room; shrink to ellipsis when there is not. */
   .top-toolbar .tool-btn {
     white-space: nowrap;
-    overflow: hidden;
     min-width: 0;
-  }
-
-  .top-toolbar .tool-btn span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .top-toolbar .tool-btn svg {
     flex-shrink: 0;
+  }
+
+  .top-toolbar .icon-btn,
+  .top-toolbar .tile-btn {
+    padding: 0;
+    width: 24px;
+    height: 24px;
+    justify-content: center;
+    gap: 0;
+  }
+
+  .top-toolbar .tile-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+  }
+
+  .top-toolbar .tool-btn:focus-visible {
+    outline: 2px solid var(--focus-border);
+    outline-offset: 1px;
+  }
+
+  .tile {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    padding: 1px 2px;
+    border-radius: 7px;
+    background: var(--control-bg);
+    flex-shrink: 0;
+  }
+
+  .tile-anchor {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    color: var(--text-mid);
+    flex-shrink: 0;
+  }
+
+  .top-toolbar .tile-btn:hover:not(:disabled) {
+    background: var(--control-bg-hover);
+    color: var(--text-bright);
+  }
+
+  .top-toolbar .tile-btn.on,
+  .top-toolbar .tile-btn.on:hover:not(:disabled) {
+    color: var(--accent);
+  }
+
+  .fov-wrap {
+    position: relative;
+    display: flex;
+  }
+
+  .gizmo-segments {
+    --gizmo-seg: 22px;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, var(--gizmo-seg));
+    padding: 2px;
+    border-radius: 6px;
+  }
+
+  .top-toolbar .gizmo-btn {
+    position: relative;
+    z-index: 1;
+    width: var(--gizmo-seg);
+    height: 22px;
+    padding: 0;
+    justify-content: center;
+    gap: 0;
+    border-radius: 4px;
+    transition: none;
+  }
+
+  .top-toolbar .gizmo-btn:hover:not(:disabled) {
+    background: transparent;
+  }
+
+  .top-toolbar .gizmo-btn:hover:not(:disabled):not(.active) {
+    color: var(--text-bright);
+  }
+
+  .top-toolbar .gizmo-btn.active {
+    background: transparent;
+    color: var(--accent-contrast);
+  }
+
+  .gizmo-thumb {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: var(--gizmo-seg);
+    height: 22px;
+    border-radius: 4px;
+    background: var(--accent);
+    transition: transform 160ms ease;
+    pointer-events: none;
+  }
+
+  .gizmo-segments[aria-disabled="true"] .gizmo-thumb {
+    opacity: 0.4;
   }
 
   .gizmo-status {
     color: var(--warning-soft);
     font-size: 13px;
     cursor: help;
-  }
-
-  .gizmo-sep {
-    width: 1px;
-    height: 18px;
-    background: var(--control-bg);
   }
 
   /* No stage open: visible but inert (inert blocks interaction + focus;
@@ -263,6 +383,8 @@
     border-left: 1px solid var(--control-border);
     display: flex;
     align-items: center;
+    gap: 4px;
     height: 20px;
+    flex-shrink: 0;
   }
 </style>
