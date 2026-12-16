@@ -16,6 +16,7 @@ function applyMaterialScale(m: any, baseKey: string, prop: string, scale: number
 // subscribes to every knob before any scene guard can return early.
 export interface MaterialSettings {
   transmissionMode: "screen-space" | "opaque";
+  transmissionThickness: number;
   normalMapStrength: number;
   normalMapFlipGreen: boolean;
   clearcoatScale: number;
@@ -44,6 +45,12 @@ export function applyMaterialSettings(m: any, settings: MaterialSettings = viewe
     const transmission = settings.transmissionMode === "opaque" ? 0 : m.userData.authoredTransmission;
     if (m.transmission !== transmission) {
       m.transmission = transmission;
+      changed = true;
+    }
+    // shortcut: thickness is a global approximation in local units, not
+    // geometry-derived; upgrade if a per-prim thickness is needed.
+    if (m.userData.authoredTransmission > 0 && m.thickness !== settings.transmissionThickness) {
+      m.thickness = settings.transmissionThickness;
       changed = true;
     }
   }

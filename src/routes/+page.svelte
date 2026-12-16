@@ -655,6 +655,7 @@
             bind:lightUnits={viewerSettings.lightUnits}
             bind:transmissionMode={viewerSettings.transmissionMode}
             bind:transmissionQuality={viewerSettings.transmissionQuality}
+            bind:transmissionThickness={viewerSettings.transmissionThickness}
             bind:normalMapStrength={viewerSettings.normalMapStrength}
             bind:normalMapFlipGreen={viewerSettings.normalMapFlipGreen}
             bind:clearcoatScale={viewerSettings.clearcoatScale}

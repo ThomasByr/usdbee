@@ -454,6 +454,7 @@ export function syncGraphicsSettings(viewer: RendererKit) {
   const envMapIntensity = viewerSettings.envMapIntensity;
   const materialSettings: MaterialSettings = {
     transmissionMode: viewerSettings.transmissionMode,
+    transmissionThickness: viewerSettings.transmissionThickness,
     normalMapStrength: viewerSettings.normalMapStrength,
     normalMapFlipGreen: viewerSettings.normalMapFlipGreen,
     clearcoatScale: viewerSettings.clearcoatScale,

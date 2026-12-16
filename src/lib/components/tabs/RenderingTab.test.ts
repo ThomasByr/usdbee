@@ -68,6 +68,7 @@ const BASE = {
   lightUnits: "usd",
   transmissionMode: "screen-space",
   transmissionQuality: 1,
+  transmissionThickness: 0.5,
   normalMapStrength: 1,
   normalMapFlipGreen: false,
   clearcoatScale: 1,
@@ -238,22 +239,30 @@ describe("RenderingTab material settings", () => {
     expect(save).toHaveBeenCalledTimes(1);
 
     const sliders = [...materialGroup().querySelectorAll("input[type='range']")] as HTMLInputElement[];
-    expect(sliders).toHaveLength(6);
-    expect(sliders[0]!.min).toBe("0.25");
+    expect(sliders).toHaveLength(7);
+    expect(sliders[0]!.min).toBe("0");
     expect(sliders[0]!.max).toBe("1");
-    expect(sliders[0]!.value).toBe("1");
-    expect(sliders[1]!.min).toBe("0");
-    expect(sliders[1]!.max).toBe("2");
+    expect(sliders[0]!.step).toBe("0.05");
+    expect(sliders[0]!.value).toBe("0.5");
+    expect(sliders[1]!.min).toBe("0.25");
+    expect(sliders[1]!.max).toBe("1");
     expect(sliders[1]!.value).toBe("1");
+    expect(sliders[2]!.min).toBe("0");
+    expect(sliders[2]!.max).toBe("2");
+    expect(sliders[2]!.value).toBe("1");
 
-    sliders[0]!.value = "0.5";
+    sliders[0]!.value = "0.25";
     sliders[0]!.dispatchEvent(new Event("input", { bubbles: true }));
     sliders[0]!.dispatchEvent(new Event("change", { bubbles: true }));
-    sliders[1]!.value = "1.5";
+    sliders[1]!.value = "0.5";
     sliders[1]!.dispatchEvent(new Event("input", { bubbles: true }));
     sliders[1]!.dispatchEvent(new Event("change", { bubbles: true }));
+    sliders[2]!.value = "1.5";
+    sliders[2]!.dispatchEvent(new Event("input", { bubbles: true }));
+    sliders[2]!.dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
-    expect(save).toHaveBeenCalledTimes(3);
+    expect(save).toHaveBeenCalledTimes(4);
+    expect(document.body.textContent).toContain("Glass Thickness: 0.25");
     expect(document.body.textContent).toContain("Transmission Quality: 50%");
     expect(document.body.textContent).toContain("Normal Map Strength: 1.5");
   });
@@ -269,8 +278,8 @@ describe("RenderingTab material settings", () => {
     expect(group.textContent?.replace(/\s+/g, " ")).toContain("Flip Normal Map Green (DirectX)");
 
     const sliders = [...group.querySelectorAll("input[type='range']")] as HTMLInputElement[];
-    expect(sliders).toHaveLength(6);
-    const scales = sliders.slice(2);
+    expect(sliders).toHaveLength(7);
+    const scales = sliders.slice(3);
     expect(scales.map((slider) => [slider.min, slider.max, slider.value])).toEqual([
       ["0", "2", "1"],
       ["0", "2", "1"],
@@ -289,6 +298,28 @@ describe("RenderingTab material settings", () => {
     expect(save).toHaveBeenCalledTimes(5);
     expect(document.body.textContent).toContain("Clearcoat Scale: 1.5");
     expect(document.body.textContent).toContain("Metalness Scale: 1.5");
+  });
+
+  it("renders the Glass Thickness slider under Materials and saves commits", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save, transmissionThickness: 0.5 });
+    await tick();
+    const slider = [...materialGroup().querySelectorAll("input[type='range']")].find((input) =>
+      input.closest(".slider-field")?.textContent?.includes("Glass Thickness"),
+    ) as HTMLInputElement;
+    expect(slider).toBeDefined();
+    expect(slider.min).toBe("0");
+    expect(slider.max).toBe("1");
+    expect(slider.step).toBe("0.05");
+    expect(slider.value).toBe("0.5");
+    expect(document.body.textContent).toContain("Glass Thickness: 0.50");
+
+    slider.value = "0.2";
+    slider.dispatchEvent(new Event("input", { bubbles: true }));
+    slider.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("Glass Thickness: 0.20");
   });
 
   it("renders the shadow bias scale slider in the lighting group", async () => {
@@ -534,7 +565,7 @@ describe("RenderingTab slider resets", () => {
   it("gives every range slider a reset button with the tooltip", () => {
     render({});
     const sliders = rangeSliders();
-    expect(sliders).toHaveLength(15);
+    expect(sliders).toHaveLength(16);
     for (const slider of sliders) {
       const field = slider.closest(".slider-field");
       expect(field).not.toBeNull();
@@ -549,10 +580,12 @@ describe("RenderingTab slider resets", () => {
     const save = vi.fn();
     render({ saveGraphicsPreferences: save, transmissionQuality: 0.5 });
     const group = materialGroup();
-    const slider = group.querySelector<HTMLInputElement>("input[type='range']")!;
+    const slider = [...group.querySelectorAll<HTMLInputElement>("input[type='range']")].find((input) =>
+      input.closest(".slider-field")?.textContent?.includes("Transmission Quality"),
+    )!;
     expect(slider.value).toBe("0.5");
 
-    group.querySelector<HTMLButtonElement>(".slider-reset")!.click();
+    slider.closest(".slider-field")!.querySelector<HTMLButtonElement>(".slider-reset")!.click();
     await tick();
 
     expect(slider.value).toBe("1");

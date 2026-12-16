@@ -1413,15 +1413,19 @@ describe("syncGraphicsSettings shadow triggers", () => {
     const previous = {
       mode: viewerSettings.transmissionMode,
       quality: viewerSettings.transmissionQuality,
+      thickness: viewerSettings.transmissionThickness,
       strength: viewerSettings.normalMapStrength,
     };
     try {
       viewerSettings.transmissionMode = "opaque";
       viewerSettings.transmissionQuality = 0.5;
+      viewerSettings.transmissionThickness = 0.25;
       viewerSettings.normalMapStrength = 1.5;
       syncGraphicsSettings(kit);
 
       expect(glass.transmission).toBe(0);
+      expect(glass.thickness).toBe(0.25);
+      expect(plain.thickness).toBe(0);
       expect(kit.renderer.transmissionResolutionScale).toBe(0.5);
       expect(textured.normalScale.x).toBe(1.5);
       expect(textured.normalScale.y).toBe(1.5);
@@ -1434,6 +1438,7 @@ describe("syncGraphicsSettings shadow triggers", () => {
     } finally {
       viewerSettings.transmissionMode = previous.mode;
       viewerSettings.transmissionQuality = previous.quality;
+      viewerSettings.transmissionThickness = previous.thickness;
       viewerSettings.normalMapStrength = previous.strength;
     }
   });

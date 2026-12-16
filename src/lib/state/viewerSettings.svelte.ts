@@ -20,6 +20,7 @@ export const viewerSettings = $state({
   lightUnits: "usd" as LightUnits,
   transmissionMode: "screen-space" as "screen-space" | "opaque",
   transmissionQuality: 1.0,
+  transmissionThickness: 0.5,
   normalMapStrength: 1.0,
   normalMapFlipGreen: false,
   clearcoatScale: 1.0,
@@ -47,6 +48,7 @@ export function saveGraphicsPreferences() {
       lightUnits: viewerSettings.lightUnits,
       transmissionMode: viewerSettings.transmissionMode,
       transmissionQuality: viewerSettings.transmissionQuality,
+      transmissionThickness: viewerSettings.transmissionThickness,
       normalMapStrength: viewerSettings.normalMapStrength,
       normalMapFlipGreen: viewerSettings.normalMapFlipGreen,
       clearcoatScale: viewerSettings.clearcoatScale,
@@ -78,6 +80,7 @@ export function loadGraphicsPreferences() {
       if (parsed.transmissionMode !== undefined) viewerSettings.transmissionMode = parsed.transmissionMode;
       if (parsed.transmissionQuality !== undefined)
         viewerSettings.transmissionQuality = parsed.transmissionQuality;
+      viewerSettings.transmissionThickness = parsed.transmissionThickness ?? 0.5;
       if (parsed.normalMapStrength !== undefined) viewerSettings.normalMapStrength = parsed.normalMapStrength;
       if (parsed.normalMapFlipGreen !== undefined)
         viewerSettings.normalMapFlipGreen = parsed.normalMapFlipGreen;

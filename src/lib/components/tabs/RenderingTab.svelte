@@ -30,6 +30,7 @@
     lightUnits = $bindable("usd"),
     transmissionMode = $bindable(),
     transmissionQuality = $bindable(),
+    transmissionThickness = $bindable(),
     normalMapStrength = $bindable(),
     normalMapFlipGreen = $bindable(),
     clearcoatScale = $bindable(),
@@ -341,6 +342,16 @@
         <option value="opaque">Opaque</option>
       </select>
     </label>
+    <SliderField
+      caption="Glass Thickness"
+      bind:value={transmissionThickness}
+      min={0}
+      max={1}
+      step={0.05}
+      defaultValue={0.5}
+      valueText={transmissionThickness.toFixed(2)}
+      oncommit={saveGraphicsPreferences}
+    />
     <SliderField
       caption="Transmission Quality"
       bind:value={transmissionQuality}

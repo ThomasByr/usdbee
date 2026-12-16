@@ -12,6 +12,7 @@ beforeEach(() => {
   viewerSettings.lightUnits = "usd";
   viewerSettings.transmissionMode = "screen-space";
   viewerSettings.transmissionQuality = 1;
+  viewerSettings.transmissionThickness = 0.5;
   viewerSettings.normalMapStrength = 1;
   viewerSettings.normalMapFlipGreen = false;
   viewerSettings.clearcoatScale = 1;
@@ -63,6 +64,16 @@ describe("graphics preferences", () => {
     expect(viewerSettings.normalMapStrength).toBe(1.5);
   });
 
+  it("round-trips the transmission thickness", () => {
+    viewerSettings.transmissionThickness = 0.25;
+    saveGraphicsPreferences();
+
+    viewerSettings.transmissionThickness = 0.5;
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.transmissionThickness).toBe(0.25);
+  });
+
   it("round-trips the material, UDIM and shadow-bias settings", () => {
     viewerSettings.normalMapFlipGreen = true;
     viewerSettings.clearcoatScale = 1.5;
@@ -111,6 +122,7 @@ describe("graphics preferences", () => {
     expect(viewerSettings.lightUnits).toBe("usd");
     expect(viewerSettings.transmissionMode).toBe("screen-space");
     expect(viewerSettings.transmissionQuality).toBe(1);
+    expect(viewerSettings.transmissionThickness).toBe(0.5);
     expect(viewerSettings.normalMapStrength).toBe(1);
     expect(viewerSettings.normalMapFlipGreen).toBe(false);
     expect(viewerSettings.clearcoatScale).toBe(1);

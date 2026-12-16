@@ -6,6 +6,7 @@ import { viewerSettings } from "../state/viewerSettings.svelte";
 function settings(overrides: Partial<MaterialSettings> = {}): MaterialSettings {
   return {
     transmissionMode: "screen-space",
+    transmissionThickness: 0.5,
     normalMapStrength: 1,
     normalMapFlipGreen: false,
     clearcoatScale: 1,
@@ -40,6 +41,7 @@ describe("applyMaterialSettings", () => {
     material.userData.udimAtlas = atlas;
     const globals = {
       transmissionMode: viewerSettings.transmissionMode,
+      transmissionThickness: viewerSettings.transmissionThickness,
       normalMapStrength: viewerSettings.normalMapStrength,
       normalMapFlipGreen: viewerSettings.normalMapFlipGreen,
       clearcoatScale: viewerSettings.clearcoatScale,
@@ -68,6 +70,7 @@ describe("applyMaterialSettings", () => {
       expect(material.clearcoatRoughness).toBeCloseTo(0.2, 10);
       expect(material.roughness).toBeCloseTo(1.8, 10);
       expect(material.metalness).toBe(0);
+      expect(material.thickness).toBe(0.5);
       expect(atlas.generateMipmaps).toBe(true);
       expect(atlas.minFilter).toBe(THREE.LinearMipmapLinearFilter);
 
@@ -90,6 +93,7 @@ describe("applyMaterialSettings", () => {
       expect(atlas.minFilter).toBe(THREE.LinearFilter);
 
       expect(viewerSettings.transmissionMode).toBe(globals.transmissionMode);
+      expect(viewerSettings.transmissionThickness).toBe(globals.transmissionThickness);
       expect(viewerSettings.normalMapStrength).toBe(globals.normalMapStrength);
       expect(viewerSettings.normalMapFlipGreen).toBe(globals.normalMapFlipGreen);
       expect(viewerSettings.clearcoatScale).toBe(globals.clearcoatScale);
@@ -100,5 +104,26 @@ describe("applyMaterialSettings", () => {
     } finally {
       Object.assign(viewerSettings, globals);
     }
+  });
+
+  it("applies the snapshot thickness only to materials with authored transmission", () => {
+    const glass = new THREE.MeshPhysicalMaterial({ transmission: 1 });
+    glass.userData.authoredTransmission = 1;
+    const opaque = new THREE.MeshPhysicalMaterial();
+
+    expect(applyMaterialSettings(glass, settings({ transmissionThickness: 0.25 }))).toBe(true);
+    expect(glass.thickness).toBe(0.25);
+
+    expect(applyMaterialSettings(opaque, settings({ transmissionThickness: 0.25 }))).toBe(false);
+    expect(opaque.thickness).toBe(0);
+  });
+
+  it("sets zero thickness on transmissive materials when the snapshot is zero", () => {
+    const glass = new THREE.MeshPhysicalMaterial({ transmission: 1 });
+    glass.userData.authoredTransmission = 0.5;
+    glass.thickness = 0.8;
+
+    expect(applyMaterialSettings(glass, settings({ transmissionThickness: 0 }))).toBe(true);
+    expect(glass.thickness).toBe(0);
   });
 });

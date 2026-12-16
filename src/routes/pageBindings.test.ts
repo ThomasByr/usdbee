@@ -9,6 +9,7 @@ describe("+page.svelte RenderingTab bindings", () => {
     const props = [
       "transmissionMode",
       "transmissionQuality",
+      "transmissionThickness",
       "normalMapStrength",
       "normalMapFlipGreen",
       "clearcoatScale",
