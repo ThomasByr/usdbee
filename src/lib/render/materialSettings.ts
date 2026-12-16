@@ -48,7 +48,8 @@ export function applyMaterialSettings(m: any, settings: MaterialSettings = viewe
       changed = true;
     }
     // shortcut: thickness is a global approximation in local units, not
-    // geometry-derived; upgrade if a per-prim thickness is needed.
+    // geometry-derived; 0.5 comes from the sweep (0 thin/flat, 0.5 clear
+    // lensing, 1 over-refracted); upgrade if a per-prim thickness is needed.
     if (m.userData.authoredTransmission > 0 && m.thickness !== settings.transmissionThickness) {
       m.thickness = settings.transmissionThickness;
       changed = true;
