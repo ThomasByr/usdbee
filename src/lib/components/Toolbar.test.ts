@@ -16,6 +16,22 @@ vi.mock("$lib/state/editState.svelte", () => ({
   },
 }));
 
+const stageMocks = vi.hoisted(() => ({
+  variantInventory: [] as import("$lib/stage/types").PrimVariantSets[],
+  hasOverrides: false,
+  setVariantSelectionAt: vi.fn(async () => null as string | null),
+}));
+
+vi.mock("$lib/stage/stageState.svelte", () => ({
+  stageState: {
+    get variantInventory() {
+      return stageMocks.variantInventory;
+    },
+    hasVariantOverrides: () => stageMocks.hasOverrides,
+    setVariantSelectionAt: stageMocks.setVariantSelectionAt,
+  },
+}));
+
 import Toolbar from "./Toolbar.svelte";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
 import { tabsState } from "$lib/state/tabsState.svelte";
@@ -61,6 +77,9 @@ beforeEach(() => {
   editMocks.redo.mockClear();
   editState.canUndo = false;
   editState.canRedo = false;
+  stageMocks.variantInventory = [];
+  stageMocks.hasOverrides = false;
+  stageMocks.setVariantSelectionAt.mockClear();
   Object.assign(viewer, {
     fov: 75,
     enableDamping: true,
@@ -413,6 +432,70 @@ describe("Toolbar triangle count", () => {
     const count = document.querySelector<HTMLDivElement>(".triangle-count")!;
     expect(count.textContent?.trim()).toBe("1.2M");
     expect(count.title).toBe((1_200_000).toLocaleString());
+  });
+});
+
+describe("Toolbar variant button", () => {
+  const inventory = [
+    {
+      path: "/World/Chair",
+      sets: [{ name: "look", authored_selection: "wood", options: ["wood", "metal"] }],
+    },
+  ];
+
+  it("is absent when the stage has no variant sets", async () => {
+    render();
+    await tick();
+
+    expect(document.querySelector('button[aria-label="Variants"]')).toBeNull();
+  });
+
+  it("renders an icon-only button without a state mark at baseline", async () => {
+    stageMocks.variantInventory = structuredClone(inventory);
+    render();
+    await tick();
+
+    const button = document.querySelector<HTMLButtonElement>('button[aria-label="Variants"]');
+    expect(button).not.toBeNull();
+    expect(button!.title).toBe("Variants");
+    expect(button!.textContent?.trim()).toBe("");
+    expect(button!.querySelector("svg")).not.toBeNull();
+    expect(button!.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(button!.getAttribute("aria-expanded")).toBe("false");
+    expect(button!.querySelector(".variant-dot")).toBeNull();
+  });
+
+  it("shows a state mark when variant overrides exist", async () => {
+    stageMocks.variantInventory = structuredClone(inventory);
+    stageMocks.hasOverrides = true;
+    render();
+    await tick();
+
+    const button = document.querySelector<HTMLButtonElement>('button[aria-label="Variants"]');
+    expect(button!.querySelector(".variant-dot")).not.toBeNull();
+  });
+
+  it("opens the variant modal with the inventory and closes it again", async () => {
+    stageMocks.variantInventory = structuredClone(inventory);
+    render();
+    await tick();
+
+    const button = document.querySelector<HTMLButtonElement>('button[aria-label="Variants"]')!;
+    button.click();
+    await tick();
+
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain("Variants");
+    expect(dialog!.textContent).toContain("/World/Chair");
+    expect(dialog!.textContent).toContain("look");
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+    await tick();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 });
 

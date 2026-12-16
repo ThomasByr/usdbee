@@ -4,8 +4,10 @@
   import type { RendererKit } from "$lib/three/RendererKit.svelte";
   import type { GizmoMode } from "$lib/render/xformOps";
   import { formatCompactCount } from "$lib/compactCount";
+  import { stageState } from "$lib/stage/stageState.svelte";
   import Icon from "./icons/Icon.svelte";
   import type { IconName } from "./icons/icons";
+  import VariantModal from "./VariantModal.svelte";
 
   // The toolbar toggles live on the shared RendererKit (the page keeps it
   // for the sidebar tabs); mode + gate status come from the Viewport's
@@ -25,6 +27,7 @@
   } = $props();
 
   let showFovSlider = $state<boolean>(false);
+  let showVariants = $state<boolean>(false);
   let gizmoSegments = $state<HTMLDivElement | null>(null);
 
   const gizmoModes: { mode: GizmoMode; label: string; title: string; icon: IconName }[] = [
@@ -195,6 +198,22 @@
   </div>
   {#if gizmoMessage}<span class="gizmo-status" title={gizmoMessage}>⚠</span>{/if}
 
+  {#if stageState.variantInventory.length > 0}
+    <button
+      class="tool-btn icon-btn variant-btn"
+      title="Variants"
+      aria-label="Variants"
+      aria-haspopup="dialog"
+      aria-expanded={showVariants}
+      onclick={() => (showVariants = !showVariants)}
+    >
+      <Icon name="layers" size={14} />
+      {#if stageState.hasVariantOverrides()}
+        <span class="variant-dot" aria-hidden="true"></span>
+      {/if}
+    </button>
+  {/if}
+
   <div class="triangle-count" title={viewer.triangleCount.toLocaleString()}>
     <svg
       width="14"
@@ -212,6 +231,10 @@
     <span>{formatCompactCount(viewer.triangleCount)}</span>
   </div>
 </div>
+
+{#if showVariants}
+  <VariantModal onClose={() => (showVariants = false)} />
+{/if}
 
 <style>
   .top-toolbar {
@@ -287,6 +310,21 @@
   .top-toolbar .tile-btn.on,
   .top-toolbar .tile-btn.on:hover:not(:disabled) {
     color: var(--accent);
+  }
+
+  .variant-btn {
+    position: relative;
+  }
+
+  .variant-dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    pointer-events: none;
   }
 
   .fov-wrap {
