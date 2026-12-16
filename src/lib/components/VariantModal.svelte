@@ -46,7 +46,12 @@
           sets.push({ set, options: allOptions });
           continue;
         }
-        const options = allOptions.filter((option) => option.label.toLowerCase().includes(query));
+        const selectedValue = set.authored_selection ?? null;
+        const hasMatch = allOptions.some((option) => option.label.toLowerCase().includes(query));
+        const options = allOptions.filter(
+          (option) =>
+            option.label.toLowerCase().includes(query) || (hasMatch && option.value === selectedValue),
+        );
         if (options.length > 0) sets.push({ set, options });
       }
       if (query.length === 0 || pathMatch || sets.length > 0) {
@@ -76,8 +81,11 @@
   function onFilterInput(event: Event) {
     const value = (event.currentTarget as HTMLInputElement).value;
     const wasFiltering = query.length > 0;
+    const nowFiltering = value.trim().length > 0;
     filter = value;
-    if (wasFiltering && value.trim().length === 0) expandedOverrides = {};
+    // Entering or leaving a filter resets manual toggles so matches expand
+    // and clearing returns to the default expansion.
+    if (wasFiltering !== nowFiltering) expandedOverrides = {};
   }
 
   function sectionId(index: number): string {
@@ -409,6 +417,12 @@
   .variant-modal-option:hover:not(:disabled) {
     background: var(--control-bg-hover);
     border-color: var(--border-strong);
+    color: var(--text-bright);
+  }
+
+  .variant-modal-option.selected:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 30%, var(--bg));
+    border-color: var(--accent);
     color: var(--text-bright);
   }
 

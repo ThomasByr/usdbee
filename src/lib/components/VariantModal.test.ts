@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { flushSync, mount, unmount, tick } from "svelte";
 import type { PrimVariantSets } from "$lib/stage/types";
 import VariantModal from "./VariantModal.svelte";
+import variantModalSource from "./VariantModal.svelte?raw";
 
 const mocks = vi.hoisted(() => ({
   inventoryMap: null as {
@@ -388,13 +389,42 @@ describe("VariantModal filter", () => {
     expect(gold.querySelector(".variant-modal-mark")).not.toBeNull();
 
     await setFilter("bub");
-    expect(visibleOptionLabels("/standard_shader_ball_scene", "example_material")).toEqual(["bubblegum"]);
+    // The selected chip stays visible and checked even when it does not match.
+    expect(visibleOptionLabels("/standard_shader_ball_scene", "example_material")).toEqual([
+      "gold",
+      "bubblegum",
+    ]);
+    const selectedGold = option("/standard_shader_ball_scene", "example_material", "gold");
+    expect(selectedGold.getAttribute("aria-checked")).toBe("true");
+    expect(selectedGold.classList.contains("selected")).toBe(true);
     option("/standard_shader_ball_scene", "example_material", "bubblegum").click();
     await tick();
     expect(mocks.setVariantSelectionAt).toHaveBeenCalledWith(
       "/standard_shader_ball_scene",
       "example_material",
       "bubblegum",
+    );
+  });
+
+  it("auto-expands a section that was collapsed before filtering and restores defaults on clear", async () => {
+    setInventory(structuredClone(filterInventory));
+    open();
+    await tick();
+
+    const rootToggle = sectionToggle("/standard_shader_ball_scene");
+    rootToggle.click();
+    await tick();
+    expect(rootToggle.getAttribute("aria-expanded")).toBe("false");
+
+    await setFilter("example_material");
+    const filteredToggle = sectionToggle("/standard_shader_ball_scene");
+    expect(filteredToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(sectionRegion("/standard_shader_ball_scene").hidden).toBe(false);
+
+    await setFilter("");
+    expect(sectionToggle("/standard_shader_ball_scene").getAttribute("aria-expanded")).toBe("true");
+    expect(sectionToggle("/standard_shader_ball_scene/materials").getAttribute("aria-expanded")).toBe(
+      "false",
     );
   });
 
@@ -426,6 +456,12 @@ describe("VariantModal filter", () => {
       '.variant-modal-option[aria-checked="true"] .variant-modal-mark',
     );
     expect(red).not.toBeNull();
+  });
+});
+
+describe("VariantModal option styling", () => {
+  it("keeps the selected accent tint and border on hover", () => {
+    expect(variantModalSource).toMatch(/\.variant-modal-option\.selected:hover:not\(:disabled\)/);
   });
 });
 
