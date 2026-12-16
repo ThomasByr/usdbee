@@ -35,9 +35,11 @@ struct CachedDeclarations {
 }
 
 /// Owner-thread `.mtlx` declaration cache: one read+XML scan per candidate
-/// document per stage epoch, checked against the file's (len, mtime) stamp.
-/// Owned beside ResolveMemo and cleared on stage open/close; deliberately not
-/// a process-global map so stages cannot share stale file facts.
+/// document per edit epoch, checked against the file's (len, mtime) stamp.
+/// Owned beside ResolveMemo and cleared with it after every committed mutation
+/// (ResolveMemo::clear), so a scan is reused within one edit epoch but not
+/// across edits; deliberately not a process-global map so stages cannot share
+/// stale file facts.
 #[derive(Default)]
 pub struct MtlxMemo {
     declarations: HashMap<String, CachedDeclarations>,
@@ -104,7 +106,7 @@ pub fn source_for(stage: &Stage, target_path: &str) -> Option<MtlxSource> {
 }
 
 /// `source_for` through a stage-owned `MtlxMemo`, so repeated lookups within
-/// one stage epoch do not re-read and re-scan the same candidate documents.
+/// one edit epoch do not re-read and re-scan the same candidate documents.
 pub fn source_for_with_memo(
     stage: &Stage,
     target_path: &str,

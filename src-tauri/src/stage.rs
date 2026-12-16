@@ -4890,7 +4890,8 @@ struct ResolveMemo {
     by_path: HashMap<String, String>,
     /// The material arms' resolved UDIM tile lists (see materials::UdimMemo).
     udim: crate::materials::UdimMemo,
-    /// Document declaration scans for MaterialX source lookups (stage epoch).
+    /// Document declaration scans for MaterialX source lookups (cleared per
+    /// edit epoch with the rest of the memo).
     mtlx: MtlxMemo,
     /// One serialized material per resolved prim/binding path, cleared with
     /// the rest of the memo after every committed mutation.
@@ -4916,7 +4917,7 @@ impl ResolveMemo {
 }
 
 /// Resolve a frontend-requested prim path for the geometry/material arms,
-/// through the per-stage-open memo.
+/// through the edit-epoch memo.
 fn resolved_render_path(
     stage: &Stage,
     memo: &mut ResolveMemo,
@@ -5233,7 +5234,7 @@ fn frame_poses(frames: Vec<Vec<u8>>) -> Vec<u8> {
 
 /// The material data one prim reads (GetMaterial and GetMaterialBatch):
 /// synthetic prototype children resolve their material through the real
-/// prototype prim (memoized per stage-open like the geometry arms, UDIM tiles
+/// prototype prim (memoized per edit epoch like the geometry arms, UDIM tiles
 /// included).
 fn resolved_material_info(
     stage: &Stage,

@@ -972,16 +972,32 @@ describe("render cache lifetime", () => {
       ],
     };
     try {
-      convertMaterial({ name: "Udim", surface }, null, loader);
+      const first = convertMaterial({ name: "Udim", surface }, null, loader);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       expect(loader).toHaveBeenCalledTimes(1);
+      const atlas = first.userData.udimAtlas as THREE.DataArrayTexture;
+      expect(atlas).toBeInstanceOf(THREE.DataArrayTexture);
+      const atlasDisposed = vi.fn();
+      atlas.addEventListener("dispose", atlasDisposed);
+      const materialDisposed = vi.fn();
+      first.addEventListener("dispose", materialDisposed);
+      const oldGroup = new THREE.Group();
+      oldGroup.add(new THREE.Mesh(new THREE.BoxGeometry(), first));
+      kit.loadedGroup = oldGroup;
+      kit.scene!.add(oldGroup);
 
       resetLoadedScene(kit, { keepCaches: true });
-      convertMaterial({ name: "Udim", surface }, null, loader);
+      expect(materialDisposed).toHaveBeenCalledOnce();
+      expect(atlasDisposed).not.toHaveBeenCalled();
+
+      const second = convertMaterial({ name: "Udim", surface }, null, loader);
       expect(loader).toHaveBeenCalledTimes(1);
+      expect(second.userData.udimAtlas).toBe(atlas);
 
       resetLoadedScene(kit);
+      expect(atlasDisposed).toHaveBeenCalledOnce();
       convertMaterial({ name: "Udim", surface }, null, loader);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
       expect(loader).toHaveBeenCalledTimes(2);
     } finally {
       clearRenderCaches();

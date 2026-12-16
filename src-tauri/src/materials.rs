@@ -133,7 +133,7 @@ struct UdimKey {
     pattern: String,
 }
 
-/// Resolved UDIM tile lists per layer and pattern, for one stage-open: the
+/// Resolved UDIM tile lists per layer and pattern for one edit epoch: the
 /// same texture bound by many prims, or read on many details requests, costs
 /// one map hit instead of a hundred resolver probes.
 #[derive(Debug, Default)]
@@ -259,7 +259,7 @@ pub fn material_info(stage: &Stage, path: &str) -> Result<MaterialInfo, String> 
     material_info_with_memos(stage, path, &mut UdimMemo::new(), &mut MtlxMemo::new())
 }
 
-/// `material_info` through a stage-open's UDIM memo, so a texture shared by
+/// `material_info` through an owner-held UDIM memo, so a texture shared by
 /// many prims resolves its tiles once.
 pub fn material_info_memoized(
     stage: &Stage,
@@ -353,17 +353,18 @@ fn serialize_material(
 }
 
 #[cfg(test)]
-static EMBEDDED_EXTRACTIONS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+thread_local! {
+    static EMBEDDED_EXTRACTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[cfg(test)]
 pub(crate) fn embedded_extractions() -> usize {
-    EMBEDDED_EXTRACTIONS.load(std::sync::atomic::Ordering::Relaxed)
+    EMBEDDED_EXTRACTIONS.with(|count| count.get())
 }
 
 fn embedded_mtlx(material: &Material) -> Result<Option<mtlx::EmbeddedMtlx>, String> {
     #[cfg(test)]
-    EMBEDDED_EXTRACTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    EMBEDDED_EXTRACTIONS.with(|count| count.set(count.get() + 1));
     mtlx::embedded_from_material(material)
 }
 
@@ -657,9 +658,9 @@ fn literal_pattern(path: &str) -> Option<String> {
 /// it belongs to. Tiles are read through the stage's resolver, so a set inside
 /// a package or in the download cache enumerates like a loose one, anchored the
 /// way the authoring layer anchors the asset paths it authors.
-/// shortcut: the tile list is memoized per layer and pattern for the stage-open,
-/// so a tile set that gains or loses files on disk while the app runs reads
-/// stale until the next open or edit; upgrade if an asset rewrites one live. A
+/// shortcut: the tile list is memoized per layer and pattern, so a tile set
+/// that gains or loses files on disk while the app runs reads stale until the
+/// next edit clears the memo; upgrade if an asset rewrites one live. A
 /// pattern with no resolvable tiles answers None, which leaves the frontend on
 /// the authored spelling exactly as a missing file does today.
 fn udim_tiles(input: &Input, file_path: &str, memo: &mut UdimMemo) -> Option<Vec<UdimTile>> {
