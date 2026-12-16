@@ -496,7 +496,7 @@ describe("Toolbar variant button", () => {
     expect(document.querySelector('button[aria-label="Variants"]')).toBeNull();
   });
 
-  it("renders an icon-only button without a state mark at baseline", async () => {
+  it("renders an icon and label without a state mark at baseline", async () => {
     setInventory(structuredClone(inventory));
     render();
     await tick();
@@ -504,7 +504,8 @@ describe("Toolbar variant button", () => {
     const button = document.querySelector<HTMLButtonElement>('button[aria-label="Variants"]');
     expect(button).not.toBeNull();
     expect(button!.title).toBe("Variants");
-    expect(button!.textContent?.trim()).toBe("");
+    expect(button!.getAttribute("aria-label")).toBe("Variants");
+    expect(button!.textContent?.trim()).toBe("Variants");
     expect(button!.querySelector("svg")).not.toBeNull();
     expect(button!.getAttribute("aria-haspopup")).toBe("dialog");
     expect(button!.getAttribute("aria-expanded")).toBe("false");
@@ -620,8 +621,12 @@ describe("Toolbar tile anchors", () => {
       expect(anchor.getAttribute("role")).toBeNull();
       expect(anchor.querySelector("svg")).not.toBeNull();
     }
-    expect(document.querySelector(".camera-tile .tile-anchor")).not.toBeNull();
-    expect(document.querySelector(".gizmo-tile .tile-anchor")).not.toBeNull();
+    const cameraAnchor = document.querySelector<HTMLElement>(".camera-tile .tile-anchor");
+    expect(cameraAnchor).not.toBeNull();
+    expect(cameraAnchor!.textContent?.trim()).toBe("View");
+    const gizmoAnchor = document.querySelector<HTMLElement>(".gizmo-tile .tile-anchor");
+    expect(gizmoAnchor).not.toBeNull();
+    expect(gizmoAnchor!.textContent?.trim()).toBe("Gizmo");
   });
 
   it("uses the larger 16px icon size consistently across the toolbar", async () => {
@@ -644,7 +649,7 @@ describe("Toolbar tile anchors", () => {
 });
 
 describe("Toolbar compact labels", () => {
-  it("removes visible text labels from the bar", async () => {
+  it("keeps short category labels only", async () => {
     Object.assign(viewer, { triangleCount: 4_200 });
     render();
     await tick();
@@ -653,6 +658,6 @@ describe("Toolbar compact labels", () => {
     for (const label of ["Undo", "Redo", "Reset View", "FOV", "Inertia", "Move", "Rotate", "Scale"]) {
       expect(text).not.toContain(label);
     }
-    expect(text.trim()).toBe("4.2K");
+    expect(text.replace(/\s+/g, " ").trim()).toBe("View Gizmo 4.2K");
   });
 });

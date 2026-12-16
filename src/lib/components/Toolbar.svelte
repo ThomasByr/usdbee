@@ -109,6 +109,7 @@
   <div class="tile camera-tile" role="group" aria-label="Camera">
     <span class="tile-anchor" aria-hidden="true">
       <Icon name="camera" size={16} />
+      <span>View</span>
     </span>
     <button
       class="tool-btn tile-btn"
@@ -173,6 +174,7 @@
   <div class="tile gizmo-tile">
     <span class="tile-anchor" aria-hidden="true">
       <Icon name="box" size={16} />
+      <span>Gizmo</span>
     </span>
     <div
       class="gizmo-segments"
@@ -205,7 +207,7 @@
 
   {#if stageState.variantInventory.length > 0}
     <button
-      class="tool-btn bar-icon-btn variant-btn"
+      class="tool-btn variant-btn"
       title="Variants"
       aria-label="Variants"
       aria-haspopup="dialog"
@@ -213,6 +215,7 @@
       onclick={() => (variantModalState.open = !variantModalState.open)}
     >
       <Icon name="layers" size={16} />
+      <span>Variants</span>
       {#if stageState.hasVariantOverrides()}
         <span class="variant-dot" aria-hidden="true"></span>
       {/if}
@@ -303,8 +306,12 @@
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    width: 22px;
+    width: auto;
     height: 22px;
+    padding: 0 7px;
+    gap: 5px;
+    font-size: 11px;
+    white-space: nowrap;
     background: var(--tile-anchor-bg);
     border: 1px solid var(--control-border);
     border-radius: 5px;
@@ -326,12 +333,17 @@
 
   .variant-btn {
     position: relative;
+    width: auto;
+    height: 26px;
+    padding: 0 7px;
+    gap: 5px;
+    justify-content: center;
   }
 
   .variant-dot {
     position: absolute;
-    top: 4px;
-    right: 4px;
+    top: 3px;
+    right: 3px;
     width: 6px;
     height: 6px;
     border-radius: 50%;
