@@ -204,6 +204,7 @@
       step={0.1}
       defaultValue={0.4}
       valueText={toneExposure.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
     />
     <SliderField
       caption="Ambient Light Intensity"

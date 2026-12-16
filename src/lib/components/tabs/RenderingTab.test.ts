@@ -560,7 +560,7 @@ describe("RenderingTab slider resets", () => {
     expect(document.body.textContent).toContain("Transmission Quality: 100%");
   });
 
-  it("resets a non-persisted slider without saving preferences", async () => {
+  it("resets the persisted Tone Mapping Exposure slider and saves preferences", async () => {
     const save = vi.fn();
     render({ saveGraphicsPreferences: save, toneExposure: 2.5 });
     const group = groupNamed("Lighting & Exposure");
@@ -570,8 +570,23 @@ describe("RenderingTab slider resets", () => {
     await tick();
 
     expect(slider.value).toBe("0.4");
-    expect(save).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("Tone Mapping Exposure: 0.4");
+  });
+
+  it("resets a non-persisted slider without saving preferences", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save, ambientIntensity: 1.5 });
+    const slider = [
+      ...groupNamed("Lighting & Exposure").querySelectorAll<HTMLInputElement>("input[type='range']"),
+    ].find((input) => input.closest(".slider-field")?.textContent?.includes("Ambient Light Intensity"))!;
+
+    slider.closest(".slider-field")!.querySelector<HTMLButtonElement>(".slider-reset")!.click();
+    await tick();
+
+    expect(slider.value).toBe("0.4");
+    expect(save).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Ambient Light Intensity: 0.4");
   });
 
   it("resets the log-mapped scene light scale slider to 1.00", async () => {
