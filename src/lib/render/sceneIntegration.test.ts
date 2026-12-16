@@ -16,6 +16,7 @@ import {
   installPlaybackDriver,
   integrateScene,
   loadRustScene,
+  refreshSceneAfterEdit,
   resetLoadedScene,
   sceneLightsActive,
   syncGraphicsSettings,
@@ -958,6 +959,81 @@ describe("integrateScene", () => {
     } finally {
       viewerSettings.shadowBiasScale = 1;
     }
+  });
+});
+
+describe("refreshSceneAfterEdit", () => {
+  it("preserves the free-camera view across a root full rebuild", async () => {
+    const kit = integrateKit();
+    const oldGroup = new THREE.Group();
+    kit.loadedGroup = oldGroup;
+    kit.scene!.add(oldGroup);
+    kit.camera.position.set(3, 4, 5);
+    kit.controls.target.set(1, 2, 3);
+    kit.camera.fov = 50;
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(true);
+    const loadSpy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockResolvedValue(namedGroup("/Scene/Shape").group);
+
+    const rebuilt = await refreshSceneAfterEdit(kit, ["/"]);
+
+    expect(rebuilt).toBe(true);
+    expect(refreshSpy).toHaveBeenCalledWith(["/"]);
+    expect(loadSpy).toHaveBeenCalled();
+    expect(kit.loadedGroup).not.toBe(oldGroup);
+    expect(kit.camera.position.toArray()).toEqual([3, 4, 5]);
+    expect(kit.controls.target.toArray()).toEqual([1, 2, 3]);
+    expect(kit.camera.fov).toBe(50);
+    refreshSpy.mockRestore();
+    loadSpy.mockRestore();
+  });
+
+  it("keeps a pinned or look-through camera view across a rebuild", async () => {
+    const kit = integrateKit();
+    kit.loadedGroup = new THREE.Group();
+    kit.scene!.add(kit.loadedGroup);
+    kit.camera.position.set(0, 0, 1);
+    kit.camera.fov = 60;
+    kit.pinnedCamera = {
+      position: new THREE.Vector3(5, 6, 7),
+      target: new THREE.Vector3(1, 2, 3),
+    };
+    kit.pinnedCameraPath = "/Scene/Cam";
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(true);
+    const loadSpy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockResolvedValue(namedGroup("/Scene/Shape").group);
+
+    await refreshSceneAfterEdit(kit, ["/"]);
+
+    expect(kit.camera.position.toArray()).toEqual([5, 6, 7]);
+    expect(kit.controls.target.toArray()).toEqual([1, 2, 3]);
+    expect(kit.camera.fov).toBe(60);
+    expect(kit.pinnedCameraPath).toBe("/Scene/Cam");
+    refreshSpy.mockRestore();
+    loadSpy.mockRestore();
+  });
+
+  it("keeps the incremental path unchanged when no rebuild is needed", async () => {
+    const kit = integrateKit();
+    const oldGroup = new THREE.Group();
+    kit.loadedGroup = oldGroup;
+    kit.scene!.add(oldGroup);
+    kit.camera.position.set(1, 2, 3);
+    kit.controls.target.set(4, 5, 6);
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(false);
+    const loadSpy = vi.spyOn(renderState, "loadRenderScene");
+
+    const rebuilt = await refreshSceneAfterEdit(kit, ["/Scene/Shape"]);
+
+    expect(rebuilt).toBe(false);
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(kit.loadedGroup).toBe(oldGroup);
+    expect(kit.camera.position.toArray()).toEqual([1, 2, 3]);
+    expect(kit.controls.target.toArray()).toEqual([4, 5, 6]);
+    refreshSpy.mockRestore();
+    loadSpy.mockRestore();
   });
 });
 

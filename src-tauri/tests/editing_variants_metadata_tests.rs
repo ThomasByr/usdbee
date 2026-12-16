@@ -4,7 +4,8 @@ use usdbee_lib::stage::{request_list_dirty_layers, request_set_edit_target, requ
 
 use common::{
     details_via_owner, fixture, open_path_via_owner, open_via_owner, owner_with_events, payload,
-    request_set_value, request_set_variant_selection, spawn_stage_owner, variant_set,
+    request_redo, request_set_value, request_set_variant_selection, request_undo,
+    spawn_stage_owner, variant_set,
 };
 
 fn tree_node<'a>(
@@ -48,7 +49,7 @@ fn variant_selection_authors_on_the_session_layer_and_composes() {
     let paths = events
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("usd-stage-changed should fire after the selection edit");
-    assert_eq!(paths, vec!["/Prop".to_string()]);
+    assert_eq!(paths, vec!["/".to_string()]);
 
     // Clearing removes the session opinion; the root layer's authored
     // `color = "red"` composes again.
@@ -79,6 +80,31 @@ fn variant_selection_authors_on_the_session_layer_and_composes() {
         dirty
     );
     assert!(dirty[0].is_session);
+}
+
+#[test]
+fn variant_selection_and_its_undo_redo_announce_root_refresh() {
+    let (state, events) = owner_with_events();
+    open_via_owner(&state, "variants.usda");
+
+    request_set_variant_selection(&state, "/Prop", "color", Some("blue"))
+        .expect("selecting a variant should succeed");
+    let paths = events
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("variant selection emits usd-stage-changed");
+    assert_eq!(paths, vec!["/".to_string()]);
+
+    assert!(request_undo(&state).expect("undo of the selection"));
+    let paths = events
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("variant undo emits usd-stage-changed");
+    assert_eq!(paths, vec!["/".to_string()]);
+
+    assert!(request_redo(&state).expect("redo of the selection"));
+    let paths = events
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("variant redo emits usd-stage-changed");
+    assert_eq!(paths, vec!["/".to_string()]);
 }
 
 #[test]

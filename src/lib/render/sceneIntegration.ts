@@ -265,10 +265,28 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
     console.warn("usdbee: edit refresh failed; rebuilding the scene:", e);
   }
   if (!needsRebuild) return false;
+  // A full rebuild re-frames the scene: keep a free-camera view across it.
+  // A pinned or look-through camera owns the view, so integrateScene's
+  // reapplication of pinnedCamera must win instead.
+  const view =
+    viewer.camera && viewer.controls && !viewer.pinnedCamera
+      ? {
+          position: viewer.camera.position.clone(),
+          target: viewer.controls.target.clone(),
+          fov: viewer.camera.fov,
+        }
+      : null;
   resetLoadedScene(viewer);
   const group = await renderState.loadRenderScene(renderState.time ?? 0, loadOrchestrator.dependencies ?? {});
   if (!group) return false;
   integrateScene(viewer, group);
+  if (view && viewer.camera && viewer.controls && !viewer.pinnedCamera) {
+    viewer.camera.position.copy(view.position);
+    viewer.controls.target.copy(view.target);
+    viewer.camera.fov = view.fov;
+    viewer.camera.updateProjectionMatrix();
+    viewer.controls.update();
+  }
   return true;
 }
 
