@@ -1,16 +1,25 @@
+<script module lang="ts">
+  let modalCounter = 0;
+</script>
+
 <script lang="ts">
   import Modal from "./Modal.svelte";
   import Icon from "./icons/Icon.svelte";
   import { stageState } from "$lib/stage/stageState.svelte";
-  import type { VariantSetInfo } from "$lib/stage/types";
+  import type { PrimVariantSets, VariantSetInfo } from "$lib/stage/types";
 
   let { onClose }: { onClose: () => void } = $props();
 
   // Pending submissions and backend errors keyed by prim path + variant set.
   let pending = $state<Record<string, boolean>>({});
   let errors = $state<Record<string, string | null>>({});
+  let filter = $state("");
+  let expandedOverrides = $state<Record<string, boolean>>({});
+  const modalId = ++modalCounter;
 
   type ModalOption = { value: string | null; label: string };
+  type VisibleSet = { set: VariantSetInfo; options: ModalOption[] };
+  type VisiblePrim = { path: string; sets: VisibleSet[] };
 
   function keyOf(path: string, setName: string): string {
     return `${path}\u0000${setName}`;
@@ -20,9 +29,59 @@
     return [{ value: null, label: "(none)" }, ...set.options.map((value) => ({ value, label: value }))];
   }
 
-  function selectedIndex(set: VariantSetInfo): number {
-    const index = optionsOf(set).findIndex((option) => option.value === (set.authored_selection ?? null));
+  function selectedIndex(options: ModalOption[], set: VariantSetInfo): number {
+    const index = options.findIndex((option) => option.value === (set.authored_selection ?? null));
     return index >= 0 ? index : 0;
+  }
+
+  function buildVisiblePrims(inventory: PrimVariantSets[], rawFilter: string): VisiblePrim[] {
+    const query = rawFilter.trim().toLowerCase();
+    const result: VisiblePrim[] = [];
+    for (const entry of inventory) {
+      const pathMatch = query.length > 0 && entry.path.toLowerCase().includes(query);
+      const sets: VisibleSet[] = [];
+      for (const set of entry.sets) {
+        const allOptions = optionsOf(set);
+        if (query.length === 0 || pathMatch || set.name.toLowerCase().includes(query)) {
+          sets.push({ set, options: allOptions });
+          continue;
+        }
+        const options = allOptions.filter((option) => option.label.toLowerCase().includes(query));
+        if (options.length > 0) sets.push({ set, options });
+      }
+      if (query.length === 0 || pathMatch || sets.length > 0) {
+        result.push({ path: entry.path, sets });
+      }
+    }
+    return result;
+  }
+
+  let query = $derived(filter.trim().toLowerCase());
+  let visiblePrims = $derived(buildVisiblePrims(stageState.variantInventory, filter));
+
+  function isRootPrim(path: string): boolean {
+    return path.split("/").filter(Boolean).length <= 1;
+  }
+
+  function isExpanded(path: string): boolean {
+    const override = expandedOverrides[path];
+    if (override !== undefined) return override;
+    return query.length > 0 || isRootPrim(path);
+  }
+
+  function toggleSection(path: string) {
+    expandedOverrides[path] = !isExpanded(path);
+  }
+
+  function onFilterInput(event: Event) {
+    const value = (event.currentTarget as HTMLInputElement).value;
+    const wasFiltering = query.length > 0;
+    filter = value;
+    if (wasFiltering && value.trim().length === 0) expandedOverrides = {};
+  }
+
+  function sectionId(index: number): string {
+    return `variant-section-${modalId}-${index}`;
   }
 
   function onOptionKeydown(
@@ -75,45 +134,79 @@
   <button type="button" class="variant-modal-close" title="Close" aria-label="Close" onclick={onClose}>
     <Icon name="x" size={14} />
   </button>
+  {#if stageState.variantInventory.length > 0}
+    <div class="variant-modal-filter">
+      <input
+        type="text"
+        class="variant-modal-filter-input"
+        aria-label="Filter prims or variants"
+        placeholder="Filter prims or variants..."
+        value={filter}
+        oninput={onFilterInput}
+      />
+    </div>
+  {/if}
   <div class="variant-modal-body">
     {#if stageState.variantInventory.length === 0}
       <p class="variant-modal-empty">This stage has no variant sets.</p>
+    {:else if visiblePrims.length === 0}
+      <p class="variant-modal-empty">No matching prims or variants.</p>
     {:else}
-      {#each stageState.variantInventory as entry (entry.path)}
+      {#each visiblePrims as prim, primIndex (prim.path)}
+        {@const expanded = isExpanded(prim.path)}
+        {@const regionId = sectionId(primIndex)}
         <section class="variant-modal-prim">
-          <h4 class="variant-modal-path">{entry.path}</h4>
-          {#each entry.sets as set (set.name)}
-            {@const key = keyOf(entry.path, set.name)}
-            {@const current = set.authored_selection ?? null}
-            {@const options = optionsOf(set)}
-            {@const activeIndex = selectedIndex(set)}
-            <div class="variant-modal-set">
-              <span class="variant-modal-set-name">{set.name}</span>
-              <div class="variant-modal-options" role="radiogroup" aria-label={`${entry.path} ${set.name}`}>
-                {#each options as option, index (option.value ?? "\u0000none")}
-                  <button
-                    type="button"
-                    class="variant-modal-option"
-                    class:selected={current === option.value}
-                    role="radio"
-                    aria-checked={current === option.value}
-                    tabindex={activeIndex === index ? 0 : -1}
-                    disabled={pending[key]}
-                    onclick={() => void choose(entry.path, set, option.value)}
-                    onkeydown={(event) => onOptionKeydown(event, entry.path, set, index, options)}
-                  >
-                    {#if current === option.value}
-                      <span class="variant-modal-mark" aria-hidden="true"></span>
-                    {/if}
-                    <span>{option.label}</span>
-                  </button>
-                {/each}
+          <h4 class="variant-modal-prim-heading">
+            <button
+              type="button"
+              class="variant-modal-prim-toggle"
+              aria-expanded={expanded}
+              aria-controls={regionId}
+              onclick={() => toggleSection(prim.path)}
+            >
+              <span class="variant-modal-chevron" class:expanded aria-hidden="true">▸</span>
+              <span class="variant-modal-path">{prim.path}</span>
+            </button>
+          </h4>
+          <div
+            class="variant-modal-sets"
+            id={regionId}
+            role="region"
+            aria-label={prim.path}
+            hidden={!expanded}
+          >
+            {#each prim.sets as { set, options } (set.name)}
+              {@const key = keyOf(prim.path, set.name)}
+              {@const current = set.authored_selection ?? null}
+              {@const activeIndex = selectedIndex(options, set)}
+              <div class="variant-modal-set">
+                <span class="variant-modal-set-name">{set.name}</span>
+                <div class="variant-modal-options" role="radiogroup" aria-label={`${prim.path} ${set.name}`}>
+                  {#each options as option, index (option.value ?? "\u0000none")}
+                    <button
+                      type="button"
+                      class="variant-modal-option"
+                      class:selected={current === option.value}
+                      role="radio"
+                      aria-checked={current === option.value}
+                      tabindex={activeIndex === index ? 0 : -1}
+                      disabled={pending[key]}
+                      onclick={() => void choose(prim.path, set, option.value)}
+                      onkeydown={(event) => onOptionKeydown(event, prim.path, set, index, options)}
+                    >
+                      {#if current === option.value}
+                        <span class="variant-modal-mark" aria-hidden="true"></span>
+                      {/if}
+                      <span>{option.label}</span>
+                    </button>
+                  {/each}
+                </div>
+                {#if errors[key]}
+                  <span class="variant-modal-error" role="alert">{errors[key]}</span>
+                {/if}
               </div>
-              {#if errors[key]}
-                <span class="variant-modal-error" role="alert">{errors[key]}</span>
-              {/if}
-            </div>
-          {/each}
+            {/each}
+          </div>
         </section>
       {/each}
     {/if}
@@ -173,15 +266,43 @@
     outline-offset: 1px;
   }
 
+  .variant-modal-filter {
+    flex-shrink: 0;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+
+  .variant-modal-filter-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    background: var(--bg);
+    border: 1px solid var(--control-border);
+    border-radius: 4px;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.84rem;
+  }
+
+  .variant-modal-filter-input::placeholder {
+    color: var(--text-mid);
+  }
+
+  .variant-modal-filter-input:focus-visible {
+    outline: 2px solid var(--focus-border);
+    outline-offset: 1px;
+  }
+
   .variant-modal-body {
     flex: 1;
     min-height: 0;
-    max-height: calc(85vh - 50px);
+    max-height: calc(85vh - 98px);
     overflow-y: auto;
-    padding: 14px 18px 18px;
+    padding: 12px 16px 16px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 10px;
   }
 
   .variant-modal-empty {
@@ -189,60 +310,118 @@
     color: var(--text-mid);
   }
 
+  .variant-modal-prim {
+    border: 1px solid var(--border-muted);
+    border-radius: 6px;
+    background: var(--panel);
+    overflow: hidden;
+  }
+
+  .variant-modal-prim-heading {
+    margin: 0;
+  }
+
+  .variant-modal-prim-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 12px;
+    background: transparent;
+    border: none;
+    color: var(--text-strong);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .variant-modal-prim-toggle:hover {
+    background: var(--row-hover);
+    color: var(--text-bright);
+  }
+
+  .variant-modal-prim-toggle:focus-visible {
+    outline: 2px solid var(--focus-border);
+    outline-offset: -2px;
+  }
+
+  .variant-modal-prim-toggle[aria-expanded="true"] {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .variant-modal-chevron {
+    display: inline-flex;
+    justify-content: center;
+    width: 12px;
+    flex-shrink: 0;
+    color: var(--text-mid);
+    transition: transform 120ms ease;
+  }
+
+  .variant-modal-chevron.expanded {
+    transform: rotate(90deg);
+  }
+
   .variant-modal-path {
-    margin: 0 0 8px;
-    font-family: monospace;
+    font-family: var(--font-mono);
     font-size: 0.82rem;
     color: var(--syntax-yellow);
     word-break: break-all;
   }
 
+  .variant-modal-sets {
+    padding: 10px 12px 2px;
+  }
+
   .variant-modal-set {
-    margin-bottom: 10px;
+    margin-bottom: 12px;
   }
 
   .variant-modal-set-name {
     display: block;
-    margin-bottom: 4px;
+    margin-bottom: 6px;
     font-size: 0.78rem;
     color: var(--text-mid);
   }
 
   .variant-modal-options {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .variant-modal-option {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 5px 8px;
-    background: transparent;
-    border: 1px solid transparent;
+    gap: 6px;
+    width: auto;
+    padding: 4px 10px;
+    background: var(--control-bg);
+    border: 1px solid var(--control-border);
     border-radius: 4px;
     color: var(--text);
     font: inherit;
-    font-size: 0.84rem;
+    font-size: 0.82rem;
     text-align: left;
     cursor: pointer;
   }
 
   .variant-modal-option:hover:not(:disabled) {
     background: var(--control-bg-hover);
+    border-color: var(--border-strong);
     color: var(--text-bright);
   }
 
   .variant-modal-option:focus-visible {
     outline: 2px solid var(--focus-border);
-    outline-offset: -2px;
+    outline-offset: 1px;
   }
 
   .variant-modal-option.selected {
-    background: var(--control-bg);
-    border-color: var(--control-border);
+    background: var(--control-bg-active);
+    background: color-mix(in srgb, var(--accent) 22%, var(--bg));
+    border-color: var(--accent);
+    color: var(--text-bright);
   }
 
   .variant-modal-option:disabled {

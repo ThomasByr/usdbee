@@ -94,7 +94,7 @@
     title="Undo (Ctrl+Z)"
     aria-label="Undo"
   >
-    <Icon name="undo" size={14} />
+    <Icon name="undo" size={16} />
   </button>
   <button
     class="tool-btn bar-icon-btn"
@@ -103,12 +103,12 @@
     title="Redo (Ctrl+Y or Ctrl+Shift+Z)"
     aria-label="Redo"
   >
-    <Icon name="redo" size={14} />
+    <Icon name="redo" size={16} />
   </button>
 
   <div class="tile camera-tile" role="group" aria-label="Camera">
     <span class="tile-anchor" aria-hidden="true">
-      <Icon name="camera" size={14} />
+      <Icon name="camera" size={16} />
     </span>
     <button
       class="tool-btn tile-btn"
@@ -119,7 +119,7 @@
       title="Reset View"
       aria-label="Reset View"
     >
-      <Icon name="reset" size={14} />
+      <Icon name="reset" size={16} />
     </button>
 
     <div class="fov-wrap">
@@ -130,7 +130,7 @@
         aria-label="Field of View"
         aria-expanded={showFovSlider}
       >
-        <Icon name="fov" size={14} />
+        <Icon name="fov" size={16} />
       </button>
       {#if showFovSlider}
         <div class="slider-dropdown">
@@ -166,13 +166,13 @@
       title="Toggle Camera Inertia"
       aria-label="Toggle Camera Inertia"
     >
-      <Icon name={viewer.enableDamping ? "inertia-on" : "inertia-off"} size={14} />
+      <Icon name={viewer.enableDamping ? "inertia-on" : "inertia-off"} size={16} />
     </button>
   </div>
 
   <div class="tile gizmo-tile">
     <span class="tile-anchor" aria-hidden="true">
-      <Icon name="box" size={14} />
+      <Icon name="box" size={16} />
     </span>
     <div
       class="gizmo-segments"
@@ -196,7 +196,7 @@
           onclick={() => selectGizmo(item.mode)}
           onkeydown={(event) => onGizmoKeydown(event, index)}
         >
-          <Icon name={item.icon} size={14} />
+          <Icon name={item.icon} size={16} />
         </button>
       {/each}
     </div>
@@ -212,7 +212,7 @@
       aria-expanded={showVariants}
       onclick={() => (showVariants = !showVariants)}
     >
-      <Icon name="layers" size={14} />
+      <Icon name="layers" size={16} />
       {#if stageState.hasVariantOverrides()}
         <span class="variant-dot" aria-hidden="true"></span>
       {/if}
@@ -221,8 +221,8 @@
 
   <div class="triangle-count" title={viewer.triangleCount.toLocaleString()}>
     <svg
-      width="14"
-      height="14"
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
@@ -252,10 +252,10 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 4px;
+    gap: 6px;
     background: var(--toolbar-bg);
-    padding: 4px 6px;
-    border-radius: 6px;
+    padding: 5px 8px;
+    border-radius: 7px;
     border: 1px solid var(--control-border);
     z-index: 10;
     backdrop-filter: blur(4px);
@@ -271,16 +271,16 @@
   .top-toolbar .bar-icon-btn,
   .top-toolbar .tile-btn {
     padding: 0;
-    width: 24px;
-    height: 24px;
+    width: 26px;
+    height: 26px;
     justify-content: center;
     gap: 0;
   }
 
   .top-toolbar .tile-btn {
-    width: 22px;
-    height: 22px;
-    border-radius: 4px;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
   }
 
   .top-toolbar .tool-btn:focus-visible {
@@ -291,9 +291,9 @@
   .tile {
     display: flex;
     align-items: center;
-    gap: 1px;
-    padding: 1px 2px;
-    border-radius: 7px;
+    gap: 2px;
+    padding: 2px 3px;
+    border-radius: 8px;
     background: var(--control-bg);
     flex-shrink: 0;
   }
@@ -302,9 +302,15 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
-    height: 20px;
-    color: var(--text-mid);
+    box-sizing: border-box;
+    width: 22px;
+    height: 22px;
+    background: var(--panel-inset);
+    border: 1px solid var(--control-border);
+    border-radius: 5px;
+    color: var(--text-bright);
+    cursor: default;
+    user-select: none;
     flex-shrink: 0;
   }
 
@@ -324,10 +330,10 @@
 
   .variant-dot {
     position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 5px;
-    height: 5px;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: var(--accent);
     pointer-events: none;
@@ -339,7 +345,7 @@
   }
 
   .gizmo-segments {
-    --gizmo-seg: 22px;
+    --gizmo-seg: 24px;
     position: relative;
     display: grid;
     grid-template-columns: repeat(3, var(--gizmo-seg));
@@ -351,7 +357,7 @@
     position: relative;
     z-index: 1;
     width: var(--gizmo-seg);
-    height: 22px;
+    height: 24px;
     padding: 0;
     justify-content: center;
     gap: 0;
@@ -377,7 +383,7 @@
     top: 2px;
     left: 2px;
     width: var(--gizmo-seg);
-    height: 22px;
+    height: 24px;
     border-radius: 4px;
     background: var(--accent);
     transition: transform 160ms ease;
@@ -423,12 +429,12 @@
     font-family: monospace;
     font-size: 12px;
     color: var(--syntax-cyan);
-    padding-left: 8px;
+    padding-left: 10px;
     border-left: 1px solid var(--control-border);
     display: flex;
     align-items: center;
-    gap: 4px;
-    height: 20px;
+    gap: 5px;
+    height: 24px;
     flex-shrink: 0;
   }
 </style>

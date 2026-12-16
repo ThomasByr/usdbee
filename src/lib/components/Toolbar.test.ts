@@ -586,6 +586,43 @@ describe("Toolbar variant button", () => {
   });
 });
 
+describe("Toolbar tile anchors", () => {
+  it("renders camera and gizmo anchors as hidden non-interactive spans", async () => {
+    render();
+    await tick();
+
+    const anchors = [...document.querySelectorAll<HTMLElement>(".tile-anchor")];
+    expect(anchors).toHaveLength(2);
+    for (const anchor of anchors) {
+      expect(anchor.tagName).toBe("SPAN");
+      expect(anchor.getAttribute("aria-hidden")).toBe("true");
+      expect(anchor.hasAttribute("tabindex")).toBe(false);
+      expect(anchor.getAttribute("role")).toBeNull();
+      expect(anchor.querySelector("svg")).not.toBeNull();
+    }
+    expect(document.querySelector(".camera-tile .tile-anchor")).not.toBeNull();
+    expect(document.querySelector(".gizmo-tile .tile-anchor")).not.toBeNull();
+  });
+
+  it("uses the larger 16px icon size consistently across the toolbar", async () => {
+    setInventory([
+      {
+        path: "/World/Chair",
+        sets: [{ name: "look", authored_selection: "wood", options: ["wood", "metal"] }],
+      },
+    ]);
+    render();
+    await tick();
+
+    const svgs = [...document.querySelectorAll<SVGElement>(".top-toolbar svg")];
+    expect(svgs.length).toBeGreaterThan(0);
+    for (const svg of svgs) {
+      expect(svg.getAttribute("width")).toBe("16");
+      expect(svg.getAttribute("height")).toBe("16");
+    }
+  });
+});
+
 describe("Toolbar compact labels", () => {
   it("removes visible text labels from the bar", async () => {
     Object.assign(viewer, { triangleCount: 4_200 });
