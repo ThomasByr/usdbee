@@ -1300,15 +1300,17 @@ fn spawn_stage_owner_for(
                         {
                             // A variant switch recomposes the prim's subtree
                             // (children, bindings, materials), so announce the
-                            // conservative root refresh for the event and its
-                            // journal entry (undo/redo emit it the same way).
+                            // edited prim for the event and its journal entry
+                            // (undo/redo emit it the same way); the prototype
+                            // guard still falls back to "/".
+                            let emitted = edit_emission_path(stage, &path);
                             record_user_mutation(
                                 replay,
                                 &mut undo_journal,
                                 &mut redo_stack,
                                 &mut dirty_ledger,
                                 stage.edit_target().layer_identifier(),
-                                "/",
+                                &emitted,
                                 false,
                             );
                             after_mutation(
@@ -1321,7 +1323,7 @@ fn spawn_stage_owner_for(
                                 &mut skel_cache,
                                 &mut transform_memo,
                                 &mut warm,
-                                "/",
+                                &emitted,
                             );
                         }
                     }
