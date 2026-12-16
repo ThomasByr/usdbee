@@ -37,12 +37,15 @@ const INPUT_CHANNELS: Record<string, Channel> = {
   emission_color: "emissive_color",
   emission: "emissive_color",
   ior: "ior",
+  specular_ior: "ior",
+  specular_IOR: "ior",
   coat: "clearcoat",
   coating: "clearcoat",
   coat_roughness: "clearcoat_roughness",
   coating_roughness: "clearcoat_roughness",
   normal: "normal",
   transmission: "transmission",
+  transmission_weight: "transmission",
   transmission_color: "transmission_color",
 };
 

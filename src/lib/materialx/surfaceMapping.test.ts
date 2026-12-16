@@ -249,20 +249,70 @@ describe("mapToPreviewSurface", () => {
     expect(imaged.ignored).toEqual(["transmission"]);
   });
 
+  it("open_pbr_transmission_weight_and_specular_ior_map", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        surfaceType: "open_pbr_surface",
+        constants: new Map([
+          ["base_weight", { value: [0], type: "float" }],
+          ["specular_roughness", { value: [0.01625], type: "float" }],
+          ["specular_ior", { value: [1.54107], type: "float" }],
+          ["transmission_weight", { value: [1], type: "float" }],
+          ["transmission_color", { value: [0.942, 1, 0.9884], type: "color3" }],
+        ]),
+        authoredInputs: [
+          "base_weight",
+          "specular_ior",
+          "specular_roughness",
+          "transmission_color",
+          "transmission_weight",
+        ],
+      }),
+      "",
+    );
+
+    expect(mapped.surface?.transmission).toBe(1);
+    expect(mapped.surface?.ior).toBe(1.54107);
+    expect(mapped.surface?.roughness).toBe(0.01625);
+    expect(mapped.surface?.transmission_color).toEqual({
+      type: "color3f",
+      data: [0.942, 1, 0.9884],
+    });
+    // base_weight is not the material's base_color alias; it stays reported.
+    expect(mapped.ignored).toEqual(["base_weight"]);
+  });
+
+  it("standard_surface_specular_IOR_maps_to_ior", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        constants: new Map([
+          ["specular_IOR", { value: [1.54107], type: "float" }],
+          ["transmission", { value: [1], type: "float" }],
+        ]),
+        authoredInputs: ["specular_IOR", "transmission"],
+      }),
+      "",
+    );
+
+    expect(mapped.surface?.ior).toBe(1.54107);
+    expect(mapped.surface?.transmission).toBe(1);
+    expect(mapped.ignored).toEqual([]);
+  });
+
   it("a_material_with_no_mappable_input_has_no_surface", () => {
     const mapped = mapToPreviewSurface(
       material({
         constants: new Map([
           ["subsurface", { value: [0.5], type: "float" }],
-          ["transmission_weight", { value: [1], type: "float" }],
+          ["transmission_depth", { value: [0], type: "float" }],
         ]),
-        authoredInputs: ["spectrum", "subsurface", "transmission_weight"],
+        authoredInputs: ["spectrum", "subsurface", "transmission_depth"],
         unresolved: ["spectrum"],
       }),
       "",
     );
 
     expect(mapped.surface).toBeNull();
-    expect(mapped.ignored).toEqual(["spectrum", "subsurface", "transmission_weight"]);
+    expect(mapped.ignored).toEqual(["spectrum", "subsurface", "transmission_depth"]);
   });
 });
