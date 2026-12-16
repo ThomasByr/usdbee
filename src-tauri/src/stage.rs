@@ -3506,7 +3506,7 @@ fn build_facts(
             static_visible,
             self_visibility_animated,
             material: if renders {
-                direct_material(stage, prim)
+                resolved_material(stage, prim)
             } else {
                 None
             },
@@ -3560,33 +3560,12 @@ fn gprim_double_sided(prim: &openusd::usd::Prim) -> bool {
     }
 }
 
-/// The direct `material:binding` target path, the same resolution
-/// get_material_data applies for a mesh (the manifest value is
-/// informational; the frontend passes the mesh path to get_material_data).
-fn direct_material(stage: &Stage, prim: &openusd::usd::Prim) -> Option<String> {
-    let resolved: Result<Option<String>, String> = (|| {
-        let Some(binding) = MaterialBindingAPI::from_prim_unchecked(prim.clone())
-            .direct_binding("")
-            .map_err(stage_err)?
-        else {
-            return Ok(None);
-        };
-        let path = binding.material_path();
-        let material = stage
-            .prim(path)
-            .map_err(|error| format!("invalid material path '{}': {}", path, error))?;
-        if !material.is_valid().map_err(stage_err)? {
-            // A MaterialX target never composes (no `.mtlx` layer format). The
-            // arc above it still names the document, so the binding stands.
-            return Ok(crate::mtlx::source_for(stage, path.as_str()).map(|_| path.to_string()));
-        }
-        if Material::from_prim(material).map_err(stage_err)?.is_none() {
-            return Ok(None);
-        }
-        Ok(Some(path.to_string()))
-    })();
-    match resolved {
-        Ok(material) => material,
+/// The composed material target path, the same resolution get_material_data
+/// applies for a mesh (the manifest value is informational; the frontend
+/// passes the mesh path to get_material_data).
+fn resolved_material(stage: &Stage, prim: &openusd::usd::Prim) -> Option<String> {
+    match crate::materials::bound_material_target(stage, prim) {
+        Ok(target) => target.map(|path| path.to_string()),
         Err(error) => {
             eprintln!(
                 "usdbee: ignoring material binding at {}: {}",
@@ -3972,7 +3951,7 @@ fn prototype_children(
         children.push(RenderNode {
             path: synthetic_path,
             name: format!("{}{}", PROTO_PREFIX, index),
-            material: direct_material(prim.stage(), &prototype.prim),
+            material: resolved_material(prim.stage(), &prototype.prim),
             double_sided: if proto_renders_geometry {
                 prototype.double_sided
             } else {

@@ -4,8 +4,8 @@
     subLayers = [@./variant_inventory_nested_sub.usda@]
 )
 
-# The variant-bearing nested prims live in the sublayer, so the inventory
-# walk must follow composed children rather than only the root layer's spec.
+# The variant-bearing prims live in a sublayer and one is abstract: the test
+# pins nested sublayer discovery plus abstract-prim exclusion.
 def Xform "Scene"
 {
 }

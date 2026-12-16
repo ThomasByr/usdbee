@@ -1,0 +1,32 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# An ancestor binds a dangling MaterialX target: the .mtlx reference cannot
+# compose, but the target path and the document behind it stand.
+def Xform "World"
+{
+    def Xform "Group" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/mtlx/M_King_B>
+
+        def Mesh "Inherited"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(-1, 0, 0), (1, 0, 0), (0, 1, 0)]
+        }
+    }
+
+    def Scope "Looks"
+    {
+        def Scope "mtlx" (
+            prepend references = @./mtlx/King_mat.mtlx@</MaterialX/Materials>
+        )
+        {
+        }
+    }
+}

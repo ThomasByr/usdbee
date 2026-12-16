@@ -16,8 +16,8 @@ use openusd::usd::{SchemaBase, Stage};
 use openusd::vt::Value;
 use openusd_schemas::shade::nodes::{PreviewSurface as UsdPreviewSurface, Transform2d, UVTexture};
 use openusd_schemas::shade::{
-    AttributeType, Connectable, Input, Material, MaterialBindingAPI, ProducerFilter, Shader,
-    ShadingAttribute,
+    AttributeType, BindingCache, Connectable, Input, Material, MaterialBindingAPI, ProducerFilter,
+    Shader, ShadingAttribute,
 };
 use serde::{Deserialize, Serialize};
 
@@ -199,6 +199,52 @@ fn err(error: impl std::fmt::Display) -> String {
     format!("failed to serialize material: {}", error)
 }
 
+/// The composed material target path bound to `prim`: `preview` purpose first,
+/// then `full`, resolving ancestor, collection and direct bindings. A target
+/// counts when it is a composed `Material` prim or names a dangling MaterialX
+/// document; other targets answer `None`.
+pub(crate) fn bound_material_target(
+    stage: &Stage,
+    prim: &openusd::usd::Prim,
+) -> Result<Option<sdf::Path>, String> {
+    // Spec R1: the viewport renders the preview purpose, so that query comes
+    // first; `full` then rescues a mesh bound only at full purpose.
+    // shortcut: every purpose query folds the all-purpose fallback in, so an
+    // all-purpose binding shadows a full-only one, and one query cannot span
+    // both purposes (`purpose_passes` stops at the all-purpose pass); upgrade
+    // if an asset shows it
+    // `legacy` keeps a binding on a prim that does not apply MaterialBindingAPI
+    // counted, as C++ `supportLegacyBindings` does.
+    let binding = MaterialBindingAPI::from_prim_unchecked(prim.clone());
+    let mut cache = BindingCache::default();
+    let resolved = match binding
+        .resolve_binding("preview", true, &mut cache)
+        .map_err(err)?
+    {
+        Some(resolved) => Some(resolved),
+        None => binding
+            .resolve_binding("full", true, &mut cache)
+            .map_err(err)?,
+    };
+    let Some(resolved) = resolved else {
+        return Ok(None);
+    };
+    let target = resolved.material_path().clone();
+    let target_prim = stage
+        .prim(target.clone())
+        .map_err(|error| format!("invalid material path '{}': {}", target, error))?;
+    if target_prim.is_valid().map_err(err)? {
+        if Material::from_prim(target_prim).map_err(err)?.is_some() {
+            return Ok(Some(target));
+        }
+        return Ok(None);
+    }
+    if mtlx::source_for(stage, target.as_str()).is_some() {
+        return Ok(Some(target));
+    }
+    Ok(None)
+}
+
 /// How many UsdTransform2d hops an `st` chain is followed through.
 const MAX_ST_HOPS: usize = 4;
 
@@ -239,35 +285,17 @@ pub fn material_info_memoized(
         return serialize_material(&material, udim_memo);
     }
 
-    // Spec R1: the viewport renders the preview purpose, so that query comes
-    // first; `full` then rescues a mesh bound only at full purpose.
-    // shortcut: every purpose query folds the all-purpose fallback in, so an
-    // all-purpose binding shadows a full-only one, and one query cannot span
-    // both purposes (`purpose_passes` stops at the all-purpose pass); upgrade
-    // if an asset shows it
-    // `legacy` keeps a binding on a prim that does not apply MaterialBindingAPI
-    // counted, as C++ `supportLegacyBindings` does.
-    let binding = MaterialBindingAPI::from_prim_unchecked(prim.clone());
-    let bound = match binding.bound_material("preview", true).map_err(err)? {
-        Some(material) => Some(material),
-        None => binding.bound_material("full", true).map_err(err)?,
+    let Some(target) = bound_material_target(stage, &prim)? else {
+        return Ok(unbound(prim.path().name().unwrap_or_default(), None));
     };
-    // A binding to something that is not a Material fails soft (bound_material
-    // answers None for it, so only a full-purpose binding could still land).
-    let Some(material) = bound else {
-        // shortcut: only the first all-purpose `material:binding` target is
-        // inspected; upgrade if an asset binds a MaterialX document per
-        // purpose. A failed target read leaves the source absent: it is
-        // decoration, never a reason to fail the whole payload.
-        let mtlx_source = prim
-            .relationship("material:binding")
-            .targets()
-            .ok()
-            .and_then(|targets| targets.first().cloned())
-            .and_then(|target| mtlx::source_for(stage, target.as_str()));
-        return Ok(unbound(prim.path().name().unwrap_or_default(), mtlx_source));
-    };
-    serialize_material(&material, udim_memo)
+    let target_prim = stage.prim(target.clone()).map_err(err)?;
+    if target_prim.is_valid().map_err(err)? {
+        if let Some(material) = Material::from_prim(target_prim).map_err(err)? {
+            return serialize_material(&material, udim_memo);
+        }
+    }
+    let mtlx_source = mtlx::source_for(stage, target.as_str());
+    Ok(unbound(target.name().unwrap_or_default(), mtlx_source))
 }
 
 fn unbound(name: &str, mtlx_source: Option<MtlxSource>) -> MaterialInfo {

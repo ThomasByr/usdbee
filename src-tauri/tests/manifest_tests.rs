@@ -165,6 +165,49 @@ fn manifest_reports_an_mtlx_binding_target() {
 }
 
 #[test]
+fn manifest_resolves_ancestor_material_bindings() {
+    let nodes = open_fixture_manifest("ancestor_material.usda", None);
+
+    assert_eq!(
+        expect(&nodes, "/World/Group/Inherited").material.as_deref(),
+        Some("/World/Looks/Red"),
+        "the ancestor binding inherits to an unbound child mesh"
+    );
+    assert_eq!(
+        expect(&nodes, "/World/Group/Inner/Nearest")
+            .material
+            .as_deref(),
+        Some("/World/Looks/Blue"),
+        "the nearest ancestor binding wins"
+    );
+    assert_eq!(
+        expect(&nodes, "/World/Group/Inner/DirectOverride")
+            .material
+            .as_deref(),
+        Some("/World/Looks/Green"),
+        "a direct binding wins over the ancestor binding"
+    );
+    assert_eq!(
+        expect(&nodes, "/World/Direct").material.as_deref(),
+        Some("/World/Looks/Green"),
+        "a direct binding still resolves"
+    );
+}
+
+#[test]
+fn manifest_reports_an_ancestor_mtlx_binding_target() {
+    let (stage, _) =
+        open_stage(&fixture("ancestor_mtlx_material.usda")).expect("stage should open");
+    let nodes = serialize_render_manifest(&stage, None).expect("manifest should serialize");
+
+    assert_eq!(
+        expect(&nodes, "/World/Group/Inherited").material.as_deref(),
+        Some("/World/Looks/mtlx/M_King_B"),
+        "a dangling MaterialX binding on an ancestor names its target"
+    );
+}
+
+#[test]
 fn manifest_keeps_none_for_an_unresolvable_binding() {
     let nodes = mtlx_manifest();
 

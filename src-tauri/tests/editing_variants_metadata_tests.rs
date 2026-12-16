@@ -392,6 +392,9 @@ fn stage_variant_sets_lists_only_variant_prims_sorted() {
     assert_eq!(inner.sets[0].authored_selection.as_deref(), Some("base"));
 }
 
+// Pins nested variant-set discovery through a sublayer plus abstract-prim
+// exclusion: the old `stage.traverse` walk already found the nested path but
+// also included the abstract `/Scene/AbstractPrototype`.
 #[test]
 fn stage_variant_sets_follows_sublayer_nested_prims_and_skips_abstract() {
     let (state, _events) = owner_with_events();

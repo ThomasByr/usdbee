@@ -428,6 +428,54 @@ fn ancestor_collection_binding_outranks_descendant_direct() {
 }
 
 #[test]
+fn inherited_material_binding_resolves_for_mesh() {
+    let (stage, info) = open_stage(&fixture("ancestor_material.usda")).expect("stage should open");
+    assert!(
+        info.composition_errors.is_empty(),
+        "composition errors: {:?}",
+        info.composition_errors
+    );
+
+    for (path, name, rgb) in [
+        ("/World/Group/Inherited", "Red", (0.8, 0.1, 0.1)),
+        ("/World/Group/Inner/Nearest", "Blue", (0.1, 0.2, 0.8)),
+        (
+            "/World/Group/Inner/DirectOverride",
+            "Green",
+            (0.1, 0.8, 0.1),
+        ),
+        ("/World/Direct", "Green", (0.1, 0.8, 0.1)),
+    ] {
+        let material = material_info(&stage, path)
+            .unwrap_or_else(|e| panic!("material_info({path}) failed: {e}"));
+        assert_eq!(material.name, name, "{path} resolves the winning material");
+        let surface = material
+            .surface
+            .unwrap_or_else(|| panic!("{path} resolves a UsdPreviewSurface"));
+        let diffuse = surface
+            .diffuse_color
+            .unwrap_or_else(|| panic!("{path} has an authored diffuseColor"));
+        assert_eq!(diffuse.data, color(rgb.0, rgb.1, rgb.2), "{path} color");
+    }
+}
+
+#[test]
+fn inherited_mtlx_binding_resolves_for_mesh() {
+    let (stage, _) =
+        open_stage(&fixture("ancestor_mtlx_material.usda")).expect("stage should open");
+
+    let material = material_info(&stage, "/World/Group/Inherited")
+        .expect("the inherited MaterialX binding should resolve");
+    assert_eq!(material.name, "M_King_B");
+    assert!(material.surface.is_none());
+    let source = material
+        .mtlx_source
+        .expect("the dangling target names a MaterialX document");
+    assert_eq!(source.material_name, "M_King_B");
+    assert!(source.file_path.ends_with("King_mat.mtlx"));
+}
+
+#[test]
 fn binding_to_non_material_prim_answers_unbound() {
     let state = spawn_stage_owner();
     open_via_owner(&state, "materials_full.usda");
