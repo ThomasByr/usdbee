@@ -367,6 +367,36 @@ fn stage_variant_sets_lists_only_variant_prims_sorted() {
 }
 
 #[test]
+fn stage_variant_sets_follows_sublayer_nested_prims_and_skips_abstract() {
+    let (state, _events) = owner_with_events();
+    open_via_owner(&state, "variant_inventory_nested.usda");
+
+    let inventory = usdbee_lib::stage::request_list_variant_sets(&state.sender())
+        .expect("variant sets should serialize");
+    let paths: Vec<&str> = inventory.iter().map(|entry| entry.path.as_str()).collect();
+    assert_eq!(paths, vec!["/Scene/Materials/Examples"]);
+
+    let entry = &inventory[0];
+    assert_eq!(entry.sets.len(), 1);
+    assert_eq!(entry.sets[0].name, "material_model");
+    assert_eq!(
+        entry.sets[0].options,
+        vec!["OpenPBRSurface", "standard_surface"]
+    );
+    assert_eq!(
+        entry.sets[0].authored_selection.as_deref(),
+        Some("OpenPBRSurface")
+    );
+
+    let details = details_via_owner(&state, &entry.path, None);
+    assert_eq!(
+        entry.sets, details.variant_sets,
+        "inventory sets must match details for {}",
+        entry.path
+    );
+}
+
+#[test]
 fn stage_variant_sets_empty_for_stage_without_variants() {
     let (state, _events) = owner_with_events();
     open_via_owner(&state, "basic.usda");

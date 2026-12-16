@@ -3169,9 +3169,11 @@ pub fn serialize_tree(stage: &Stage) -> Result<Vec<PrimNode>, String> {
 }
 
 /// Composed children of `prim` with the tree predicate applied: abstract
-/// (class) prims are excluded. Shared by the Phase 1 tree and the Phase 2
-/// render manifest so both walks agree.
-fn visible_children(prim: &openusd::usd::Prim) -> Result<Vec<openusd::usd::Prim>, String> {
+/// (class) prims are excluded. Shared by the Phase 1 tree, the Phase 2
+/// render manifest, and the variant inventory so the walks agree.
+pub(crate) fn visible_children(
+    prim: &openusd::usd::Prim,
+) -> Result<Vec<openusd::usd::Prim>, String> {
     let mut children = Vec::new();
     for child in prim.children().map_err(stage_err)? {
         if child.is_abstract().map_err(stage_err)? || !child.is_defined().map_err(stage_err)? {

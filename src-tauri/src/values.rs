@@ -3,7 +3,7 @@ use std::fmt;
 use openusd::gf;
 use openusd::sdf::{self, AssetPath, ListOp, ValueTypeName};
 use openusd::tf::Token;
-use openusd::usd::{Attribute, AttributeQuery, Prim, PrimPredicate, Stage, TimeCode};
+use openusd::usd::{Attribute, AttributeQuery, Prim, Stage, TimeCode};
 use openusd::vt::Value;
 use openusd_schemas::geom::XformOp;
 use serde::{Deserialize, Serialize};
@@ -721,37 +721,32 @@ pub(crate) fn variant_sets(prim: &Prim) -> Result<Vec<VariantSetInfo>, String> {
 
 /// Every composed prim carrying at least one variant set, sorted by path.
 /// A stage with no variants returns an empty vec. Per-prim errors propagate
-/// instead of dropping entries.
+/// instead of dropping entries. The walk follows composed children like
+/// `serialize_tree`: abstract and undefined prims are skipped, instance prims
+/// are recorded but not descended into, and instance proxies are skipped.
 pub fn stage_variant_sets(stage: &Stage) -> Result<Vec<PrimVariantSets>, String> {
-    let mut entries = Vec::new();
-    let mut first_error: Option<String> = None;
-    stage
-        .traverse(PrimPredicate::ALL, |path| {
-            if first_error.is_some() {
-                return;
+    fn walk(prim: &Prim, entries: &mut Vec<PrimVariantSets>) -> Result<(), String> {
+        for child in crate::stage::visible_children(prim)? {
+            if child.is_instance_proxy().map_err(err)? {
+                continue;
             }
-            let result = (|| -> Result<(), String> {
-                let prim = stage.prim(path.clone()).map_err(err)?;
-                if !prim.is_valid().map_err(err)? || prim.is_instance_proxy().map_err(err)? {
-                    return Ok(());
-                }
-                let sets = variant_sets(&prim)?;
-                if !sets.is_empty() {
-                    entries.push(PrimVariantSets {
-                        path: path.to_string(),
-                        sets,
-                    });
-                }
-                Ok(())
-            })();
-            if let Err(error) = result {
-                first_error = Some(error);
+            let sets = variant_sets(&child)?;
+            if !sets.is_empty() {
+                entries.push(PrimVariantSets {
+                    path: child.path().to_string(),
+                    sets,
+                });
             }
-        })
-        .map_err(err)?;
-    if let Some(error) = first_error {
-        return Err(error);
+            if !child.is_instance().map_err(err)? {
+                walk(&child, entries)?;
+            }
+        }
+        Ok(())
     }
+
+    let root = stage.prim(sdf::Path::abs_root()).map_err(err)?;
+    let mut entries = Vec::new();
+    walk(&root, &mut entries)?;
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(entries)
 }

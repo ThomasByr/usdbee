@@ -1,0 +1,11 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    subLayers = [@./variant_inventory_nested_sub.usda@]
+)
+
+# The variant-bearing nested prims live in the sublayer, so the inventory
+# walk must follow composed children rather than only the root layer's spec.
+def Xform "Scene"
+{
+}
