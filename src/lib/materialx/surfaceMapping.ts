@@ -13,6 +13,7 @@ import type { MtlxMaterial } from "./document";
 type Channel =
   | "diffuse_color"
   | "emissive_color"
+  | "specular_color"
   | "metallic"
   | "roughness"
   | "opacity"
@@ -36,6 +37,7 @@ const INPUT_CHANNELS: Record<string, Channel> = {
   geometry_opacity: "opacity",
   emission_color: "emissive_color",
   emission: "emissive_color",
+  specular_color: "specular_color",
   ior: "ior",
   specular_ior: "ior",
   specular_IOR: "ior",
@@ -54,6 +56,7 @@ const INPUT_CHANNELS: Record<string, Channel> = {
 const TEXTURE_INPUTS: Partial<Record<Channel, string>> = {
   diffuse_color: "diffuseColor",
   emissive_color: "emissiveColor",
+  specular_color: "specularColor",
   metallic: "metallic",
   roughness: "roughness",
   opacity: "opacity",
@@ -141,6 +144,7 @@ function applyConstant(
   switch (channel) {
     case "diffuse_color":
     case "emissive_color":
+    case "specular_color":
     case "transmission_color": {
       if (constant.value.length < COLOR_COMPONENTS) return false;
       const payload: ValuePayload = {

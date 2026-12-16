@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import * as THREE from "three";
+import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { invoke } from "@tauri-apps/api/core";
 import {
   clearSceneLights,
@@ -2146,6 +2147,44 @@ describe("syncSceneLights", () => {
 
     syncSceneLights(kit, [stageLight({ kind: "dome", texture_file: "/tex/sky.exr" })], LIGHT_SETTINGS);
     expect(kit.sceneEnv!.colorSpace).toBe(THREE.NoColorSpace);
+  });
+
+  it("loads an .exr dome through the EXR loader", () => {
+    const load = vi.spyOn(EXRLoader.prototype, "load").mockImplementation(() => new THREE.DataTexture());
+    try {
+      const kit = lightKit();
+
+      syncSceneLights(kit, [stageLight({ kind: "dome", texture_file: "/tex/sky.exr" })], LIGHT_SETTINGS);
+
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(load.mock.calls[0]![0]).toBe("asset:///tex/sky.exr");
+      expect(kit.sceneEnv).toBeInstanceOf(THREE.DataTexture);
+      expect(kit.sceneEnv!.mapping).toBe(THREE.EquirectangularReflectionMapping);
+      expect(kit.sceneEnv!.colorSpace).toBe(THREE.NoColorSpace);
+      expect(kit.scene.environment).toBe(kit.sceneEnv);
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  it("gives up the environment when an .exr dome cannot be read", async () => {
+    const load = vi
+      .spyOn(EXRLoader.prototype, "load")
+      .mockImplementation((_url, _onLoad, _onProgress, onError) => {
+        queueMicrotask(() => onError?.(new Error("missing")));
+        return new THREE.DataTexture();
+      });
+    try {
+      const kit = lightKit();
+
+      syncSceneLights(kit, [stageLight({ kind: "dome", texture_file: "/tex/missing.exr" })], LIGHT_SETTINGS);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(kit.sceneEnv).toBeNull();
+      expect(kit.scene.environment).toBeNull();
+    } finally {
+      load.mockRestore();
+    }
   });
 
   it("keeps the dome texture across a rebuild of the same file", () => {

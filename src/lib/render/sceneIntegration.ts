@@ -20,7 +20,7 @@ import {
 } from "$lib/render/posePrefetch";
 import { disposeScene } from "$lib/render/sceneBuilder";
 import { clearRenderCaches } from "$lib/render/renderState.svelte";
-import { isExrPath } from "$lib/render/textureLoaders";
+import { isExrPath, pickTextureLoader } from "$lib/render/textureLoaders";
 import { upAxisRotation } from "$lib/stage/upAxis";
 import * as frameDiag from "$lib/perf/frameDiag";
 import { requestShadowUpdate, SHADOW_BASE_BIAS } from "$lib/three/shadowMapUpdate";
@@ -677,14 +677,20 @@ function setDomeEnvironment(viewer: RendererKit, file: string, intensity: number
   if (viewer.sceneEnvPath !== file) {
     // A second textured dome must not leak the first one's image.
     releaseDome(viewer);
-    const texture = new THREE.TextureLoader().load(convertFileSrc(file), undefined, undefined, () => {
-      // Fail-soft: the stage still renders, on the light it authored. A newer
-      // dome that already won is left alone.
-      if (viewer.sceneEnvPath !== file) return;
-      releaseDome(viewer);
-      setSceneEnvironment(viewer, null, 1);
-      requestShadowUpdate();
-    });
+    const loader = isExrPath(file) ? pickTextureLoader(file) : new THREE.TextureLoader();
+    const texture = loader.load(
+      convertFileSrc(file),
+      () => {},
+      undefined,
+      () => {
+        // Fail-soft: the stage still renders, on the light it authored. A newer
+        // dome that already won is left alone.
+        if (viewer.sceneEnvPath !== file) return;
+        releaseDome(viewer);
+        setSceneEnvironment(viewer, null, 1);
+        requestShadowUpdate();
+      },
+    ) as THREE.Texture;
     texture.mapping = THREE.EquirectangularReflectionMapping;
     // shortcut: a degenerate equirect (1x1) samples as black in three's
     // environment lookup, so a dome must point at a real 2:1 image or the

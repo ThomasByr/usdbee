@@ -299,6 +299,66 @@ describe("mapToPreviewSurface", () => {
     expect(mapped.ignored).toEqual([]);
   });
 
+  it("gold_openpbr_authored_inputs_are_all_represented", async () => {
+    const core: MtlxCoreModule = await loadMtlxCore(CORE_URL);
+    const text = readFileSync(fileURLToPath(new URL("gold_openpbr.mtlx", FIXTURES)), "utf8");
+    const [gold] = await readDocument(core, text, "/assets/gold");
+    const mapped = mapToPreviewSurface(gold!, "/assets/gold");
+
+    expect(mapped.surface?.diffuse_color).toEqual({
+      type: "color3f",
+      data: [0.910751, 0.793992, 0.405919],
+    });
+    expect(mapped.surface?.specular_color).toEqual({
+      type: "color3f",
+      data: [0.995348, 0.983757, 0.765725],
+    });
+    expect(mapped.surface?.roughness).toBe(0.01);
+    expect(mapped.surface?.metallic).toBe(1);
+    expect(mapped.ignored).toEqual([]);
+  });
+
+  it("standard_surface_gold_maps_specular_color_and_ignores_scalar_weights", async () => {
+    const core: MtlxCoreModule = await loadMtlxCore(CORE_URL);
+    const text = readFileSync(fileURLToPath(new URL("gold.mtlx", FIXTURES)), "utf8");
+    const [gold] = await readDocument(core, text, "/assets/gold");
+    const mapped = mapToPreviewSurface(gold!, "/assets/gold");
+
+    expect(mapped.surface?.specular_color).toEqual({
+      type: "color3f",
+      data: [0.995348, 0.983757, 0.765725],
+    });
+    expect(mapped.ignored).toEqual(["base", "specular"]);
+  });
+
+  it("specular_color_constant_lands_on_the_payload_field", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        constants: new Map([["specular_color", { value: [0.2, 0.3, 0.4], type: "color3" }]]),
+        authoredInputs: ["specular_color"],
+      }),
+      "",
+    );
+
+    expect(mapped.surface?.specular_color).toEqual({ type: "color3f", data: [0.2, 0.3, 0.4] });
+    expect(mapped.ignored).toEqual([]);
+  });
+
+  it("specular_color_image_lands_on_the_specular_color_slot", () => {
+    const mapped = mapToPreviewSurface(
+      material({
+        images: [{ name: "specular_color", file_path: "/tex/spec.png", color_space: "sRGB" }],
+        authoredInputs: ["specular_color"],
+      }),
+      "",
+    );
+
+    expect(mapped.surface?.textures.map((texture) => [texture.input, texture.color_space])).toEqual([
+      ["specularColor", "sRGB"],
+    ]);
+    expect(mapped.ignored).toEqual([]);
+  });
+
   it("a_material_with_no_mappable_input_has_no_surface", () => {
     const mapped = mapToPreviewSurface(
       material({
