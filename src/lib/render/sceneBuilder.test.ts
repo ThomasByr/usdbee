@@ -12,6 +12,7 @@ import {
   buildScene,
   disposeScene,
   isLayoutCompatible,
+  refreshMaterials,
   toBufferGeometry,
 } from "./sceneBuilder";
 import * as materialConverter from "./materialConverter";
@@ -1250,6 +1251,208 @@ function packedGeometryCounts(vertexCount: number, indexCount: number, flags = 0
   );
   return buffer;
 }
+
+function meshInfo(name: string, rgb: [number, number, number]): MaterialInfo {
+  return {
+    name,
+    surface: {
+      ...greenSurface(),
+      diffuse_color: { type: "color3f", data: rgb },
+    },
+  };
+}
+
+function byPathOf(group: THREE.Group): Map<string, THREE.Object3D> {
+  const byPath = new Map<string, THREE.Object3D>();
+  group.traverse((object) => {
+    if (object.name) byPath.set(object.name, object);
+  });
+  return byPath;
+}
+
+describe("refreshMaterials", () => {
+  it("skips an unchanged binding and leaves the live material in place", async () => {
+    const info = meshInfo("Mat", [0, 1, 0]);
+    const manifest = [
+      node({
+        path: "/World/Ball",
+        name: "Ball",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: "/World/Looks/Mat",
+      }),
+    ];
+    const f = fetchers({ getMaterialBatch: vi.fn(async () => [info]) });
+    const convertSpy = vi.spyOn(materialConverter, "convertMaterial");
+    try {
+      const group = await buildScene(manifest, f);
+      const mesh = group.getObjectByName("/World/Ball")!.children[0] as THREE.Mesh;
+      const original = mesh.material;
+      convertSpy.mockClear();
+      await refreshMaterials(manifest, f, {}, byPathOf(group), () => false);
+      expect(mesh.material).toBe(original);
+      expect(convertSpy).not.toHaveBeenCalled();
+    } finally {
+      convertSpy.mockRestore();
+    }
+  });
+
+  it("swaps a same-binding changed payload and disposes the old material", async () => {
+    const binding = "/World/Looks/Mat";
+    let info = meshInfo("Mat", [0, 1, 0]);
+    const manifest = [
+      node({
+        path: "/World/Ball",
+        name: "Ball",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: binding,
+      }),
+    ];
+    const f = fetchers({ getMaterialBatch: vi.fn(async () => [info]) });
+    const group = await buildScene(manifest, f);
+    const mesh = group.getObjectByName("/World/Ball")!.children[0] as THREE.Mesh;
+    const oldMaterial = mesh.material as THREE.MeshPhysicalMaterial;
+    const disposeSpy = vi.spyOn(oldMaterial, "dispose");
+
+    info = meshInfo("Mat", [1, 0, 0]);
+    await refreshMaterials(manifest, f, {}, byPathOf(group), () => false);
+
+    const next = mesh.material as THREE.MeshPhysicalMaterial;
+    expect(next).not.toBe(oldMaterial);
+    expect(next.color.r).toBeCloseTo(1, 5);
+    expect(next.color.g).toBeCloseTo(0, 5);
+    expect(disposeSpy).toHaveBeenCalledOnce();
+  });
+
+  it("applies the refreshed side and vertexColors rules", async () => {
+    const manifest = [
+      node({
+        path: "/World/Ball",
+        name: "Ball",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: null,
+      }),
+    ];
+    const f = fetchers({ getGeometry: vi.fn(async () => packedColoredGeometry()) });
+    const group = await buildScene(manifest, f);
+    const mesh = group.getObjectByName("/World/Ball")!.children[0] as THREE.Mesh;
+    expect((mesh.material as THREE.MeshPhysicalMaterial).vertexColors).toBe(true);
+
+    const bound = [
+      node({
+        ...manifest[0]!,
+        material: "/World/Looks/Mat",
+        double_sided: true,
+      }),
+    ];
+    const info = meshInfo("Mat", [0, 0, 1]);
+    const f2 = {
+      ...f,
+      getMaterialBatch: vi.fn(async () => [info]),
+    };
+    await refreshMaterials(bound, f2, {}, byPathOf(group), () => false);
+    const next = mesh.material as THREE.MeshPhysicalMaterial;
+    expect(next.side).toBe(THREE.DoubleSide);
+    expect(next.vertexColors).toBe(false);
+  });
+
+  it("refreshes Points colours from the new material", async () => {
+    const binding = "/World/Looks/Dust";
+    const manifest = [
+      node({
+        path: "/World/Dust",
+        name: "Dust",
+        type_name: "Points",
+        has_geometry: true,
+        material: binding,
+      }),
+    ];
+    let info = meshInfo("DustMat", [1, 0, 0]);
+    const f = fetchers({ getMaterialBatch: vi.fn(async () => [info]) });
+    const group = await buildScene(manifest, f);
+    const points = group.getObjectByName("/World/Dust")!.children[0] as THREE.Points;
+    const pointsMaterial = points.material as THREE.PointsMaterial;
+    expect(pointsMaterial.color.r).toBeCloseTo(1, 5);
+
+    info = meshInfo("DustMat", [0, 0, 1]);
+    await refreshMaterials(manifest, f, {}, byPathOf(group), () => false);
+
+    expect(points.material).toBe(pointsMaterial);
+    expect(pointsMaterial.color.b).toBeCloseTo(1, 5);
+    expect(pointsMaterial.color.r).toBeCloseTo(0, 5);
+  });
+
+  it("drops a late texture attach after a material swap", async () => {
+    const binding = "/World/Looks/Tex";
+    const manifest = [
+      node({
+        path: "/World/Ball",
+        name: "Ball",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: binding,
+      }),
+    ];
+    let resolveTexture!: (texture: THREE.Texture) => void;
+    const pendingTexture = new Promise<THREE.Texture>((resolve) => {
+      resolveTexture = resolve;
+    });
+    let info: MaterialInfo = {
+      ...meshInfo("TexMat", [0, 1, 0]),
+      surface: {
+        ...greenSurface(),
+        diffuse_color: null,
+        textures: [{ input: "diffuseColor", file_path: "/tex.png", st_primvar: "st" }],
+      },
+    };
+    const f = fetchers({
+      getMaterialBatch: vi.fn(async () => [info]),
+      loadTexture: vi.fn(() => pendingTexture),
+    });
+    const group = await buildScene(manifest, f);
+    const mesh = group.getObjectByName("/World/Ball")!.children[0] as THREE.Mesh;
+    const oldMaterial = mesh.material as THREE.MeshPhysicalMaterial;
+
+    info = meshInfo("TexMat", [1, 0, 0]);
+    await refreshMaterials(manifest, f, {}, byPathOf(group), () => false);
+    expect(mesh.material).not.toBe(oldMaterial);
+
+    const loaded = new THREE.Texture();
+    const disposeSpy = vi.spyOn(loaded, "dispose");
+    resolveTexture(loaded);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(oldMaterial.map).toBeNull();
+    expect(disposeSpy).toHaveBeenCalledOnce();
+  });
+
+  it("applies nothing when the refresh is already stale", async () => {
+    const binding = "/World/Looks/Mat";
+    const manifest = [
+      node({
+        path: "/World/Ball",
+        name: "Ball",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: binding,
+      }),
+    ];
+    let info = meshInfo("Mat", [0, 1, 0]);
+    const f = fetchers({ getMaterialBatch: vi.fn(async () => [info]) });
+    const group = await buildScene(manifest, f);
+    const mesh = group.getObjectByName("/World/Ball")!.children[0] as THREE.Mesh;
+    const original = mesh.material as THREE.MeshPhysicalMaterial;
+    const disposeSpy = vi.spyOn(original, "dispose");
+
+    info = meshInfo("Mat", [1, 0, 0]);
+    await refreshMaterials(manifest, f, {}, byPathOf(group), () => true);
+
+    expect(mesh.material).toBe(original);
+    expect(disposeSpy).not.toHaveBeenCalled();
+  });
+});
 
 describe("applyPackedGeometryInPlace", () => {
   it("writes a compatible payload into the same geometry and index attribute", () => {

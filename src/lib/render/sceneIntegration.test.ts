@@ -26,7 +26,7 @@ import {
   syncSceneLights,
   type SceneLightSettings,
 } from "./sceneIntegration";
-import type { LightInfo, PreviewSurface } from "../stage/types";
+import type { CameraInfo, LightInfo, PreviewSurface } from "../stage/types";
 import { clearUdimAtlases, convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 import { loadCachedTexture } from "./textureCache";
 import { applyMtlxResolution } from "../materialx/resolve";
@@ -1164,6 +1164,81 @@ describe("refreshSceneAfterEdit", () => {
     expect(kit.controls.target.toArray()).toEqual([4, 5, 6]);
     refreshSpy.mockRestore();
     loadSpy.mockRestore();
+  });
+
+  it("refetches stage lights and cameras when a variant refresh patches in place", async () => {
+    const kit = integrateKit();
+    kit.stageLights = [];
+    kit.stageCameras = [];
+    const previous = stageState.activeStageId;
+    stageState.activeStageId = 7;
+    const lights = [{ path: "/standard_shader_ball_scene/lights/emitterTop/light0" } as LightInfo];
+    const cameras = [{ path: "/standard_shader_ball_scene/camera", name: "camera" } as CameraInfo];
+    mockedInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_stage_lights") return lights;
+      if (cmd === "get_stage_cameras") return cameras;
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(false);
+    const loadSpy = vi.spyOn(renderState, "loadRenderScene");
+    try {
+      const rebuilt = await refreshSceneAfterEdit(kit, ["/standard_shader_ball_scene"]);
+
+      expect(rebuilt).toBe(false);
+      expect(loadSpy).not.toHaveBeenCalled();
+      expect(refreshSpy).toHaveBeenCalledWith(["/standard_shader_ball_scene"]);
+      expect(mockedInvoke).toHaveBeenCalledWith("get_stage_lights", { stageId: 7 });
+      expect(mockedInvoke).toHaveBeenCalledWith("get_stage_cameras", { stageId: 7 });
+      expect(kit.stageLights).toBe(lights);
+      expect(kit.stageCameras).toBe(cameras);
+    } finally {
+      stageState.activeStageId = previous;
+      refreshSpy.mockRestore();
+      loadSpy.mockRestore();
+    }
+  });
+
+  it("ignores stage lights and cameras that land after the active stage changed", async () => {
+    const kit = integrateKit();
+    kit.stageLights = [];
+    kit.stageCameras = [];
+    const previous = stageState.activeStageId;
+    stageState.activeStageId = 7;
+    let resolveLights!: (value: LightInfo[]) => void;
+    let resolveCameras!: (value: CameraInfo[]) => void;
+    const pendingLights = new Promise<LightInfo[]>((resolve) => {
+      resolveLights = resolve;
+    });
+    const pendingCameras = new Promise<CameraInfo[]>((resolve) => {
+      resolveCameras = resolve;
+    });
+    let started!: () => void;
+    const lightsRequested = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    mockedInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_stage_lights") {
+        started();
+        return pendingLights;
+      }
+      if (cmd === "get_stage_cameras") return pendingCameras;
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(false);
+    try {
+      const pending = refreshSceneAfterEdit(kit, ["/standard_shader_ball_scene"]);
+      await lightsRequested;
+      stageState.activeStageId = 8;
+      resolveLights([{ path: "/old/light" } as LightInfo]);
+      resolveCameras([{ path: "/old/cam", name: "cam" } as CameraInfo]);
+
+      expect(await pending).toBe(false);
+      expect(kit.stageLights).toEqual([]);
+      expect(kit.stageCameras).toEqual([]);
+    } finally {
+      stageState.activeStageId = previous;
+      refreshSpy.mockRestore();
+    }
   });
 });
 

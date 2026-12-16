@@ -13,7 +13,7 @@ import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import * as THREE from "three";
 import type { CameraInfo, MaterialInfo, LightInfo, RenderNode } from "../stage/types";
 import { stageState } from "../stage/stageState.svelte";
-import { decodeGeometryBatch, decodeMaterialBatch } from "./geometryDecoder";
+import { decodeGeometry, decodeGeometryBatch, decodeMaterialBatch } from "./geometryDecoder";
 import { decodeAnimatedPose } from "./poseDecoder";
 import {
   claimPoseBatch,
@@ -37,6 +37,8 @@ import {
   buildScene,
   disposeScene,
   GEOMETRY_BATCH_SIZE,
+  isLayoutCompatible,
+  refreshMaterials,
   toBufferGeometry,
   type BuildProgress,
   type FallbackDependencies,
@@ -474,6 +476,8 @@ async function updateNodes(
       const drawable = object as THREE.Mesh | THREE.Points;
       const isDrawable = object instanceof THREE.Mesh || (drawable as THREE.Points).isPoints;
       const wrapper = isDrawable ? object.parent! : object;
+      const wrapperFacts = wrapper.userData.usdStructure as { instances?: number } | undefined;
+      if (wrapperFacts) wrapperFacts.instances = node.instances.length;
       if (!isSubtreeNode) {
         if (!sameMatrix(wrapper.matrix.elements, 0, node.transform)) moved = true;
         applyTransform(wrapper, node.transform);
@@ -661,14 +665,67 @@ async function prefetchEditGeometry(
   return prefetched;
 }
 
+// The affected prim plus every descendant the composition under it can
+// replace: a variant prim's subtree is recomposed as a whole, so the
+// requested roots alone would miss newly materialized children.
+function subtreePaths(manifest: RenderNode[], roots: string[]): Set<string> {
+  const paths = new Set(roots);
+  const addSubtree = (node: RenderNode) => {
+    paths.add(node.path);
+    node.children.forEach(addSubtree);
+  };
+  const walk = (nodes: RenderNode[]) => {
+    for (const node of nodes) {
+      if (paths.has(node.path)) addSubtree(node);
+      else walk(node.children);
+    }
+  };
+  walk(manifest);
+  return paths;
+}
+
+// The rendered slice under the expanded edit paths, for material refresh.
+function manifestSlice(manifest: RenderNode[], paths: Set<string>): RenderNode[] {
+  const slice: RenderNode[] = [];
+  const walk = (nodes: RenderNode[], underIncluded: boolean) => {
+    for (const node of nodes) {
+      const included = paths.has(node.path);
+      if (included && !underIncluded) slice.push(node);
+      walk(node.children, underIncluded || included);
+    }
+  };
+  walk(manifest, false);
+  return slice;
+}
+
+function wrapperObject(path: string, byPath: Map<string, THREE.Object3D>): THREE.Object3D | undefined {
+  const object = byPath.get(path);
+  if (!object) return undefined;
+  const drawable = object as THREE.Mesh & THREE.Points;
+  if (drawable.isMesh || drawable.isPoints || (object as unknown as THREE.InstancedMesh).isInstancedMesh) {
+    return object.parent && object.parent.name === path ? object.parent : object;
+  }
+  return object;
+}
+
+interface NodeStructure {
+  typeName: string;
+  hasGeometry: boolean;
+  instances: number;
+}
+
 // Whether an edit changed the scene STRUCTURE below any affected path:
 // prims appearing or vanishing (variant swaps, edits that add children)
 // cannot be patched in place — the caller must rebuild the scene. Bounded
-// to the affected subtrees, not the whole manifest.
+// to the affected subtrees, not the whole manifest. Structural facts
+// (type, geometry presence, instance count) and geometry layout
+// incompatibility force the rebuild too; same-layout geometry content and
+// material payload changes update in place.
 function structureChanged(
   manifest: RenderNode[],
   refreshPaths: Set<string>,
   byPath: Map<string, THREE.Object3D>,
+  prefetched: Map<string, ArrayBuffer | Uint8Array | null>,
 ): boolean {
   const manifestNodes = new Map<string, RenderNode>();
   const walk = (nodes: RenderNode[]) => {
@@ -696,15 +753,53 @@ function structureChanged(
       if (child.name) sceneNames.add(child.name);
     });
     let missing = false;
+    let structural = false;
     const walkSubtree = (entry: RenderNode) => {
       if (!sceneNames.has(entry.path)) {
         missing = true;
         return;
       }
+      const wrapper = wrapperObject(entry.path, byPath);
+      const facts = wrapper?.userData.usdStructure as NodeStructure | undefined;
+      if (
+        facts &&
+        (facts.typeName !== entry.type_name ||
+          facts.hasGeometry !== entry.has_geometry ||
+          facts.instances !== entry.instances.length)
+      ) {
+        structural = true;
+        return;
+      }
+      if (entry.has_geometry) {
+        const frame = prefetched.get(entry.path);
+        if (frame != null) {
+          const drawable = byPath.get(entry.path);
+          const geometry =
+            drawable &&
+            ((drawable as THREE.Mesh).isMesh ||
+              (drawable as THREE.InstancedMesh).isInstancedMesh ||
+              (drawable as THREE.Points).isPoints)
+              ? (drawable as THREE.Mesh).geometry
+              : null;
+          if (!geometry) {
+            structural = true;
+            return;
+          }
+          try {
+            if (!isLayoutCompatible(geometry, decodeGeometry(frame))) {
+              structural = true;
+              return;
+            }
+          } catch {
+            structural = true;
+            return;
+          }
+        }
+      }
       entry.children.forEach(walkSubtree);
     };
     walkSubtree(node!);
-    if (missing) return true;
+    if (missing || structural) return true;
     const subtree = new Set<string>();
     const collect = (entry: RenderNode) => {
       subtree.add(entry.path);
@@ -1029,13 +1124,23 @@ export const renderState = $state({
           time,
         });
         if (generation !== loadGeneration || currentGroup !== group) return true;
-        const refreshPaths = new Set(paths);
+        const refreshPaths = subtreePaths(manifest, paths);
         const prefetched = await prefetchEditGeometry(manifest, refreshPaths, time);
         if (generation !== loadGeneration || currentGroup !== group) return true;
-        const structural = structureChanged(manifest, refreshPaths, currentPaths);
+        const structural = structureChanged(manifest, refreshPaths, currentPaths, prefetched);
         const isStale = () => generation !== loadGeneration || currentGroup !== group;
         await updateScene(manifest, time, isStale, refreshPaths, prefetched);
         if (isStale()) return true;
+        if (!structural) {
+          await refreshMaterials(
+            manifestSlice(manifest, refreshPaths),
+            fetchers,
+            currentFallbacks,
+            currentPaths,
+            isStale,
+          );
+          if (isStale()) return true;
+        }
         return structural;
       } catch (e) {
         // Keep the last good scene on screen; surface why. A failed

@@ -254,7 +254,7 @@ async function resolveMaterials(prefetched: PrefetchedMaterials, fetchers: Scene
   }
 }
 
-async function preloadMaterials(
+export async function preloadMaterials(
   manifest: RenderNode[],
   fetchers: SceneFetchers,
   onProgress?: BuildProgress,
@@ -299,12 +299,21 @@ function fallbackColorFor(info: MaterialInfo, dependencies: FallbackDependencies
   return (match ?? entries[0])?.[1].fallback_color ?? null;
 }
 
-async function fetchMaterial(
+interface NodeMaterial {
+  material: THREE.MeshPhysicalMaterial;
+  info: MaterialInfo;
+}
+
+interface AppliedMaterial {
+  binding: string | null;
+  info: MaterialInfo;
+}
+
+async function resolveNodeMaterial(
   node: RenderNode,
   fetchers: SceneFetchers,
-  dependencies: FallbackDependencies,
-  prefetched: PrefetchedMaterials = new Map(),
-): Promise<THREE.MeshPhysicalMaterial> {
+  prefetched: PrefetchedMaterials,
+): Promise<MaterialInfo> {
   // An unbound prim needs no round trip: the backend answers exactly this
   // surface-less fallback for it.
   const binding = node.material;
@@ -326,16 +335,97 @@ async function fetchMaterial(
       if (info) info = await resolveMaterialInfo(info, fetchers);
     }
   }
-  const materialInfo = info ?? { name: node.name, surface: null };
-  // Textures attach asynchronously onto this same material, so the mesh below
-  // is built and shown with the authored constants and upgrades in place
-  // when the decodes land — buildScene never waits on an image.
+  return info ?? { name: node.name, surface: null };
+}
+
+function materialFromInfo(
+  info: MaterialInfo,
+  dependencies: FallbackDependencies,
+  fetchers: SceneFetchers,
+): THREE.MeshPhysicalMaterial {
   return convertMaterial(
-    materialInfo,
-    fallbackColorFor(materialInfo, dependencies),
+    info,
+    fallbackColorFor(info, dependencies),
     fetchers.loadTexture,
     applyMaterialSettings,
   );
+}
+
+async function fetchMaterial(
+  node: RenderNode,
+  fetchers: SceneFetchers,
+  dependencies: FallbackDependencies,
+  prefetched: PrefetchedMaterials = new Map(),
+): Promise<NodeMaterial> {
+  const info = await resolveNodeMaterial(node, fetchers, prefetched);
+  return { material: materialFromInfo(info, dependencies, fetchers), info };
+}
+
+// In-place material refresh for non-structural edits (variant switches):
+// each drawable keeps the material it applied at build/last refresh, so an
+// unchanged binding + resolved payload is skipped without rebuilding. Old
+// materials are disposed only after the replacement is assigned; the shared
+// decoded texture cache stays alive.
+export async function refreshMaterials(
+  nodes: RenderNode[],
+  fetchers: SceneFetchers,
+  dependencies: FallbackDependencies,
+  byPath: Map<string, THREE.Object3D>,
+  isStale: () => boolean,
+): Promise<void> {
+  const prefetched = await preloadMaterials(nodes, fetchers);
+  if (isStale()) return;
+  const walk = async (entries: RenderNode[]): Promise<void> => {
+    for (const node of entries) {
+      if (isStale()) return;
+      if (node.has_geometry) {
+        const drawable = byPath.get(node.path);
+        const isPoints = drawable !== undefined && (drawable as THREE.Points).isPoints === true;
+        const isMesh =
+          drawable !== undefined &&
+          ((drawable as THREE.Mesh).isMesh === true ||
+            (drawable as THREE.InstancedMesh).isInstancedMesh === true);
+        if (drawable !== undefined && (isPoints || isMesh)) {
+          const info = await resolveNodeMaterial(node, fetchers, prefetched);
+          if (isStale()) return;
+          const applied = drawable.userData.appliedMaterial as AppliedMaterial | undefined;
+          const unchanged =
+            applied !== undefined &&
+            applied.binding === node.material &&
+            JSON.stringify(applied.info) === JSON.stringify(info);
+          if (!unchanged) {
+            if (isPoints) {
+              const temp = materialFromInfo(info, dependencies, fetchers);
+              const points = drawable as THREE.Points;
+              const vertexColors = points.geometry.getAttribute("color") != null;
+              const material = points.material as THREE.PointsMaterial;
+              material.vertexColors = vertexColors;
+              material.color.set(vertexColors ? 0xffffff : temp.color);
+              material.needsUpdate = true;
+              disposeMaterial(temp);
+            } else {
+              const mesh = drawable as THREE.Mesh;
+              const material = materialFromInfo(info, dependencies, fetchers);
+              material.side = node.double_sided ? THREE.DoubleSide : THREE.FrontSide;
+              material.vertexColors = node.material === null && mesh.geometry.getAttribute("color") != null;
+              if (isStale()) {
+                disposeMaterial(material);
+                return;
+              }
+              const old = mesh.material;
+              mesh.material = material;
+              for (const oldMaterial of Array.isArray(old) ? old : [old]) {
+                if (oldMaterial) disposeMaterial(oldMaterial);
+              }
+            }
+            drawable.userData.appliedMaterial = { binding: node.material, info };
+          }
+        }
+      }
+      await walk(node.children);
+    }
+  };
+  await walk(nodes);
 }
 
 // The per-binding MaterialX answer for one info; a throwing resolver keeps the
@@ -374,6 +464,11 @@ async function buildNode(
 ): Promise<THREE.Object3D> {
   const object = new THREE.Group();
   object.name = node.path;
+  object.userData.usdStructure = {
+    typeName: node.type_name,
+    hasGeometry: node.has_geometry,
+    instances: node.instances.length,
+  };
   applyTransform(object, node.transform);
 
   const local = new THREE.Matrix4().fromArray(node.transform);
@@ -407,7 +502,7 @@ async function buildNode(
         // Point clouds: a size-based PointsMaterial colored by the vertex
         // colors when present, else the bound material's diffuse/fallback
         // color.
-        const material = await fetchMaterial(node, fetchers, dependencies, prefetchedMaterials);
+        const { material, info } = await fetchMaterial(node, fetchers, dependencies, prefetchedMaterials);
         const vertexColors = geometry.getAttribute("color") != null;
         const color = vertexColors ? 0xffffff : material.color;
         const points = new THREE.Points(
@@ -420,19 +515,20 @@ async function buildNode(
           }),
         );
         points.name = node.path;
+        points.userData.appliedMaterial = { binding: node.material, info };
         // The fetched material is only used for its color here; Material
         // dispose() does not cascade to textures, so drop those too.
         disposeMaterial(material);
         object.add(points);
       } else {
-        const material = await fetchMaterial(node, fetchers, dependencies, prefetchedMaterials);
+        const { material, info } = await fetchMaterial(node, fetchers, dependencies, prefetchedMaterials);
         // Each node gets its own material (convertMaterial builds one per
         // call), so the side is per-prim even on a shared binding.
         material.side = node.double_sided ? THREE.DoubleSide : THREE.FrontSide;
         // displayColor primvars arrive as a per-vertex "color" attribute;
         // three.js reads them only when the material opts in. A bound
         // material wins over displayColor, which stays off there (a bound
-        // diffuse map would be untinted anyway, and a constant diffuse
+        // diffuse map would not be untinted anyway, and a constant diffuse
         // color would multiply with the vertex colors).
         if (node.material === null && geometry.getAttribute("color") != null) {
           material.vertexColors = true;
@@ -451,6 +547,7 @@ async function buildNode(
         mesh.name = node.path;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        mesh.userData.appliedMaterial = { binding: node.material, info };
         object.add(mesh);
       }
     }
@@ -503,6 +600,8 @@ export async function buildScene(
 }
 
 function disposeMaterial(material: THREE.Material): void {
+  // Late async texture attaches observe this flag and drop their clone.
+  material.userData.disposed = true;
   for (const value of Object.values(material)) {
     if (value instanceof THREE.Texture) value.dispose();
   }

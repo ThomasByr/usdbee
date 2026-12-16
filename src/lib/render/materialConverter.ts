@@ -105,7 +105,13 @@ function applyTextures(
     // rejection out of the renderer.
     const source = resolvedTileInput(texture);
     loadTexture(source.file_path, () => {})
-      .then((loaded) => attachSlot(material, info, surface, slot, source, loaded, fallbackColor, onAttach))
+      .then((loaded) => {
+        if (material.userData.disposed) {
+          loaded.dispose();
+          return;
+        }
+        attachSlot(material, info, surface, slot, source, loaded, fallbackColor, onAttach);
+      })
       .catch(() => {});
   }
 }
@@ -249,6 +255,10 @@ function applyDisplacement(
   if (displacement.file_path) {
     loadTexture(displacement.file_path, () => {})
       .then((loaded) => {
+        if (material.userData.disposed) {
+          loaded.dispose();
+          return;
+        }
         loaded.colorSpace = THREE.NoColorSpace;
         material.displacementMap = loaded;
         material.needsUpdate = true;
@@ -404,6 +414,12 @@ function attachAtlas(
   }
   Promise.allSettled(tiles.map((tile) => loadTexture(tile.file_path, () => {})))
     .then((results) => {
+      if (material.userData.disposed) {
+        for (const result of results) {
+          if (result.status === "fulfilled") result.value.dispose();
+        }
+        return;
+      }
       const sources: AtlasSource[] = [];
       results.forEach((result, index) => {
         const tile = tiles[index]!;

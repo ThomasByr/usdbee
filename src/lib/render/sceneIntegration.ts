@@ -215,20 +215,21 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
 
   viewer.scene!.add(group);
 
-  // F4: one light fetch per load, whatever the lighting source: "auto" needs
-  // the list to decide, so fetching per mode would only duplicate this site.
-  // The builder reacts to the write through the viewport's effect.
+  // F4/F5: one light and camera fetch per load, whatever the lighting
+  // source: "auto" needs the list to decide, so fetching per mode would only
+  // duplicate this site. The builder reacts to the write through the
+  // viewport's effect.
+  void refreshStageLightsAndCameras(viewer);
+}
+
+async function refreshStageLightsAndCameras(viewer: RendererKit): Promise<void> {
   const stageId = stageState.activeStageId;
-  if (stageId) {
-    void getStageLights(stageId).then((lights) => {
-      // A late answer for a stage that is already gone must not relight it.
-      if (stageState.activeStageId === stageId) viewer.stageLights = lights;
-    });
-    // F5: same one-fetch-per-load shape; the look-through picker reads this.
-    void getStageCameras(stageId).then((cameras) => {
-      if (stageState.activeStageId === stageId) viewer.stageCameras = cameras;
-    });
-  }
+  if (!stageId) return;
+  const [lights, cameras] = await Promise.all([getStageLights(stageId), getStageCameras(stageId)]);
+  // A late answer for a stage that is already gone must not relight it.
+  if (stageState.activeStageId !== stageId) return;
+  viewer.stageLights = lights;
+  viewer.stageCameras = cameras;
 }
 
 export async function loadRustScene(viewer: RendererKit) {
@@ -267,7 +268,13 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
   } catch (e) {
     console.warn("usdbee: edit refresh failed; rebuilding the scene:", e);
   }
-  if (!needsRebuild) return false;
+  if (!needsRebuild) {
+    // A material/edit refresh can change stage lights or cameras without a
+    // structural rebuild: refetch them so Viewport's light-sync effect and
+    // the look-through picker see the new stage answer.
+    await refreshStageLightsAndCameras(viewer);
+    return false;
+  }
   // A full rebuild re-frames the scene: keep a free-camera view across it.
   // A pinned or look-through camera owns the view, so integrateScene's
   // reapplication of pinnedCamera must win instead.

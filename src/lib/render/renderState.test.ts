@@ -1612,6 +1612,20 @@ describe("playback pose invoke", () => {
   });
 });
 
+function coloredInfo(name: string, rgb: [number, number, number]): MaterialInfo {
+  return {
+    name,
+    surface: {
+      diffuse_color: { type: "color3f", data: rgb },
+      roughness: null,
+      metallic: null,
+      opacity: null,
+      normal: null,
+      textures: [],
+    },
+  };
+}
+
 describe("renderState.refreshAfterEdit", () => {
   it("treats the root path as a full-rebuild marker", async () => {
     await loadScene(() => [
@@ -1736,6 +1750,211 @@ describe("renderState.refreshAfterEdit", () => {
     ]);
     const rebuild = await renderState.refreshAfterEdit(["/Scene/Holder"]);
     expect(rebuild).toBe(true);
+  });
+
+  it("refreshes a variant subtree's materials in place without rebuilding nodes", async () => {
+    const binding = "/Scene/Looks/Mat";
+    let info = coloredInfo("Mat", [0, 1, 0]);
+    const manifest = [
+      node({
+        path: "/Scene/Holder",
+        name: "Holder",
+        type_name: "Xform",
+        children: [
+          node({
+            path: "/Scene/Holder/Ball",
+            name: "Ball",
+            type_name: "Mesh",
+            has_geometry: true,
+            material: binding,
+          }),
+        ],
+      }),
+    ];
+    const geometryBatches: string[][] = [];
+    mockedInvoke.mockImplementation(async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") return manifest;
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_geometry_batch") {
+        geometryBatches.push(args.paths);
+        return packedBatchGeometry(1, args.paths.length);
+      }
+      if (cmd === "get_material_batch") return materialBatch([info]);
+      if (cmd === "get_material_data") return info;
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    const group = await renderState.loadRenderScene();
+    const holder = group!.children[0]!;
+    const mesh = findMesh(group!);
+    const oldMaterial = mesh.material as THREE.MeshPhysicalMaterial;
+    const disposeSpy = vi.spyOn(oldMaterial, "dispose");
+    mockedInvoke.mockClear();
+    geometryBatches.length = 0;
+
+    info = coloredInfo("Mat", [0, 0, 1]);
+    const rebuild = await renderState.refreshAfterEdit(["/Scene/Holder"]);
+
+    expect(rebuild).toBe(false);
+    expect(group!.children[0]).toBe(holder);
+    expect(findMesh(group!)).toBe(mesh);
+    expect(mesh.material).not.toBe(oldMaterial);
+    expect((mesh.material as THREE.MeshPhysicalMaterial).color.b).toBeCloseTo(1, 5);
+    expect(disposeSpy).toHaveBeenCalledOnce();
+    expect(geometryBatches).toEqual([["/Scene/Holder/Ball"]]);
+    expect(mockedInvoke).toHaveBeenCalledWith("get_material_batch", {
+      stageId: stageState.activeStageId,
+      paths: [binding],
+    });
+  });
+
+  it("skips unchanged materials during an in-place refresh", async () => {
+    const binding = "/Scene/Looks/Mat";
+    const info = coloredInfo("Mat", [0, 1, 0]);
+    const manifest = [
+      node({
+        path: "/Scene/Shape",
+        name: "Shape",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: binding,
+      }),
+    ];
+    mockedInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_scene_manifest") return manifest;
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1);
+      if (cmd === "get_material_batch") return materialBatch([info]);
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    const group = await renderState.loadRenderScene();
+    const mesh = findMesh(group!);
+    const oldMaterial = mesh.material as THREE.MeshPhysicalMaterial;
+    const disposeSpy = vi.spyOn(oldMaterial, "dispose");
+
+    const rebuild = await renderState.refreshAfterEdit(["/Scene/Shape"]);
+
+    expect(rebuild).toBe(false);
+    expect(mesh.material).toBe(oldMaterial);
+    expect(disposeSpy).not.toHaveBeenCalled();
+  });
+
+  it("requests a rebuild when a prim changes type, geometry presence or instances", async () => {
+    const shape = node({ path: "/Scene/Shape", name: "Shape", type_name: "Mesh", has_geometry: true });
+    await loadScene(() => [shape]);
+
+    mockIpc(() => [node({ ...shape, type_name: "Points" })]);
+    expect(await renderState.refreshAfterEdit(["/Scene/Shape"])).toBe(true);
+
+    await loadScene(() => [shape]);
+    mockIpc(() => [node({ ...shape, has_geometry: false })]);
+    expect(await renderState.refreshAfterEdit(["/Scene/Shape"])).toBe(true);
+
+    const inst = node({ path: "/Scene/Inst", name: "Inst", type_name: "PointInstancer" });
+    await loadScene(() => [inst]);
+    mockIpc(() => [node({ ...inst, instances: [IDENTITY] })]);
+    expect(await renderState.refreshAfterEdit(["/Scene/Inst"])).toBe(true);
+  });
+
+  it("requests a rebuild when a geometry payload changes shape while the manifest stays", async () => {
+    const shape = node({
+      path: "/Scene/Shape",
+      name: "Shape",
+      type_name: "Mesh",
+      has_geometry: true,
+    });
+    await loadScene(() => [shape]);
+    mockedInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_scene_manifest") return [shape];
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_geometry_batch") return packedBatch([packedGeometryCounts(4, 3)]);
+      if (cmd === "get_material_data") return { name: "Mat", surface: null };
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+
+    expect(await renderState.refreshAfterEdit(["/Scene/Shape"])).toBe(true);
+  });
+
+  it("drops a material refresh superseded by a new load", async () => {
+    const binding = "/Scene/Looks/Mat";
+    const shape = node({
+      path: "/Scene/Shape",
+      name: "Shape",
+      type_name: "Mesh",
+      has_geometry: true,
+      material: binding,
+    });
+    const green = coloredInfo("Mat", [0, 1, 0]);
+    const blue = coloredInfo("Mat", [0, 0, 1]);
+    const red = coloredInfo("Mat", [1, 0, 0]);
+    let loadingSecond = false;
+    let materialStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      materialStarted = resolve;
+    });
+    let resolveRefreshMaterials!: (buffer: ArrayBuffer) => void;
+    const pendingRefresh = new Promise<ArrayBuffer>((resolve) => {
+      resolveRefreshMaterials = resolve;
+    });
+    let firstLoad = true;
+    mockedInvoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_scene_manifest") return [shape];
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1);
+      if (cmd === "get_material_batch") {
+        if (loadingSecond) return materialBatch([red]);
+        if (firstLoad) return materialBatch([green]);
+        materialStarted();
+        return pendingRefresh;
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    const group = await renderState.loadRenderScene();
+    firstLoad = false;
+    const oldMesh = findMesh(group!);
+    const oldMaterial = oldMesh.material as THREE.MeshPhysicalMaterial;
+
+    const refresh = renderState.refreshAfterEdit(["/Scene/Shape"]);
+    await started;
+    loadingSecond = true;
+    const newGroup = await renderState.loadRenderScene();
+    loadingSecond = false;
+    resolveRefreshMaterials(materialBatch([blue]));
+
+    expect(await refresh).toBe(true);
+    expect(oldMesh.material).toBe(oldMaterial);
+    expect(oldMaterial.color.g).toBeCloseTo(1, 5);
+    expect((findMesh(newGroup!).material as THREE.MeshPhysicalMaterial).color.r).toBeCloseTo(1, 5);
+  });
+
+  it("requests a rebuild when the StandardShaderBall scene_lights variant drops a light prim", async () => {
+    const lights = (children: RenderNode[]) =>
+      node({
+        path: "/standard_shader_ball_scene/lights",
+        name: "lights",
+        type_name: "Scope",
+        children,
+      });
+    const root = (children: RenderNode[]) =>
+      node({
+        path: "/standard_shader_ball_scene",
+        name: "standard_shader_ball_scene",
+        type_name: "Xform",
+        children,
+      });
+    await loadScene(() => [
+      root([
+        lights([
+          node({
+            path: "/standard_shader_ball_scene/lights/emitterTop",
+            name: "emitterTop",
+            type_name: "Xform",
+          }),
+        ]),
+      ]),
+    ]);
+
+    mockIpc(() => [root([lights([])])]);
+    expect(await renderState.refreshAfterEdit(["/standard_shader_ball_scene"])).toBe(true);
   });
 
   it("resolves a refresh coalesced behind an in-flight one with the drained verdict", async () => {
