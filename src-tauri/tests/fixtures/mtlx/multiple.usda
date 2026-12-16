@@ -1,0 +1,28 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# One scope referencing two MaterialX documents: the source lookup must pick
+# the document that defines the bound material. The second scope's first arc
+# points at a missing file so the lookup has to skip it.
+def Xform "World"
+{
+    def Scope "Looks" (
+        prepend references = [
+            @./with_texture.mtlx@</MaterialX/Materials>,
+            @./second.mtlx@</MaterialX/Materials>
+        ]
+    )
+    {
+    }
+
+    def Scope "Missing" (
+        prepend references = [
+            @./absent.mtlx@</MaterialX/Materials>,
+            @./second.mtlx@</MaterialX/Materials>
+        ]
+    )
+    {
+    }
+}

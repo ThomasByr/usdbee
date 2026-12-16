@@ -28,21 +28,30 @@ pub struct MtlxSource {
 /// The MaterialX document behind the binding target `target_path`, `None` when
 /// no ancestor of the target references a `.mtlx` file. The target prim is
 /// never composed, so its reference arcs are read from its ancestors' paths;
-/// the nearest ancestor carrying one wins. Fail-soft: a broken path, a partial
-/// read or a document that is not MaterialX is no source, never an error.
+/// the first arc whose file declares a material of the target's name wins, and
+/// the first arc stands when none does. Fail-soft: a broken path, a partial
+/// read or a document that is not MaterialX is no match, never an error.
 pub fn source_for(stage: &Stage, target_path: &str) -> Option<MtlxSource> {
     let target = sdf::try_into_path(target_path).ok()?;
     let material_name = target.name()?.to_string();
+    let mut arcs = Vec::new();
     for ancestor in target.ancestors() {
-        let Some((asset_path, layer_dir)) = mtlx_arc(stage, &ancestor) else {
-            continue;
-        };
-        return Some(MtlxSource {
-            file_path: resolved(&asset_path, layer_dir.as_deref()),
-            material_name,
-        });
+        arcs.extend(mtlx_arcs(stage, &ancestor));
     }
-    None
+    let first = arcs.first()?;
+    let chosen = arcs
+        .iter()
+        .find(|(asset_path, layer_dir)| {
+            let file_path = resolved(asset_path, layer_dir.as_deref());
+            read_document(&file_path)
+                .map(|text| declares_material(&text, &material_name))
+                .unwrap_or(false)
+        })
+        .unwrap_or(first);
+    Some(MtlxSource {
+        file_path: resolved(&chosen.0, chosen.1.as_deref()),
+        material_name,
+    })
 }
 
 /// Every MaterialX document the stage's prims reference, resolved against the
@@ -59,12 +68,6 @@ pub(crate) fn document_paths(stage: &Stage) -> Vec<String> {
     documents.sort();
     documents.dedup();
     documents
-}
-
-/// The first `.mtlx` asset the prim's reference arcs name, with the directory
-/// of the layer that authors the arc: a relative asset path anchors there.
-fn mtlx_arc(stage: &Stage, path: &sdf::Path) -> Option<(String, Option<PathBuf>)> {
-    mtlx_arcs(stage, path).into_iter().next()
 }
 
 /// Every `.mtlx` asset the prim's own reference arcs name, each with the
@@ -174,6 +177,40 @@ pub fn image_paths(text: &str, base_dir: &Path) -> Vec<String> {
         }
     }
     paths
+}
+
+/// Whether the MaterialX document `text` declares a material element with
+/// `material_name`. A malformed document answers what it declared before the
+/// parse stopped.
+fn declares_material(text: &str, material_name: &str) -> bool {
+    let mut reader = Reader::from_str(text);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element)) | Ok(Event::Empty(element)) => {
+                if material_element(&element, material_name) {
+                    return true;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return false,
+            Ok(_) => {}
+        }
+    }
+}
+
+fn material_element(element: &BytesStart, material_name: &str) -> bool {
+    if !matches!(
+        element.name().as_ref(),
+        "surfacematerial" | "material" | "volumematerial"
+    ) {
+        return false;
+    }
+    element.attributes().flatten().any(|attribute| {
+        attribute.key.as_ref() == "name"
+            && attribute
+                .normalized_value(XmlVersion::Explicit1_0)
+                .map(|name| name.as_ref() == material_name)
+                .unwrap_or(false)
+    })
 }
 
 /// The `value` of an `<input name="file">` element's attributes.
@@ -635,7 +672,7 @@ pub async fn get_mtlx_document(
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{document_paths, image_paths, read_document, resolved};
+    use super::{document_paths, image_paths, read_document, resolved, source_for};
     use crate::materials::material_info;
     use crate::stage::open_stage;
     use openusd::usd::{SchemaBase, Stage};
@@ -1203,6 +1240,52 @@ def Xform "World" (
             image_paths(text, Path::new("")),
             vec!["tex/input.jpg".to_string()],
             "only an input names a file"
+        );
+    }
+
+    #[test]
+    fn source_for_picks_the_arc_that_defines_the_material() {
+        let (stage, _) = open_stage(&fixture("multiple.usda")).expect("stage opens");
+
+        let second = source_for(&stage, "/World/Looks/M_Rough").expect("a source");
+        assert_eq!(second.material_name, "M_Rough");
+        assert!(
+            second.file_path.replace('\\', "/").ends_with("second.mtlx"),
+            "the second arc declares it: {}",
+            second.file_path
+        );
+
+        let first = source_for(&stage, "/World/Looks/M_Textured").expect("a source");
+        assert_eq!(first.material_name, "M_Textured");
+        assert!(
+            first
+                .file_path
+                .replace('\\', "/")
+                .ends_with("with_texture.mtlx"),
+            "the first arc declares it: {}",
+            first.file_path
+        );
+
+        let fallback = source_for(&stage, "/World/Looks/M_Absent").expect("a source");
+        assert_eq!(fallback.material_name, "M_Absent");
+        assert!(
+            fallback
+                .file_path
+                .replace('\\', "/")
+                .ends_with("with_texture.mtlx"),
+            "no candidate declares it, so the first arc is kept: {}",
+            fallback.file_path
+        );
+
+        let skipped = source_for(&stage, "/World/Missing/M_Rough").expect("a source");
+        assert_eq!(skipped.material_name, "M_Rough");
+        assert!(
+            skipped
+                .file_path
+                .replace('\\', "/")
+                .ends_with("second.mtlx"),
+            "an unreadable arc is skipped: {}",
+            skipped.file_path
         );
     }
 
