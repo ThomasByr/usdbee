@@ -10,6 +10,10 @@ const mocks = vi.hoisted(() => ({
     set(key: string, value: PrimVariantSets[]): void;
   } | null,
   setVariantSelectionAt: vi.fn(),
+  isVariantPrimOverridden: vi.fn((_path: string) => false),
+  resetVariantPrim: vi.fn(async () => null as string | null),
+  resetAllVariants: vi.fn(async () => null as string | null),
+  hasVariantOverrides: vi.fn(() => false),
 }));
 
 vi.mock("$lib/stage/stageState.svelte", async () => {
@@ -23,6 +27,10 @@ vi.mock("$lib/stage/stageState.svelte", async () => {
         return inventoryMap.get("items") ?? [];
       },
       setVariantSelectionAt: mocks.setVariantSelectionAt,
+      isVariantPrimOverridden: mocks.isVariantPrimOverridden,
+      resetVariantPrim: mocks.resetVariantPrim,
+      resetAllVariants: mocks.resetAllVariants,
+      hasVariantOverrides: mocks.hasVariantOverrides,
     },
   };
 });
@@ -121,6 +129,10 @@ function setInventory(items: PrimVariantSets[]) {
 beforeEach(() => {
   setInventory(structuredClone(inventory));
   mocks.setVariantSelectionAt.mockReset().mockResolvedValue(null);
+  mocks.isVariantPrimOverridden.mockReset().mockReturnValue(false);
+  mocks.resetVariantPrim.mockReset().mockResolvedValue(null);
+  mocks.resetAllVariants.mockReset().mockResolvedValue(null);
+  mocks.hasVariantOverrides.mockReset().mockReturnValue(false);
   onClose = vi.fn();
 });
 
@@ -184,6 +196,18 @@ function filterInput(): HTMLInputElement {
   return input!;
 }
 
+function resetAllButton(): HTMLButtonElement {
+  const button = document.querySelector<HTMLButtonElement>(".variant-modal-reset-all");
+  expect(button).not.toBeNull();
+  return button!;
+}
+
+function primResetButton(path: string): HTMLButtonElement {
+  const button = prim(path).querySelector<HTMLButtonElement>(".variant-modal-prim-reset");
+  expect(button).not.toBeNull();
+  return button!;
+}
+
 async function setFilter(value: string) {
   const input = filterInput();
   input.value = value;
@@ -240,6 +264,8 @@ describe("VariantModal rendering", () => {
     const body = document.querySelector(".variant-modal-body")!;
     expect(body.textContent).toContain("no variant");
     expect(body.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(document.querySelector(".variant-modal-filter-input")).toBeNull();
+    expect(resetAllButton().disabled).toBe(true);
   });
 });
 
@@ -655,6 +681,100 @@ describe("VariantModal selection", () => {
     for (const button of pendingRow.querySelectorAll<HTMLButtonElement>('[role="radio"]')) {
       expect(button.disabled).toBe(false);
     }
+  });
+});
+
+describe("VariantModal reset", () => {
+  it("disables per-prim reset when unchanged and resets a nested prim without toggling it", async () => {
+    setInventory(structuredClone(nestedInventory));
+    mocks.isVariantPrimOverridden.mockImplementation(
+      (path: string) => path === "/standard_shader_ball_scene/materials",
+    );
+    open();
+    await tick();
+
+    expect(primResetButton("/standard_shader_ball_scene").disabled).toBe(true);
+    const rootButton = primResetButton("/standard_shader_ball_scene");
+    expect(rootButton.title).toBe("Reset /standard_shader_ball_scene to defaults");
+
+    const nestedButton = primResetButton("/standard_shader_ball_scene/materials");
+    expect(nestedButton.disabled).toBe(false);
+    const nestedToggle = sectionToggle("/standard_shader_ball_scene/materials");
+    expect(nestedToggle.getAttribute("aria-expanded")).toBe("false");
+
+    nestedButton.click();
+    await settle();
+
+    expect(mocks.resetVariantPrim).toHaveBeenCalledWith("/standard_shader_ball_scene/materials");
+    expect(nestedToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(nestedButton.disabled).toBe(false);
+  });
+
+  it("resets all variants, disables Reset all when clean, and handles errors and pending", async () => {
+    let resolveReset!: (value: string | null) => void;
+    mocks.hasVariantOverrides.mockReturnValue(true);
+    mocks.resetAllVariants.mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveReset = resolve;
+        }),
+    );
+    open();
+    await tick();
+
+    const button = resetAllButton();
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-label")).toBe("Reset all variants to defaults");
+    expect(button.title).toBe("Reset all variants to defaults");
+
+    button.click();
+    button.click();
+    await tick();
+
+    expect(mocks.resetAllVariants).toHaveBeenCalledTimes(1);
+    expect(button.disabled).toBe(true);
+    expect(primResetButton("/Chair").disabled).toBe(true);
+
+    mocks.hasVariantOverrides.mockReturnValue(false);
+    resolveReset("reset failed on /Chair");
+    await settle();
+
+    expect(document.querySelector(".variant-modal-reset-error")?.textContent).toContain(
+      "reset failed on /Chair",
+    );
+    expect(button.disabled).toBe(true);
+  });
+
+  it("prevents duplicate per-prim resets while pending and shows the backend error", async () => {
+    let resolveReset!: (value: string | null) => void;
+    mocks.isVariantPrimOverridden.mockReturnValue(true);
+    mocks.resetVariantPrim.mockImplementation(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveReset = resolve;
+        }),
+    );
+    mocks.hasVariantOverrides.mockReturnValue(true);
+    open();
+    await tick();
+
+    const button = primResetButton("/Chair");
+    button.click();
+    button.click();
+    await tick();
+
+    expect(mocks.resetVariantPrim).toHaveBeenCalledTimes(1);
+    expect(mocks.resetVariantPrim).toHaveBeenCalledWith("/Chair");
+    expect(button.disabled).toBe(true);
+    expect(resetAllButton().disabled).toBe(true);
+
+    resolveReset("prim not found: /Chair");
+    await settle();
+
+    expect(document.querySelector(".variant-modal-reset-error")?.textContent).toContain(
+      "prim not found: /Chair",
+    );
+    expect(button.disabled).toBe(false);
   });
 });
 

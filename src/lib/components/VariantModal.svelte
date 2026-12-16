@@ -13,6 +13,8 @@
   // Pending submissions and backend errors keyed by prim path + variant set.
   let pending = $state<Record<string, boolean>>({});
   let errors = $state<Record<string, string | null>>({});
+  let resetting = $state(false);
+  let resetError = $state<string | null>(null);
   let filter = $state("");
   let expandedOverrides = $state<Record<string, boolean>>({});
   const modalId = ++modalCounter;
@@ -136,14 +138,36 @@
       pending[key] = false;
     }
   }
+
+  async function resetPrim(path: string) {
+    if (resetting) return;
+    resetting = true;
+    resetError = null;
+    try {
+      resetError = await stageState.resetVariantPrim(path);
+    } finally {
+      resetting = false;
+    }
+  }
+
+  async function resetAll() {
+    if (resetting) return;
+    resetting = true;
+    resetError = null;
+    try {
+      resetError = await stageState.resetAllVariants();
+    } finally {
+      resetting = false;
+    }
+  }
 </script>
 
 <Modal title="Variants" contentClass="variant-modal-content" {onClose}>
   <button type="button" class="variant-modal-close" title="Close" aria-label="Close" onclick={onClose}>
     <Icon name="x" size={14} />
   </button>
-  {#if stageState.variantInventory.length > 0}
-    <div class="variant-modal-filter">
+  <div class="variant-modal-filter">
+    {#if stageState.variantInventory.length > 0}
       <input
         type="text"
         class="variant-modal-filter-input"
@@ -152,9 +176,23 @@
         value={filter}
         oninput={onFilterInput}
       />
-    </div>
-  {/if}
+    {/if}
+    <button
+      type="button"
+      class="variant-modal-reset-all"
+      title="Reset all variants to defaults"
+      aria-label="Reset all variants to defaults"
+      disabled={resetting || !stageState.hasVariantOverrides()}
+      onclick={() => void resetAll()}
+    >
+      <Icon name="reset" size={13} />
+      <span>Reset all</span>
+    </button>
+  </div>
   <div class="variant-modal-body">
+    {#if resetError}
+      <p class="variant-modal-error variant-modal-reset-error" role="alert">{resetError}</p>
+    {/if}
     {#if stageState.variantInventory.length === 0}
       <p class="variant-modal-empty">This stage has no variant sets.</p>
     {:else if visiblePrims.length === 0}
@@ -174,6 +212,16 @@
             >
               <span class="variant-modal-chevron" class:expanded aria-hidden="true">▸</span>
               <span class="variant-modal-path">{prim.path}</span>
+            </button>
+            <button
+              type="button"
+              class="variant-modal-prim-reset"
+              title={`Reset ${prim.path} to defaults`}
+              aria-label={`Reset ${prim.path} to defaults`}
+              disabled={resetting || !stageState.isVariantPrimOverridden(prim.path)}
+              onclick={() => void resetPrim(prim.path)}
+            >
+              <Icon name="reset" size={13} />
             </button>
           </h4>
           <div
@@ -276,6 +324,9 @@
   }
 
   .variant-modal-filter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     flex-shrink: 0;
     padding: 10px 18px;
     border-bottom: 1px solid var(--border);
@@ -283,7 +334,8 @@
   }
 
   .variant-modal-filter-input {
-    width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
     box-sizing: border-box;
     padding: 6px 10px;
     background: var(--bg);
@@ -292,6 +344,37 @@
     color: var(--text);
     font: inherit;
     font-size: 0.84rem;
+  }
+
+  .variant-modal-reset-all {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    padding: 5px 9px;
+    background: var(--control-bg);
+    border: 1px solid var(--control-border);
+    border-radius: 4px;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+  }
+
+  .variant-modal-reset-all:hover:not(:disabled) {
+    background: var(--control-bg-hover);
+    border-color: var(--border-strong);
+    color: var(--text-bright);
+  }
+
+  .variant-modal-reset-all:focus-visible {
+    outline: 2px solid var(--focus-border);
+    outline-offset: 1px;
+  }
+
+  .variant-modal-reset-all:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 
   .variant-modal-filter-input::placeholder {
@@ -348,14 +431,21 @@
   }
 
   .variant-modal-prim-heading {
+    display: flex;
+    align-items: center;
     margin: 0;
+  }
+
+  .variant-modal-prim-heading:has(.variant-modal-prim-toggle[aria-expanded="true"]) {
+    border-bottom: 1px solid var(--border);
   }
 
   .variant-modal-prim-toggle {
     display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
     align-items: center;
     gap: 8px;
-    width: 100%;
     padding: 8px 12px;
     background: transparent;
     border: none;
@@ -375,8 +465,35 @@
     outline-offset: -2px;
   }
 
-  .variant-modal-prim-toggle[aria-expanded="true"] {
-    border-bottom: 1px solid var(--border);
+  .variant-modal-prim-reset {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    margin-right: 8px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: var(--text-mid);
+    cursor: pointer;
+  }
+
+  .variant-modal-prim-reset:hover:not(:disabled) {
+    background: var(--control-bg-hover);
+    color: var(--text-bright);
+  }
+
+  .variant-modal-prim-reset:focus-visible {
+    outline: 2px solid var(--focus-border);
+    outline-offset: 1px;
+  }
+
+  .variant-modal-prim-reset:disabled {
+    opacity: 0.35;
+    cursor: default;
   }
 
   .variant-modal-chevron {
@@ -480,5 +597,9 @@
     color: var(--danger-muted);
     white-space: pre-wrap;
     word-break: break-word;
+  }
+
+  .variant-modal-reset-error {
+    margin: 0;
   }
 </style>

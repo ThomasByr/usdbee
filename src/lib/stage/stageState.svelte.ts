@@ -29,6 +29,44 @@ let detailsRefreshPending = false;
 // once after it lands when the stage changed meanwhile.
 let inventoryInFlight: { generation: number; pending: boolean; promise: Promise<void> } | null = null;
 
+type VariantBaseline = Record<string, Record<string, string | null>>;
+
+function primHasVariantOverrides(entry: PrimVariantSets, baseline: VariantBaseline): boolean {
+  const baselineSets = baseline[entry.path];
+  if (!baselineSets) return false;
+  for (const set of entry.sets ?? []) {
+    if (!(set.name in baselineSets)) continue;
+    if ((set.authored_selection ?? null) !== baselineSets[set.name]) return true;
+  }
+  return false;
+}
+
+async function resetVariantSets(
+  state: {
+    variantBaseline: VariantBaseline;
+    setVariantSelectionAt(path: string, variantSet: string, selection: string | null): Promise<string | null>;
+    refreshVariantInventory(): Promise<void>;
+  },
+  entries: PrimVariantSets[],
+): Promise<string | null> {
+  let firstError: string | null = null;
+  let attempted = false;
+  for (const entry of entries) {
+    const baselineSets = state.variantBaseline[entry.path];
+    if (!baselineSets) continue;
+    for (const set of entry.sets ?? []) {
+      if (!(set.name in baselineSets)) continue;
+      const baseline = baselineSets[set.name];
+      if ((set.authored_selection ?? null) === baseline) continue;
+      const error = await state.setVariantSelectionAt(entry.path, set.name, baseline);
+      attempted = true;
+      if (error !== null && firstError === null) firstError = error;
+    }
+  }
+  if (attempted) await state.refreshVariantInventory();
+  return firstError;
+}
+
 export const stageState = $state({
   stageInfo: null as StageInfo | null,
   // The keyed stage map's id of the stage the UI works with (Task 11 adds
@@ -199,14 +237,26 @@ export const stageState = $state({
   // count as unchanged (a reshaping tree must not light the marker by itself).
   hasVariantOverrides(): boolean {
     for (const entry of this.variantInventory) {
-      const baselineSets = this.variantBaseline[entry.path];
-      if (!baselineSets) continue;
-      for (const set of entry.sets ?? []) {
-        if (!(set.name in baselineSets)) continue;
-        if ((set.authored_selection ?? null) !== baselineSets[set.name]) return true;
-      }
+      if (primHasVariantOverrides(entry, this.variantBaseline)) return true;
     }
     return false;
+  },
+
+  isVariantPrimOverridden(path: string): boolean {
+    const entry = this.variantInventory.find((candidate) => candidate.path === path);
+    return entry ? primHasVariantOverrides(entry, this.variantBaseline) : false;
+  },
+
+  // Authors every changed set on one prim back to its baseline selection.
+  // Missing baseline entries are skipped, and the first backend error is
+  // returned after the remaining sets were attempted.
+  async resetVariantPrim(path: string): Promise<string | null> {
+    const entry = this.variantInventory.find((candidate) => candidate.path === path);
+    return entry ? resetVariantSets(this, [entry]) : null;
+  },
+
+  async resetAllVariants(): Promise<string | null> {
+    return resetVariantSets(this, [...this.variantInventory]);
   },
 
   // The previous prim's details stay visible (no `details = null`) until the

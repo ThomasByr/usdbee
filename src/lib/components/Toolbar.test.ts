@@ -36,6 +36,9 @@ vi.mock("$lib/stage/stageState.svelte", async () => {
         return inventoryMap.get("items") ?? [];
       },
       hasVariantOverrides: () => stageMocks.hasOverrides,
+      isVariantPrimOverridden: () => false,
+      resetVariantPrim: vi.fn(async () => null as string | null),
+      resetAllVariants: vi.fn(async () => null as string | null),
       setVariantSelectionAt: stageMocks.setVariantSelectionAt,
     },
   };

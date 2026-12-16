@@ -964,4 +964,131 @@ describe("stageState", () => {
     expect(stageState.variantInventory).toEqual(edited);
     expect(stageState.hasVariantOverrides()).toBe(true);
   });
+
+  it("isVariantPrimOverridden checks one prim and skips missing baselines", async () => {
+    const baselineInventory: PrimVariantSets[] = [
+      { path: "/A", sets: [{ name: "color", authored_selection: "blue", options: ["blue", "red"] }] },
+    ];
+    mockedInvoke.mockResolvedValueOnce(info).mockResolvedValueOnce(baselineInventory);
+    await stageState.loadStage("/a.usda");
+    await flushAsync();
+
+    expect(stageState.isVariantPrimOverridden("/A")).toBe(false);
+    expect(stageState.isVariantPrimOverridden("/missing")).toBe(false);
+
+    stageState.variantInventory = [
+      { path: "/A", sets: [{ name: "color", authored_selection: "red", options: ["blue", "red"] }] },
+      { path: "/New", sets: [{ name: "kind", authored_selection: "b", options: ["a", "b"] }] },
+    ];
+    expect(stageState.isVariantPrimOverridden("/A")).toBe(true);
+    expect(stageState.isVariantPrimOverridden("/New")).toBe(false);
+  });
+
+  it("resetVariantPrim authors only changed sets back to baseline and refreshes", async () => {
+    const inventory: PrimVariantSets[] = [
+      {
+        path: "/root/child",
+        sets: [
+          { name: "color", authored_selection: "blue", options: ["blue", "red"] },
+          { name: "size", authored_selection: "S", options: ["S", "M"] },
+        ],
+      },
+    ];
+    mockedInvoke.mockResolvedValueOnce(info).mockResolvedValueOnce(inventory);
+    await stageState.loadStage("/a.usda");
+    await flushAsync();
+
+    const changed: PrimVariantSets[] = [
+      {
+        path: "/root/child",
+        sets: [
+          { name: "color", authored_selection: "red", options: ["blue", "red"] },
+          { name: "size", authored_selection: "S", options: ["S", "M"] },
+          { name: "late", authored_selection: "x", options: ["x", "y"] },
+        ],
+      },
+    ];
+    stageState.variantInventory = changed;
+    const refreshed: PrimVariantSets[] = [
+      {
+        path: "/root/child",
+        sets: [
+          { name: "color", authored_selection: "blue", options: ["blue", "red"] },
+          { name: "size", authored_selection: "S", options: ["S", "M"] },
+        ],
+      },
+    ];
+    mockedInvoke.mockClear();
+    mockedInvoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce(refreshed);
+
+    expect(await stageState.resetVariantPrim("/root/child")).toBeNull();
+
+    expect(mockedInvoke.mock.calls[0]).toEqual([
+      "set_variant_selection",
+      { stageId: 7, path: "/root/child", variantSet: "color", selection: "blue" },
+    ]);
+    expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "set_variant_selection")).toHaveLength(1);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("list_variant_sets", { stageId: 7 });
+    expect(stageState.variantBaseline).toEqual({ "/root/child": { color: "blue", size: "S" } });
+    expect(stageState.isVariantPrimOverridden("/root/child")).toBe(false);
+  });
+
+  it("resetVariantPrim is a no-op for clean or unknown prims", async () => {
+    mockedInvoke
+      .mockResolvedValueOnce(info)
+      .mockResolvedValueOnce([
+        { path: "/A", sets: [{ name: "color", authored_selection: "blue", options: ["blue"] }] },
+      ]);
+    await stageState.loadStage("/a.usda");
+    await flushAsync();
+    mockedInvoke.mockClear();
+
+    expect(await stageState.resetVariantPrim("/A")).toBeNull();
+    expect(await stageState.resetVariantPrim("/missing")).toBeNull();
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("resetAllVariants resets every overridden set, returns the first error and refreshes", async () => {
+    const baselineInventory: PrimVariantSets[] = [
+      {
+        path: "/A",
+        sets: [
+          { name: "color", authored_selection: "blue", options: ["blue", "red"] },
+          { name: "size", authored_selection: "S", options: ["S", "M"] },
+        ],
+      },
+      { path: "/B", sets: [{ name: "kind", authored_selection: "b", options: ["a", "b"] }] },
+    ];
+    mockedInvoke.mockResolvedValueOnce(info).mockResolvedValueOnce(baselineInventory);
+    await stageState.loadStage("/a.usda");
+    await flushAsync();
+
+    stageState.variantInventory = [
+      {
+        path: "/A",
+        sets: [
+          { name: "color", authored_selection: "red", options: ["blue", "red"] },
+          { name: "size", authored_selection: "S", options: ["S", "M"] },
+        ],
+      },
+      { path: "/B", sets: [{ name: "kind", authored_selection: "a", options: ["a", "b"] }] },
+    ];
+    mockedInvoke.mockClear();
+    mockedInvoke
+      .mockRejectedValueOnce("first failure")
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(baselineInventory);
+
+    expect(await stageState.resetAllVariants()).toBe("first failure");
+
+    expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "set_variant_selection")).toEqual([
+      ["set_variant_selection", { stageId: 7, path: "/A", variantSet: "color", selection: "blue" }],
+      ["set_variant_selection", { stageId: 7, path: "/B", variantSet: "kind", selection: "b" }],
+    ]);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("list_variant_sets", { stageId: 7 });
+    expect(stageState.variantBaseline).toEqual({
+      "/A": { color: "blue", size: "S" },
+      "/B": { kind: "b" },
+    });
+  });
 });
