@@ -342,6 +342,13 @@ export interface VariantSetInfo {
   options: string[];
 }
 
+// Rust values.rs::PrimVariantSets — one prim's variant sets in the
+// stage-wide inventory (list_variant_sets); prims without sets are omitted.
+export interface PrimVariantSets {
+  path: string;
+  sets: VariantSetInfo[];
+}
+
 export interface PrimDetails {
   path: string;
   type_name: string;

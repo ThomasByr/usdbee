@@ -70,6 +70,8 @@ function commands(cmd: string, args?: Record<string, unknown>): unknown {
     }
     case "get_stage_tree":
       return [];
+    case "list_variant_sets":
+      return [];
     case "list_stages":
       return tabsState.stages.map((tab): StageSummary => ({
         stage_id: tab.stage_id,
@@ -143,6 +145,8 @@ beforeEach(async () => {
   stageState.activeStageId = 0;
   stageState.stageInfo = null;
   stageState.tree = [];
+  stageState.variantInventory = [];
+  stageState.variantBaseline = {};
   stageState.selectedPath = null;
   stageState.details = null;
   stageState.status = "idle";

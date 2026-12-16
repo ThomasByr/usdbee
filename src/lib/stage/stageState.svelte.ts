@@ -4,6 +4,7 @@ import type {
   MaterialInfo,
   PrimDetails,
   PrimNode,
+  PrimVariantSets,
   StageInfo,
   ValuePayload,
 } from "./types";
@@ -24,6 +25,9 @@ let treeInFlight: { generation: number; promise: Promise<void> } | null = null;
 // is kept so overlapping callers await the same completion.
 let detailsRefreshInFlight: Promise<void> | null = null;
 let detailsRefreshPending = false;
+// In-flight stage-wide variant walk: concurrent triggers share it and re-run
+// once after it lands when the stage changed meanwhile.
+let inventoryInFlight: { generation: number; pending: boolean; promise: Promise<void> } | null = null;
 
 export const stageState = $state({
   stageInfo: null as StageInfo | null,
@@ -35,6 +39,10 @@ export const stageState = $state({
   // A failed get_stage_tree, surfaced by the panel without touching the
   // stage's own status: the viewport does not depend on the tree.
   treeError: null as string | null,
+  // Stage-wide variant sets (list_variant_sets) and their open-time
+  // selections per path then set, used to mark variant overrides.
+  variantInventory: [] as PrimVariantSets[],
+  variantBaseline: {} as Record<string, Record<string, string | null>>,
   selectedPath: null as string | null,
   details: null as PrimDetails | null,
   status: "idle" as "idle" | "loading" | "ready" | "error",
@@ -51,13 +59,17 @@ export const stageState = $state({
     this.details = null;
     this.tree = [];
     this.treeError = null;
+    this.variantInventory = [];
+    this.variantBaseline = {};
     try {
       const stageInfo = await invoke<StageInfo>("open_usd_path", { path });
       if (generation !== loadGeneration) return;
       this.activeStageId = stageInfo.stage_id;
       this.stageInfo = stageInfo;
       // The prim tree is lazy (ensureTree): opening must not pay the walk.
+      // The variant inventory walks the stage after ready, in the background.
       this.status = "ready";
+      void this.refreshVariantInventory();
     } catch (e) {
       if (generation !== loadGeneration) return;
       this.stageInfo = null;
@@ -78,6 +90,8 @@ export const stageState = $state({
     this.stageInfo = null;
     this.tree = [];
     this.treeError = null;
+    this.variantInventory = [];
+    this.variantBaseline = {};
     this.selectedPath = null;
     this.details = null;
     this.status = "idle";
@@ -96,10 +110,13 @@ export const stageState = $state({
     this.stageInfo = stageInfo;
     this.tree = [];
     this.treeError = null;
+    this.variantInventory = [];
+    this.variantBaseline = {};
     this.selectedPath = null;
     this.details = null;
     this.status = "ready";
     this.error = null;
+    void this.refreshVariantInventory();
   },
 
   // Lazy prim tree: the open flow never walks the stage for it. The panel
@@ -131,6 +148,65 @@ export const stageState = $state({
       }
     })();
     return inFlight.promise;
+  },
+
+  // Stage-wide variant inventory (list_variant_sets). Runs detached from the
+  // stage open/scene build and is generation-guarded so a stale stage's walk
+  // never lands. The baseline snapshots each path/set's selection on its
+  // first sighting for the epoch; later sightings of the same entry keep it.
+  // Failures are logged and leave the previous inventory (empty after load).
+  refreshVariantInventory(): Promise<void> {
+    if (this.status !== "ready" || this.activeStageId === 0) return Promise.resolve();
+    const generation = loadGeneration;
+    if (inventoryInFlight?.generation === generation) {
+      inventoryInFlight.pending = true;
+      return inventoryInFlight.promise;
+    }
+    const stageId = this.activeStageId;
+    const inFlight = { generation, pending: false, promise: Promise.resolve() };
+    inventoryInFlight = inFlight;
+    inFlight.promise = (async () => {
+      try {
+        do {
+          inFlight.pending = false;
+          const response = await invoke<PrimVariantSets[]>("list_variant_sets", { stageId });
+          if (generation !== loadGeneration || this.activeStageId !== stageId) return;
+          const inventory = Array.isArray(response) ? response : [];
+          this.variantInventory = inventory;
+          const baseline = { ...this.variantBaseline };
+          for (const entry of inventory) {
+            const sets = { ...(baseline[entry.path] ?? {}) };
+            for (const set of entry.sets ?? []) {
+              if (!(set.name in sets)) sets[set.name] = set.authored_selection ?? null;
+            }
+            baseline[entry.path] = sets;
+          }
+          this.variantBaseline = baseline;
+        } while (inFlight.pending);
+      } catch (e) {
+        if (generation === loadGeneration && this.activeStageId === stageId) {
+          console.warn("usdbee: list_variant_sets failed:", e);
+        }
+      } finally {
+        if (inventoryInFlight === inFlight) inventoryInFlight = null;
+      }
+    })();
+    return inFlight.promise;
+  },
+
+  // True when any inventoried set's current selection differs from its
+  // open-time baseline; missing baseline entries and newly appeared sets
+  // count as unchanged (a reshaping tree must not light the marker by itself).
+  hasVariantOverrides(): boolean {
+    for (const entry of this.variantInventory) {
+      const baselineSets = this.variantBaseline[entry.path];
+      if (!baselineSets) continue;
+      for (const set of entry.sets ?? []) {
+        if (!(set.name in baselineSets)) continue;
+        if ((set.authored_selection ?? null) !== baselineSets[set.name]) return true;
+      }
+    }
+    return false;
   },
 
   // The previous prim's details stay visible (no `details = null`) until the
@@ -242,6 +318,8 @@ export const stageState = $state({
     }
     if (stageId !== this.activeStageId) return;
     if (selectedPath && this.selectedPath === selectedPath) await this.selectPrim(selectedPath);
+    if (generation !== loadGeneration || stageId !== this.activeStageId) return;
+    void this.refreshVariantInventory();
   },
 
   // Composed details for an arbitrary prim, without moving the selection —
@@ -351,15 +429,18 @@ export const stageState = $state({
     }
   },
 
-  // Author (or clear, with null) one variant-set selection on the selected
-  // prim; a switch reshapes the composed tree, so the usd-stage-changed
+  // Author (or clear, with null) one variant-set selection on an explicit
+  // prim path; a switch reshapes the composed tree, so the usd-stage-changed
   // event drives the refresh.
-  async setVariantSelection(variantSet: string, selection: string | null): Promise<string | null> {
-    if (!this.selectedPath) return "no prim selected";
+  async setVariantSelectionAt(
+    path: string,
+    variantSet: string,
+    selection: string | null,
+  ): Promise<string | null> {
     try {
       await invoke("set_variant_selection", {
         stageId: this.activeStageId,
-        path: this.selectedPath,
+        path,
         variantSet,
         selection,
       });
@@ -367,6 +448,14 @@ export const stageState = $state({
     } catch (e) {
       return typeof e === "string" ? e : String(e);
     }
+  },
+
+  // Author (or clear, with null) one variant-set selection on the selected
+  // prim; a switch reshapes the composed tree, so the usd-stage-changed
+  // event drives the refresh.
+  async setVariantSelection(variantSet: string, selection: string | null): Promise<string | null> {
+    if (!this.selectedPath) return "no prim selected";
+    return this.setVariantSelectionAt(this.selectedPath, variantSet, selection);
   },
 
   // Author (or clear, with null) a texture material for `path`: the backend
