@@ -16,7 +16,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mountTab(hasAnimation = false) {
+function mountTab(hasAnimation = false, overrides: Record<string, unknown> = {}) {
   resetKeybindings();
   instance = mount(SettingsTab, {
     target: document.body,
@@ -40,6 +40,7 @@ function mountTab(hasAnimation = false) {
       hasAnimation,
       saveControlPreferences: () => {},
       updateOmniverseUrl: () => {},
+      ...overrides,
     },
   });
 }
@@ -141,5 +142,34 @@ describe("SettingsTab keyboard section", () => {
 
     expect(controlsState.keybindings.forward).toBe("x");
     expect(JSON.parse(localStorage.getItem("usdbee_keybindings")!).forward).toBe("x");
+  });
+});
+
+describe("SettingsTab speed sliders", () => {
+  it("resets each speed slider to 1.0 and saves control preferences", async () => {
+    const save = vi.fn();
+    mountTab(false, { moveSpeedFactor: 2.5, rotSpeedFactor: 3, saveControlPreferences: save });
+    await tick();
+
+    const sliders = [...document.querySelectorAll<HTMLInputElement>(".settings-panel input[type='range']")];
+    expect(sliders).toHaveLength(2);
+    expect(sliders[0]!.value).toBe("2.5");
+    const resets = [...document.querySelectorAll<HTMLButtonElement>(".slider-reset")];
+    expect(resets).toHaveLength(2);
+    for (const reset of resets) {
+      expect(reset.title).toBe("Reset to defaults");
+    }
+
+    resets[0]!.click();
+    await tick();
+    expect(sliders[0]!.value).toBe("1");
+    expect(document.body.textContent).toContain("Movement Speed: x1.0");
+    expect(save).toHaveBeenCalledTimes(1);
+
+    resets[1]!.click();
+    await tick();
+    expect(sliders[1]!.value).toBe("1");
+    expect(document.body.textContent).toContain("Rotation Speed: x1.0");
+    expect(save).toHaveBeenCalledTimes(2);
   });
 });

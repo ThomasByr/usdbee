@@ -297,7 +297,7 @@ describe("RenderingTab material settings", () => {
     const group = groupNamed("Lighting & Exposure");
     const sliders = [...group.querySelectorAll("input[type='range']")] as HTMLInputElement[];
     const slider = sliders.find((input) =>
-      input.closest("label")?.textContent?.includes("Shadow Bias Scale"),
+      input.closest(".slider-field")?.textContent?.includes("Shadow Bias Scale"),
     );
     expect(slider).toBeDefined();
     expect(slider!.min).toBe("0.1");
@@ -523,5 +523,69 @@ describe("RenderingTab compatibility group", () => {
     const chip = compatRestartChip()!;
     expect(chip.textContent!.trim()).toBe("Restart usdbee to apply: Auto (detect)");
     expect(chip.tagName).toBe("P");
+  });
+});
+
+function rangeSliders(): HTMLInputElement[] {
+  return [...document.querySelectorAll<HTMLInputElement>(".settings-panel input[type='range']")];
+}
+
+describe("RenderingTab slider resets", () => {
+  it("gives every range slider a reset button with the tooltip", () => {
+    render({});
+    const sliders = rangeSliders();
+    expect(sliders).toHaveLength(15);
+    for (const slider of sliders) {
+      const field = slider.closest(".slider-field");
+      expect(field).not.toBeNull();
+      const reset = field!.querySelector<HTMLButtonElement>(".slider-reset");
+      expect(reset).not.toBeNull();
+      expect(reset!.title).toBe("Reset to defaults");
+      expect(reset!.querySelector("svg")).not.toBeNull();
+    }
+  });
+
+  it("resets a persisted slider to its default and saves preferences", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save, transmissionQuality: 0.5 });
+    const group = materialGroup();
+    const slider = group.querySelector<HTMLInputElement>("input[type='range']")!;
+    expect(slider.value).toBe("0.5");
+
+    group.querySelector<HTMLButtonElement>(".slider-reset")!.click();
+    await tick();
+
+    expect(slider.value).toBe("1");
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("Transmission Quality: 100%");
+  });
+
+  it("resets a non-persisted slider without saving preferences", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save, toneExposure: 2.5 });
+    const group = groupNamed("Lighting & Exposure");
+    const slider = group.querySelector<HTMLInputElement>("input[type='range']")!;
+
+    group.querySelector<HTMLButtonElement>(".slider-reset")!.click();
+    await tick();
+
+    expect(slider.value).toBe("0.4");
+    expect(save).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Tone Mapping Exposure: 0.4");
+  });
+
+  it("resets the log-mapped scene light scale slider to 1.00", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save, sceneLightScale: 10 });
+    const group = groupNamed("Lighting Source");
+    const slider = group.querySelector<HTMLInputElement>("input[type='range']")!;
+    expect(slider.value).toBe("1");
+
+    group.querySelector<HTMLButtonElement>(".slider-reset")!.click();
+    await tick();
+
+    expect(slider.value).toBe("0");
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain("Scene Light Scale: ×1.00");
   });
 });

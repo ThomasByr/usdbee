@@ -13,6 +13,7 @@
   } from "$lib/state/controlsState.svelte";
   import Icon from "$lib/components/icons/Icon.svelte";
   import KeyRecorder from "$lib/components/KeyRecorder.svelte";
+  import SliderField from "$lib/components/SliderField.svelte";
 
   // Display names for the binding keys; the keys themselves stay camelCase.
   const KEY_LABELS: Record<string, string> = {
@@ -120,32 +121,26 @@
         Reset controls
       </button>
     </div>
-    <label style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-      Movement Speed (x{moveSpeedFactor.toFixed(1)})
-      <input
-        type="range"
-        class="slider"
-        min="0.1"
-        max="10"
-        step="0.1"
-        bind:value={moveSpeedFactor}
-        onchange={saveControlPreferences}
-        style="width: 50%"
-      />
-    </label>
-    <label style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-      Rotation Speed (x{rotSpeedFactor.toFixed(1)})
-      <input
-        type="range"
-        class="slider"
-        min="0.1"
-        max="10"
-        step="0.1"
-        bind:value={rotSpeedFactor}
-        onchange={saveControlPreferences}
-        style="width: 50%"
-      />
-    </label>
+    <SliderField
+      caption="Movement Speed"
+      bind:value={moveSpeedFactor}
+      min={0.1}
+      max={10}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={`x${moveSpeedFactor.toFixed(1)}`}
+      oncommit={saveControlPreferences}
+    />
+    <SliderField
+      caption="Rotation Speed"
+      bind:value={rotSpeedFactor}
+      min={0.1}
+      max={10}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={`x${rotSpeedFactor.toFixed(1)}`}
+      oncommit={saveControlPreferences}
+    />
     <label style="margin-bottom: 4px;">
       <input type="checkbox" bind:checked={invertMouseX} onchange={saveControlPreferences} /> Invert Mouse X
     </label>

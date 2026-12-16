@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import SliderField from "$lib/components/SliderField.svelte";
   import {
     compatState,
     loadCompatReport,
@@ -46,10 +47,6 @@
   // an orbit clears the pin, so the value falls back to the free camera.
   let cameraSelection = $derived<string>(activeCameraPath ?? "free");
   let cameraError = $state<string | null>(null);
-
-  // The scale spans five decades, so the slider works in log10: a linear track
-  // put the default 1.0 at 0.1% of its width.
-  let logLightScale = $derived(Math.log10(sceneLightScale));
 
   // App-level state, not a viewer setting: load it here too, so the row is
   // right when Settings is the first thing the user opens.
@@ -180,19 +177,18 @@
         <option value="raw">Raw (legacy)</option>
       </select>
     </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Scene Light Scale: ×{sceneLightScale.toFixed(2)}
-      <input
-        type="range"
-        class="slider"
-        min="-2"
-        max="3"
-        step="0.01"
-        value={logLightScale}
-        oninput={(e) => (sceneLightScale = 10 ** Number(e.currentTarget.value))}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
+    <SliderField
+      caption="Scene Light Scale"
+      bind:value={sceneLightScale}
+      min={-2}
+      max={3}
+      step={0.01}
+      defaultValue={1}
+      valueText={`×${sceneLightScale.toFixed(2)}`}
+      encode={Math.log10}
+      decode={(v) => 10 ** v}
+      oncommit={saveGraphicsPreferences}
+    />
     <p style="margin:0; font-size:11px; color:var(--text-muted);">
       The sun position and the ambient/directional sliders below apply to the studio rig only.
     </p>
@@ -200,42 +196,65 @@
 
   <div class="settings-group">
     <h3>Lighting & Exposure</h3>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Tone Mapping Exposure: {toneExposure.toFixed(1)}
-      <input type="range" class="slider" min="0" max="5" step="0.1" bind:value={toneExposure} />
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Ambient Light Intensity: {ambientIntensity.toFixed(1)}
-      <input type="range" class="slider" min="0" max="2" step="0.1" bind:value={ambientIntensity} />
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Directional Light Intensity: {dirIntensity.toFixed(1)}
-      <input type="range" class="slider" min="0" max="5" step="0.1" bind:value={dirIntensity} />
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Shadow Bias Scale: {shadowBiasScale.toFixed(1)}
-      <input
-        type="range"
-        class="slider"
-        min="0.1"
-        max="10"
-        step="0.1"
-        bind:value={shadowBiasScale}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
+    <SliderField
+      caption="Tone Mapping Exposure"
+      bind:value={toneExposure}
+      min={0}
+      max={5}
+      step={0.1}
+      defaultValue={0.4}
+      valueText={toneExposure.toFixed(1)}
+    />
+    <SliderField
+      caption="Ambient Light Intensity"
+      bind:value={ambientIntensity}
+      min={0}
+      max={2}
+      step={0.1}
+      defaultValue={0.4}
+      valueText={ambientIntensity.toFixed(1)}
+    />
+    <SliderField
+      caption="Directional Light Intensity"
+      bind:value={dirIntensity}
+      min={0}
+      max={5}
+      step={0.1}
+      defaultValue={2.0}
+      valueText={dirIntensity.toFixed(1)}
+    />
+    <SliderField
+      caption="Shadow Bias Scale"
+      bind:value={shadowBiasScale}
+      min={0.1}
+      max={10}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={shadowBiasScale.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
+    />
   </div>
 
   <div class="settings-group">
     <h3>Sun Positioning</h3>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Azimuth (Rotation): {Math.round(lightAzimuth)}°
-      <input type="range" class="slider" min="-180" max="180" step="1" bind:value={lightAzimuth} />
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Elevation (Height): {Math.round(lightElevation)}°
-      <input type="range" class="slider" min="0" max="90" step="1" bind:value={lightElevation} />
-    </label>
+    <SliderField
+      caption="Azimuth (Rotation)"
+      bind:value={lightAzimuth}
+      min={-180}
+      max={180}
+      step={1}
+      defaultValue={45}
+      valueText={`${Math.round(lightAzimuth)}°`}
+    />
+    <SliderField
+      caption="Elevation (Height)"
+      bind:value={lightElevation}
+      min={0}
+      max={90}
+      step={1}
+      defaultValue={45}
+      valueText={`${Math.round(lightElevation)}°`}
+    />
   </div>
 
   <div class="settings-group">
@@ -267,18 +286,16 @@
 
   <div class="settings-group">
     <h3>Quality & Textures</h3>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Render Resolution Scale: {Math.round(renderScale * 100)}%
-      <input
-        type="range"
-        class="slider"
-        min="0.1"
-        max="2.0"
-        step="0.1"
-        bind:value={renderScale}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
+    <SliderField
+      caption="Render Resolution Scale"
+      bind:value={renderScale}
+      min={0.1}
+      max={2.0}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={`${Math.round(renderScale * 100)}%`}
+      oncommit={saveGraphicsPreferences}
+    />
     <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Anisotropic Filtering: {anisotropy}x
       <select bind:value={anisotropy} onchange={saveGraphicsPreferences} class="dropdown">
@@ -298,18 +315,16 @@
         <option value="Linear">Linear (Raw)</option>
       </select>
     </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Global Environment Reflection Intensity: {envMapIntensity.toFixed(1)}
-      <input
-        type="range"
-        class="slider"
-        min="0.0"
-        max="3.0"
-        step="0.1"
-        bind:value={envMapIntensity}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
+    <SliderField
+      caption="Global Environment Reflection Intensity"
+      bind:value={envMapIntensity}
+      min={0.0}
+      max={3.0}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={envMapIntensity.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
+    />
     <label style="display:flex; align-items:center; gap:8px;">
       <input type="checkbox" bind:checked={udimMipmaps} onchange={saveGraphicsPreferences} /> UDIM Atlas Mipmaps
       (Experimental)
@@ -325,82 +340,70 @@
         <option value="opaque">Opaque</option>
       </select>
     </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Transmission Quality: {Math.round(transmissionQuality * 100)}%
-      <input
-        type="range"
-        class="slider"
-        min="0.25"
-        max="1"
-        step="0.05"
-        bind:value={transmissionQuality}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Normal Map Strength: {normalMapStrength.toFixed(1)}
-      <input
-        type="range"
-        class="slider"
-        min="0"
-        max="2"
-        step="0.1"
-        bind:value={normalMapStrength}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
+    <SliderField
+      caption="Transmission Quality"
+      bind:value={transmissionQuality}
+      min={0.25}
+      max={1}
+      step={0.05}
+      defaultValue={1.0}
+      valueText={`${Math.round(transmissionQuality * 100)}%`}
+      oncommit={saveGraphicsPreferences}
+    />
+    <SliderField
+      caption="Normal Map Strength"
+      bind:value={normalMapStrength}
+      min={0}
+      max={2}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={normalMapStrength.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
+    />
     <label style="display:flex; align-items:center; gap:8px;">
       <input type="checkbox" bind:checked={normalMapFlipGreen} onchange={saveGraphicsPreferences} /> Flip Normal
       Map Green (DirectX)
     </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Clearcoat Scale: {clearcoatScale.toFixed(1)}
-      <input
-        type="range"
-        class="slider"
-        min="0"
-        max="2"
-        step="0.1"
-        bind:value={clearcoatScale}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Clearcoat Roughness Scale: {clearcoatRoughnessScale.toFixed(1)}
-      <input
-        type="range"
-        class="slider"
-        min="0"
-        max="2"
-        step="0.1"
-        bind:value={clearcoatRoughnessScale}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Roughness Scale: {roughnessScale.toFixed(1)}
-      <input
-        type="range"
-        class="slider"
-        min="0"
-        max="2"
-        step="0.1"
-        bind:value={roughnessScale}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
-      Metalness Scale: {metalnessScale.toFixed(1)}
-      <input
-        type="range"
-        class="slider"
-        min="0"
-        max="2"
-        step="0.1"
-        bind:value={metalnessScale}
-        onchange={saveGraphicsPreferences}
-      />
-    </label>
+    <SliderField
+      caption="Clearcoat Scale"
+      bind:value={clearcoatScale}
+      min={0}
+      max={2}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={clearcoatScale.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
+    />
+    <SliderField
+      caption="Clearcoat Roughness Scale"
+      bind:value={clearcoatRoughnessScale}
+      min={0}
+      max={2}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={clearcoatRoughnessScale.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
+    />
+    <SliderField
+      caption="Roughness Scale"
+      bind:value={roughnessScale}
+      min={0}
+      max={2}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={roughnessScale.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
+    />
+    <SliderField
+      caption="Metalness Scale"
+      bind:value={metalnessScale}
+      min={0}
+      max={2}
+      step={0.1}
+      defaultValue={1.0}
+      valueText={metalnessScale.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
+    />
   </div>
 
   <div class="settings-group" id="compat-group">
