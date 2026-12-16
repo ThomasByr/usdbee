@@ -22,6 +22,9 @@ vi.mock("$lib/stage/stageState.svelte", () => {
     selectPrim: vi.fn(async () => true),
     deselectPrim: vi.fn(),
     setAttributeValues: vi.fn(async () => null),
+    variantInventory: [] as { path: string; sets: unknown[] }[],
+    refreshVariantInventory: vi.fn(async () => {}),
+    setVariantSelectionAt: vi.fn(async () => null as string | null),
   };
   return { stageState };
 });
@@ -72,6 +75,9 @@ const stage = stageState as unknown as {
   selectPrim: ReturnType<typeof vi.fn>;
   deselectPrim: ReturnType<typeof vi.fn>;
   setAttributeValues: ReturnType<typeof vi.fn>;
+  variantInventory: { path: string; sets: unknown[] }[];
+  refreshVariantInventory: ReturnType<typeof vi.fn>;
+  setVariantSelectionAt: ReturnType<typeof vi.fn>;
 };
 const tabs = tabsState as unknown as {
   openTab: ReturnType<typeof vi.fn>;
@@ -182,6 +188,11 @@ beforeEach(() => {
   stage.refreshAfterEdit.mockReset();
   stage.refreshAfterEdit.mockResolvedValue(undefined);
   stage.setAttributeValues.mockReset();
+  stage.variantInventory = [];
+  stage.refreshVariantInventory.mockReset();
+  stage.refreshVariantInventory.mockResolvedValue(undefined);
+  stage.setVariantSelectionAt.mockReset();
+  stage.setVariantSelectionAt.mockResolvedValue(null);
   tabs.openTab.mockReset();
   tabs.closeConfirmed.mockReset();
   state.time = 5;
@@ -557,6 +568,27 @@ describe("transform_object", () => {
     await expect(
       call(viewer(), "transform_object", { path: "/World/Gone", position: [1, 0, 0] }),
     ).rejects.toThrow("no prim at /World/Gone");
+  });
+});
+
+describe("variants", () => {
+  it("routes set_variant through the shared dispatch", async () => {
+    const reply = await handleMessage(
+      viewer(),
+      JSON.stringify({
+        id: 6,
+        cmd: "set_variant",
+        args: { path: "/World/Chair", variant_set: "look", selection: "metal" },
+      }),
+    );
+
+    expect(JSON.parse(reply!)).toEqual({
+      id: 6,
+      ok: true,
+      result: { path: "/World/Chair", variant_set: "look", selection: "metal" },
+    });
+    expect(stage.setVariantSelectionAt).toHaveBeenCalledWith("/World/Chair", "look", "metal");
+    expect(stage.refreshVariantInventory).toHaveBeenCalled();
   });
 });
 

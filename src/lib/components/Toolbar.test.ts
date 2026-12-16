@@ -49,6 +49,7 @@ import Toolbar from "./Toolbar.svelte";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
 import { tabsState } from "$lib/state/tabsState.svelte";
 import { editState } from "$lib/state/editState.svelte";
+import { variantModalState } from "$lib/state/variantModalState.svelte";
 
 const viewer = {
   fov: 75,
@@ -99,6 +100,7 @@ beforeEach(() => {
   editState.canUndo = false;
   editState.canRedo = false;
   setInventory([]);
+  variantModalState.open = false;
   stageMocks.hasOverrides = false;
   stageMocks.setVariantSelectionAt.mockClear();
   Object.assign(viewer, {
@@ -114,6 +116,7 @@ beforeEach(() => {
 afterEach(() => {
   if (instance !== null) unmount(instance);
   instance = null;
+  variantModalState.open = false;
   document.body.innerHTML = "";
 });
 
@@ -575,6 +578,23 @@ describe("Toolbar variant button", () => {
 
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("opens the modal when the shared variant modal state opens", async () => {
+    setInventory(structuredClone(inventory));
+    render();
+    await tick();
+
+    variantModalState.open = true;
+    flushSync();
+    await tick();
+
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(
+      document
+        .querySelector<HTMLButtonElement>('button[aria-label="Variants"]')!
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
   });
 
   it("does not render the modal when disabled", async () => {

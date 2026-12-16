@@ -1,6 +1,7 @@
 <script lang="ts">
   import { editState } from "$lib/state/editState.svelte";
   import { tabsState } from "$lib/state/tabsState.svelte";
+  import { variantModalState } from "$lib/state/variantModalState.svelte";
   import type { RendererKit } from "$lib/three/RendererKit.svelte";
   import type { GizmoMode } from "$lib/render/xformOps";
   import { formatCompactCount } from "$lib/compactCount";
@@ -27,11 +28,10 @@
   } = $props();
 
   let showFovSlider = $state<boolean>(false);
-  let showVariants = $state<boolean>(false);
   let gizmoSegments = $state<HTMLDivElement | null>(null);
 
   $effect(() => {
-    if (disabled || stageState.variantInventory.length === 0) showVariants = false;
+    if (disabled || stageState.variantInventory.length === 0) variantModalState.open = false;
   });
 
   const gizmoModes: { mode: GizmoMode; label: string; title: string; icon: IconName }[] = [
@@ -209,8 +209,8 @@
       title="Variants"
       aria-label="Variants"
       aria-haspopup="dialog"
-      aria-expanded={showVariants}
-      onclick={() => (showVariants = !showVariants)}
+      aria-expanded={variantModalState.open}
+      onclick={() => (variantModalState.open = !variantModalState.open)}
     >
       <Icon name="layers" size={16} />
       {#if stageState.hasVariantOverrides()}
@@ -237,8 +237,8 @@
   </div>
 </div>
 
-{#if showVariants && !disabled && stageState.variantInventory.length > 0}
-  <VariantModal onClose={() => (showVariants = false)} />
+{#if variantModalState.open && !disabled && stageState.variantInventory.length > 0}
+  <VariantModal onClose={() => (variantModalState.open = false)} />
 {/if}
 
 <style>

@@ -81,6 +81,34 @@ export const COMMANDS = [
       { key: "scale", type: "vec3", optional: true, describe: "local scale [x,y,z]" },
     ],
   },
+  {
+    name: "open_variants",
+    description: "Open the Variants modal for the active stage's variant sets.",
+    args: [],
+  },
+  {
+    name: "list_variants",
+    description: "List variant sets and options for every composed prim on the active stage.",
+    args: [],
+  },
+  {
+    name: "set_variant",
+    description: "Author or clear a variant-set selection on a prim through the stage's edit path.",
+    args: [
+      {
+        key: "path",
+        type: "string",
+        autocomplete: "prim_path",
+        describe: "prim path owning the variant set, e.g. /World/Chair",
+      },
+      { key: "variant_set", type: "string", describe: "variant set name" },
+      {
+        key: "selection",
+        type: "string",
+        describe: "option name to select; empty string clears to (none)",
+      },
+    ],
+  },
   { name: "play", description: "Start timeline playback.", args: [] },
   { name: "pause", description: "Pause timeline playback.", args: [] },
   {

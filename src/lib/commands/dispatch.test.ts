@@ -20,6 +20,9 @@ vi.mock("$lib/stage/stageState.svelte", () => {
     refreshAfterEdit: vi.fn(async () => {}),
     selectPrim: vi.fn(async () => true),
     deselectPrim: vi.fn(),
+    variantInventory: [] as { path: string; sets: unknown[] }[],
+    refreshVariantInventory: vi.fn(async () => {}),
+    setVariantSelectionAt: vi.fn(async () => null as string | null),
   };
   return { stageState };
 });
@@ -60,11 +63,15 @@ import { tabsState } from "$lib/state/tabsState.svelte";
 import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
 import { showCameraNotice } from "$lib/state/cameraNotice.svelte";
 import { dispatchCommand, fetchManifest, type BridgeViewer } from "./dispatch";
-import type { CameraInfo } from "$lib/stage/types";
+import { variantModalState } from "$lib/state/variantModalState.svelte";
+import type { CameraInfo, PrimVariantSets } from "$lib/stage/types";
 
 const stage = stageState as unknown as {
   activeStageId: number;
   stageInfo: { up_axis: string } | null;
+  variantInventory: PrimVariantSets[];
+  refreshVariantInventory: ReturnType<typeof vi.fn>;
+  setVariantSelectionAt: ReturnType<typeof vi.fn>;
 };
 const tabs = tabsState as unknown as {
   closeTab: ReturnType<typeof vi.fn>;
@@ -100,6 +107,10 @@ beforeEach(() => {
   tabs.closeConfirmed.mockReset();
   orchestrator.modalError = null;
   notice.mockReset();
+  stage.variantInventory = [];
+  stage.refreshVariantInventory.mockReset().mockResolvedValue(undefined);
+  stage.setVariantSelectionAt.mockReset().mockResolvedValue(null);
+  variantModalState.open = false;
 });
 
 afterEach(() => {
@@ -131,13 +142,17 @@ describe("without a viewport", () => {
 });
 
 describe("without a stage", () => {
-  it.each(["inspect_scene", "search_objects", "transform_object"])(
-    "rejects %s with the stage message",
-    async (cmd) => {
-      stage.activeStageId = 0;
-      await expect(dispatchCommand(viewer(), cmd, {})).rejects.toThrow("no stage loaded");
-    },
-  );
+  it.each([
+    "inspect_scene",
+    "search_objects",
+    "transform_object",
+    "open_variants",
+    "list_variants",
+    "set_variant",
+  ])("rejects %s with the stage message", async (cmd) => {
+    stage.activeStageId = 0;
+    await expect(dispatchCommand(viewer(), cmd, {})).rejects.toThrow("no stage loaded");
+  });
 
   it("checks the viewport before the stage", async () => {
     stage.activeStageId = 0;
@@ -553,6 +568,88 @@ describe("frame stepping", () => {
     await expect(dispatchCommand(viewer(), "step_frame", { frames: 2.5 })).rejects.toThrow(
       "step_frame needs whole frames",
     );
+  });
+});
+
+describe("variants", () => {
+  const inventory: PrimVariantSets[] = [
+    {
+      path: "/World/Chair",
+      sets: [{ name: "look", authored_selection: "wood", options: ["wood", "metal"] }],
+    },
+  ];
+
+  it("refreshes and returns the stage's variant inventory", async () => {
+    stage.refreshVariantInventory.mockImplementation(async () => {
+      stage.variantInventory = inventory;
+    });
+
+    expect(await dispatchCommand(viewer(), "list_variants", {})).toEqual({ variants: inventory });
+    expect(stage.refreshVariantInventory).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the variant modal when the stage has variant sets", async () => {
+    stage.variantInventory = inventory;
+
+    expect(await dispatchCommand(viewer(), "open_variants", {})).toEqual({ opened: true });
+    expect(stage.refreshVariantInventory).toHaveBeenCalledTimes(1);
+    expect(variantModalState.open).toBe(true);
+  });
+
+  it("rejects open_variants readably when the stage has no variant sets", async () => {
+    stage.variantInventory = [];
+
+    await expect(dispatchCommand(viewer(), "open_variants", {})).rejects.toThrow(
+      "no variant sets on the active stage",
+    );
+    expect(variantModalState.open).toBe(false);
+  });
+
+  it("authors a selection with exact args, refreshes and returns the result", async () => {
+    const result = await dispatchCommand(viewer(), "set_variant", {
+      path: "/World/Chair",
+      variant_set: "look",
+      selection: "metal",
+    });
+
+    expect(stage.setVariantSelectionAt).toHaveBeenCalledWith("/World/Chair", "look", "metal");
+    expect(stage.refreshVariantInventory).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ path: "/World/Chair", variant_set: "look", selection: "metal" });
+  });
+
+  it("maps an empty selection to null to clear the set", async () => {
+    const result = await dispatchCommand(viewer(), "set_variant", {
+      path: "/World/Chair",
+      variant_set: "look",
+      selection: "",
+    });
+
+    expect(stage.setVariantSelectionAt).toHaveBeenCalledWith("/World/Chair", "look", null);
+    expect(stage.refreshVariantInventory).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ path: "/World/Chair", variant_set: "look", selection: null });
+  });
+
+  it("throws the backend error without refreshing", async () => {
+    stage.setVariantSelectionAt.mockResolvedValue("no variant set look at /World/Chair");
+
+    await expect(
+      dispatchCommand(viewer(), "set_variant", {
+        path: "/World/Chair",
+        variant_set: "look",
+        selection: "metal",
+      }),
+    ).rejects.toThrow("no variant set look");
+    expect(stage.refreshVariantInventory).not.toHaveBeenCalled();
+  });
+
+  it("requires a path and a variant_set", async () => {
+    await expect(
+      dispatchCommand(viewer(), "set_variant", { variant_set: "look", selection: "metal" }),
+    ).rejects.toThrow("path");
+    await expect(
+      dispatchCommand(viewer(), "set_variant", { path: "/World/Chair", selection: "metal" }),
+    ).rejects.toThrow("variant_set");
+    expect(stage.setVariantSelectionAt).not.toHaveBeenCalled();
   });
 });
 

@@ -41,7 +41,7 @@ describe("command registry", () => {
     }
   });
 
-  it("exposes the 19 bridge commands the MCP server registers", () => {
+  it("exposes the 22 bridge commands the MCP server registers", () => {
     const bridge = COMMANDS.filter((command) => command.mcp !== false);
     expect(bridge.map((command) => command.name)).toEqual([
       "status",
@@ -51,6 +51,9 @@ describe("command registry", () => {
       "search_objects",
       "select_node",
       "transform_object",
+      "open_variants",
+      "list_variants",
+      "set_variant",
       "play",
       "pause",
       "set_time",
@@ -64,6 +67,22 @@ describe("command registry", () => {
       "close_app",
       "release_camera",
     ]);
+  });
+
+  it("declares the variant commands and their args", () => {
+    const byName = Object.fromEntries(COMMANDS.map((command) => [command.name, command]));
+    expect(byName.open_variants.description).toContain("Variants modal");
+    expect(byName.open_variants.args).toEqual([]);
+    expect(byName.list_variants.description).toContain("variant sets");
+    expect(byName.list_variants.args).toEqual([]);
+    expect(byName.set_variant.args.map((arg) => arg.key)).toEqual(["path", "variant_set", "selection"]);
+    expect(byName.set_variant.args[0]).toMatchObject({ type: "string", autocomplete: "prim_path" });
+    expect(byName.set_variant.args[1]).toMatchObject({ type: "string" });
+    expect(byName.set_variant.args[2]).toMatchObject({ type: "string" });
+    expect(byName.set_variant.args[2].describe).toContain("empty string");
+    for (const name of ["open_variants", "list_variants", "set_variant"]) {
+      expect(byName[name].mcp).not.toBe(false);
+    }
   });
 
   it("carries the palette-only frame stepping commands", () => {

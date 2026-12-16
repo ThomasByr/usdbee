@@ -11,6 +11,7 @@ import { stageState } from "$lib/stage/stageState.svelte";
 import { renderState, stepFrameTime } from "$lib/render/renderState.svelte";
 import { tabsState } from "$lib/state/tabsState.svelte";
 import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
+import { variantModalState } from "$lib/state/variantModalState.svelte";
 import { authorLocalTransform } from "$lib/render/gizmoCommit.svelte";
 import { bindSelectionBox } from "$lib/render/sceneIntegration";
 import * as frameDiag from "$lib/perf/frameDiag";
@@ -68,7 +69,14 @@ const NEEDS_VIEWER = new Set([
   "cycle_camera",
   "box_report",
 ]);
-const NEEDS_STAGE = new Set(["inspect_scene", "search_objects", "transform_object"]);
+const NEEDS_STAGE = new Set([
+  "inspect_scene",
+  "search_objects",
+  "transform_object",
+  "open_variants",
+  "list_variants",
+  "set_variant",
+]);
 
 export function numberArg(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -514,6 +522,30 @@ export async function dispatchCommand(
     }
     case "transform_object":
       return transformObject(args);
+    case "open_variants": {
+      await stageState.refreshVariantInventory();
+      if (stageState.variantInventory.length === 0) {
+        throw new Error("no variant sets on the active stage");
+      }
+      variantModalState.open = true;
+      return { opened: true };
+    }
+    case "list_variants": {
+      await stageState.refreshVariantInventory();
+      return { variants: stageState.variantInventory };
+    }
+    case "set_variant": {
+      const path = typeof args.path === "string" ? args.path : "";
+      const variantSet = typeof args.variant_set === "string" ? args.variant_set : "";
+      if (!path) throw new Error("set_variant needs a path");
+      if (!variantSet) throw new Error("set_variant needs a variant_set");
+      const selection = typeof args.selection === "string" ? args.selection : "";
+      const next = selection === "" ? null : selection;
+      const error = await stageState.setVariantSelectionAt(path, variantSet, next);
+      if (error) throw new Error(error);
+      await stageState.refreshVariantInventory();
+      return { path, variant_set: variantSet, selection: next };
+    }
     case "play":
       view.isPlayingAnim = true;
       return { ok: true };

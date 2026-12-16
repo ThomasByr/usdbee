@@ -280,6 +280,17 @@ describe("execution results", () => {
     expect(paletteState.result).toEqual({ ok: true, payload: { stage_loaded: true } });
   });
 
+  it("keeps the palette open with list_variants results", async () => {
+    run.mockResolvedValue({ variants: [] });
+    paletteState.openPalette();
+    paletteState.startContext(command("list_variants"));
+
+    await paletteState.submit();
+
+    expect(paletteState.open).toBe(true);
+    expect(paletteState.result).toEqual({ ok: true, payload: { variants: [] } });
+  });
+
   it("closes the palette before a load finishes, without awaiting it", async () => {
     run.mockReturnValue(new Promise(() => {}));
     paletteState.openPalette();
