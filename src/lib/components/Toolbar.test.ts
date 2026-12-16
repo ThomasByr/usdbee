@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mount, unmount, tick } from "svelte";
+import { flushSync, mount, unmount, tick } from "svelte";
+import { SvelteMap } from "svelte/reactivity";
 
 const editMocks = vi.hoisted(() => ({
   undo: vi.fn(async () => {}),
@@ -17,20 +18,32 @@ vi.mock("$lib/state/editState.svelte", () => ({
 }));
 
 const stageMocks = vi.hoisted(() => ({
-  variantInventory: [] as import("$lib/stage/types").PrimVariantSets[],
+  inventoryMap: null as {
+    set(key: string, value: import("$lib/stage/types").PrimVariantSets[]): void;
+  } | null,
   hasOverrides: false,
   setVariantSelectionAt: vi.fn(async () => null as string | null),
 }));
 
-vi.mock("$lib/stage/stageState.svelte", () => ({
-  stageState: {
-    get variantInventory() {
-      return stageMocks.variantInventory;
+vi.mock("$lib/stage/stageState.svelte", async () => {
+  const { SvelteMap } = await import("svelte/reactivity");
+  const inventoryMap = new SvelteMap<string, import("$lib/stage/types").PrimVariantSets[]>();
+  inventoryMap.set("items", []);
+  stageMocks.inventoryMap = inventoryMap;
+  return {
+    stageState: {
+      get variantInventory() {
+        return inventoryMap.get("items") ?? [];
+      },
+      hasVariantOverrides: () => stageMocks.hasOverrides,
+      setVariantSelectionAt: stageMocks.setVariantSelectionAt,
     },
-    hasVariantOverrides: () => stageMocks.hasOverrides,
-    setVariantSelectionAt: stageMocks.setVariantSelectionAt,
-  },
-}));
+  };
+});
+
+function setInventory(items: import("$lib/stage/types").PrimVariantSets[]) {
+  stageMocks.inventoryMap!.set("items", items);
+}
 
 import Toolbar from "./Toolbar.svelte";
 import type { RendererKit } from "$lib/three/RendererKit.svelte";
@@ -53,16 +66,24 @@ type ToolbarProps = {
   disabled?: boolean;
 };
 
-function render(props: Partial<ToolbarProps> = {}) {
+function render(props: Partial<ToolbarProps> = {}, disabledMap?: SvelteMap<string, boolean>) {
+  const base = {
+    viewer,
+    gizmoMode: "translate" as const,
+    gizmoMessage: null,
+    attachable: true,
+    ...props,
+  };
   instance = mount(Toolbar, {
     target: document.body,
-    props: {
-      viewer,
-      gizmoMode: "translate",
-      gizmoMessage: null,
-      attachable: true,
-      ...props,
-    },
+    props: disabledMap
+      ? {
+          ...base,
+          get disabled() {
+            return disabledMap.get("value") ?? false;
+          },
+        }
+      : base,
   });
 }
 
@@ -77,7 +98,7 @@ beforeEach(() => {
   editMocks.redo.mockClear();
   editState.canUndo = false;
   editState.canRedo = false;
-  stageMocks.variantInventory = [];
+  setInventory([]);
   stageMocks.hasOverrides = false;
   stageMocks.setVariantSelectionAt.mockClear();
   Object.assign(viewer, {
@@ -128,6 +149,8 @@ describe("Toolbar undo and redo", () => {
     expect(undo.textContent?.trim()).toBe("");
     expect(undo.querySelector("svg")).not.toBeNull();
     expect(undo.disabled).toBe(true);
+    expect(undo.classList.contains("icon-btn")).toBe(false);
+    expect(undo.classList.contains("bar-icon-btn")).toBe(true);
 
     const redo = document.querySelector<HTMLButtonElement>('button[aria-label="Redo"]')!;
     expect(redo).not.toBeNull();
@@ -211,6 +234,7 @@ describe("Toolbar camera tile", () => {
     const dropdown = document.querySelector<HTMLDivElement>(".slider-dropdown");
     expect(dropdown).not.toBeNull();
     const slider = dropdown!.querySelector<HTMLInputElement>('input[type="range"]')!;
+    expect(slider.getAttribute("aria-label")).toBe("Field of View");
     expect(slider.min).toBe("10");
     expect(slider.max).toBe("120");
     expect(slider.value).toBe("75");
@@ -356,6 +380,25 @@ describe("Toolbar gizmo tile", () => {
     expect(document.activeElement).toBe(rotate);
   });
 
+  it("moves selection and focus with Home and End keys", async () => {
+    render({ gizmoMode: "translate" });
+    await tick();
+
+    const move = radio("Move");
+    const scale = radio("Scale");
+
+    move.focus();
+    move.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await tick();
+    expect(scale.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(scale);
+
+    scale.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await tick();
+    expect(move.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(move);
+  });
+
   it("selects the focused segment with Enter and Space", async () => {
     render({ gizmoMode: "translate" });
     await tick();
@@ -451,7 +494,7 @@ describe("Toolbar variant button", () => {
   });
 
   it("renders an icon-only button without a state mark at baseline", async () => {
-    stageMocks.variantInventory = structuredClone(inventory);
+    setInventory(structuredClone(inventory));
     render();
     await tick();
 
@@ -466,7 +509,7 @@ describe("Toolbar variant button", () => {
   });
 
   it("shows a state mark when variant overrides exist", async () => {
-    stageMocks.variantInventory = structuredClone(inventory);
+    setInventory(structuredClone(inventory));
     stageMocks.hasOverrides = true;
     render();
     await tick();
@@ -476,7 +519,7 @@ describe("Toolbar variant button", () => {
   });
 
   it("opens the variant modal with the inventory and closes it again", async () => {
-    stageMocks.variantInventory = structuredClone(inventory);
+    setInventory(structuredClone(inventory));
     render();
     await tick();
 
@@ -496,6 +539,50 @@ describe("Toolbar variant button", () => {
 
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("closes the variant modal when the stage inventory empties", async () => {
+    setInventory(structuredClone(inventory));
+    render();
+    await tick();
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Variants"]')!.click();
+    await tick();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    setInventory([]);
+    flushSync();
+    await tick();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('button[aria-label="Variants"]')).toBeNull();
+  });
+
+  it("closes and hides the variant modal when the toolbar becomes disabled", async () => {
+    const disabledMap = new SvelteMap<string, boolean>([["value", false]]);
+    setInventory(structuredClone(inventory));
+    render({}, disabledMap);
+    await tick();
+
+    const button = document.querySelector<HTMLButtonElement>('button[aria-label="Variants"]')!;
+    button.click();
+    await tick();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    disabledMap.set("value", true);
+    flushSync();
+    await tick();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("does not render the modal when disabled", async () => {
+    setInventory(structuredClone(inventory));
+    render({ disabled: true });
+    await tick();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 });
 

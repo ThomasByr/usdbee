@@ -127,6 +127,102 @@ describe("VariantModal rendering", () => {
   });
 });
 
+describe("VariantModal keyboard navigation", () => {
+  it("uses roving tabindex within each radiogroup", async () => {
+    open();
+    await tick();
+
+    const wood = option("/World/Chair", "look", "wood");
+    expect(wood.tabIndex).toBe(0);
+    for (const label of ["(none)", "metal", "fabric"]) {
+      expect(option("/World/Chair", "look", label).tabIndex).toBe(-1);
+    }
+
+    expect(option("/World/Table", "material", "(none)").tabIndex).toBe(0);
+    expect(option("/World/Table", "material", "oak").tabIndex).toBe(-1);
+  });
+
+  it("falls back to the first option when the selection is not listed", async () => {
+    mocks.variantInventory = [
+      {
+        path: "/World/Lamp",
+        sets: [{ name: "shade", authored_selection: "missing", options: ["cream", "dark"] }],
+      },
+    ];
+    open();
+    await tick();
+
+    expect(option("/World/Lamp", "shade", "(none)").tabIndex).toBe(0);
+    expect(option("/World/Lamp", "shade", "cream").tabIndex).toBe(-1);
+  });
+
+  it("moves focus and selects with arrow keys, Home and End", async () => {
+    open();
+    await tick();
+
+    const wood = option("/World/Chair", "look", "wood");
+    const metal = option("/World/Chair", "look", "metal");
+    const fabric = option("/World/Chair", "look", "fabric");
+    const none = option("/World/Chair", "look", "(none)");
+
+    wood.focus();
+    wood.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(metal);
+    expect(mocks.setVariantSelectionAt).toHaveBeenLastCalledWith("/World/Chair", "look", "metal");
+
+    metal.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(fabric);
+    expect(mocks.setVariantSelectionAt).toHaveBeenLastCalledWith("/World/Chair", "look", "fabric");
+
+    fabric.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(none);
+    expect(mocks.setVariantSelectionAt).toHaveBeenLastCalledWith("/World/Chair", "look", null);
+
+    none.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(fabric);
+
+    fabric.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(none);
+
+    none.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(fabric);
+
+    fabric.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    await settle();
+    expect(document.activeElement).toBe(metal);
+  });
+
+  it("ignores navigation while the set is pending and disabled", async () => {
+    let resolve!: (value: string | null) => void;
+    mocks.setVariantSelectionAt.mockImplementation(
+      () =>
+        new Promise<string | null>((r) => {
+          resolve = r;
+        }),
+    );
+    open();
+    await tick();
+
+    const wood = option("/World/Chair", "look", "wood");
+    wood.click();
+    await tick();
+
+    wood.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await tick();
+    expect(mocks.setVariantSelectionAt).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(option("/World/Chair", "look", "metal"));
+
+    resolve(null);
+    await settle();
+  });
+});
+
 describe("VariantModal selection", () => {
   it("calls setVariantSelectionAt with exact path, set and option", async () => {
     open();

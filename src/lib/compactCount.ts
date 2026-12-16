@@ -1,6 +1,7 @@
 const UNITS = ["", "K", "M", "B", "T"] as const;
 
 export function formatCompactCount(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0";
   if (n < 1000) return String(n);
   let scaled = n;
   let unit = 0;

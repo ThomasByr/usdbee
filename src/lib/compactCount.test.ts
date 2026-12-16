@@ -29,4 +29,12 @@ describe("formatCompactCount", () => {
   it("caps at T for extreme counts", () => {
     expect(formatCompactCount(1_000_000_000_000_000)).toBe("1000T");
   });
+
+  it("returns 0 for negative and non-finite counts", () => {
+    expect(formatCompactCount(-1)).toBe("0");
+    expect(formatCompactCount(-1000)).toBe("0");
+    expect(formatCompactCount(Number.NaN)).toBe("0");
+    expect(formatCompactCount(Number.POSITIVE_INFINITY)).toBe("0");
+    expect(formatCompactCount(Number.NEGATIVE_INFINITY)).toBe("0");
+  });
 });

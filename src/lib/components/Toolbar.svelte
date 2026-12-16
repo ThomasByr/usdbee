@@ -30,6 +30,10 @@
   let showVariants = $state<boolean>(false);
   let gizmoSegments = $state<HTMLDivElement | null>(null);
 
+  $effect(() => {
+    if (disabled || stageState.variantInventory.length === 0) showVariants = false;
+  });
+
   const gizmoModes: { mode: GizmoMode; label: string; title: string; icon: IconName }[] = [
     {
       mode: "translate",
@@ -84,7 +88,7 @@
 
 <div class="top-toolbar" class:disabled inert={disabled}>
   <button
-    class="tool-btn icon-btn"
+    class="tool-btn bar-icon-btn"
     disabled={!editState.canUndo}
     onclick={() => void editState.undo()}
     title="Undo (Ctrl+Z)"
@@ -93,7 +97,7 @@
     <Icon name="undo" size={14} />
   </button>
   <button
-    class="tool-btn icon-btn"
+    class="tool-btn bar-icon-btn"
     disabled={!editState.canRedo}
     onclick={() => void editState.redo()}
     title="Redo (Ctrl+Y or Ctrl+Shift+Z)"
@@ -133,6 +137,7 @@
           <input
             type="range"
             class="slider"
+            aria-label="Field of View"
             min="10"
             max="120"
             step="1"
@@ -200,7 +205,7 @@
 
   {#if stageState.variantInventory.length > 0}
     <button
-      class="tool-btn icon-btn variant-btn"
+      class="tool-btn bar-icon-btn variant-btn"
       title="Variants"
       aria-label="Variants"
       aria-haspopup="dialog"
@@ -232,7 +237,7 @@
   </div>
 </div>
 
-{#if showVariants}
+{#if showVariants && !disabled && stageState.variantInventory.length > 0}
   <VariantModal onClose={() => (showVariants = false)} />
 {/if}
 
@@ -245,7 +250,8 @@
     width: max-content;
     max-width: calc(100% - 20px);
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 4px;
     background: var(--toolbar-bg);
     padding: 4px 6px;
@@ -262,7 +268,7 @@
     flex-shrink: 0;
   }
 
-  .top-toolbar .icon-btn,
+  .top-toolbar .bar-icon-btn,
   .top-toolbar .tile-btn {
     padding: 0;
     width: 24px;

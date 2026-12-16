@@ -10,8 +10,52 @@
   let pending = $state<Record<string, boolean>>({});
   let errors = $state<Record<string, string | null>>({});
 
+  type ModalOption = { value: string | null; label: string };
+
   function keyOf(path: string, setName: string): string {
     return `${path}\u0000${setName}`;
+  }
+
+  function optionsOf(set: VariantSetInfo): ModalOption[] {
+    return [{ value: null, label: "(none)" }, ...set.options.map((value) => ({ value, label: value }))];
+  }
+
+  function selectedIndex(set: VariantSetInfo): number {
+    const index = optionsOf(set).findIndex((option) => option.value === (set.authored_selection ?? null));
+    return index >= 0 ? index : 0;
+  }
+
+  function onOptionKeydown(
+    event: KeyboardEvent,
+    path: string,
+    set: VariantSetInfo,
+    index: number,
+    options: ModalOption[],
+  ) {
+    const { key } = event;
+    const forward = key === "ArrowDown" || key === "ArrowRight";
+    const backward = key === "ArrowUp" || key === "ArrowLeft";
+    if (!forward && !backward && key !== "Home" && key !== "End") return;
+    const group = (event.currentTarget as HTMLElement).closest('[role="radiogroup"]');
+    const buttons = group ? [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')] : [];
+    if (buttons.length !== options.length) return;
+    event.preventDefault();
+
+    let target: number | null = null;
+    const findEnabled = (start: number, step: number) => {
+      for (let i = 0; i < buttons.length; i++) {
+        const candidate = (((start + step * i) % buttons.length) + buttons.length) % buttons.length;
+        if (!buttons[candidate].disabled) return candidate;
+      }
+      return null;
+    };
+    if (key === "Home") target = findEnabled(0, 1);
+    else if (key === "End") target = findEnabled(buttons.length - 1, -1);
+    else target = findEnabled(index + (forward ? 1 : -1), forward ? 1 : -1);
+
+    if (target === null) return;
+    buttons[target].focus();
+    if (target !== index) void choose(path, set, options[target].value);
   }
 
   async function choose(path: string, set: VariantSetInfo, selection: string | null) {
@@ -41,37 +85,27 @@
           {#each entry.sets as set (set.name)}
             {@const key = keyOf(entry.path, set.name)}
             {@const current = set.authored_selection ?? null}
+            {@const options = optionsOf(set)}
+            {@const activeIndex = selectedIndex(set)}
             <div class="variant-modal-set">
               <span class="variant-modal-set-name">{set.name}</span>
               <div class="variant-modal-options" role="radiogroup" aria-label={`${entry.path} ${set.name}`}>
-                <button
-                  type="button"
-                  class="variant-modal-option"
-                  class:selected={current === null}
-                  role="radio"
-                  aria-checked={current === null}
-                  disabled={pending[key]}
-                  onclick={() => void choose(entry.path, set, null)}
-                >
-                  {#if current === null}
-                    <span class="variant-modal-mark" aria-hidden="true"></span>
-                  {/if}
-                  <span>(none)</span>
-                </button>
-                {#each set.options as option (option)}
+                {#each options as option, index (option.value ?? "\u0000none")}
                   <button
                     type="button"
                     class="variant-modal-option"
-                    class:selected={current === option}
+                    class:selected={current === option.value}
                     role="radio"
-                    aria-checked={current === option}
+                    aria-checked={current === option.value}
+                    tabindex={activeIndex === index ? 0 : -1}
                     disabled={pending[key]}
-                    onclick={() => void choose(entry.path, set, option)}
+                    onclick={() => void choose(entry.path, set, option.value)}
+                    onkeydown={(event) => onOptionKeydown(event, entry.path, set, index, options)}
                   >
-                    {#if current === option}
+                    {#if current === option.value}
                       <span class="variant-modal-mark" aria-hidden="true"></span>
                     {/if}
-                    <span>{option}</span>
+                    <span>{option.label}</span>
                   </button>
                 {/each}
               </div>
