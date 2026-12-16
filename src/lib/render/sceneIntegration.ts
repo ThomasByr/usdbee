@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { untrack } from "svelte";
 import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
 import { stageState } from "$lib/stage/stageState.svelte";
 import {
@@ -450,7 +451,12 @@ export function syncGraphicsSettings(viewer: RendererKit) {
   const aniso = viewerSettings.anisotropy;
   const shadowBiasScale = viewerSettings.shadowBiasScale;
   const wireframe = viewer.showWireframe;
+  const envMapIntensity = viewerSettings.envMapIntensity;
   const _groupTrigger = viewer.loadedGroup;
+
+  if (viewer.scene?.environment) {
+    viewer.scene.environmentIntensity = viewer.sceneEnvBaseIntensity * envMapIntensity;
+  }
 
   if (viewer.renderer) {
     viewer.renderer.setPixelRatio(window.devicePixelRatio * scale);
@@ -652,10 +658,13 @@ function releaseDome(viewer: RendererKit): boolean {
 // Auto uses the authored dome when present and otherwise falls back to the
 // studio baseEnvironment; an untextured dome authors its own ambient fill, so
 // it does not get the studio fallback either.
-function setSceneEnvironment(viewer: RendererKit, texture: THREE.Texture | null, intensity: number) {
+function setSceneEnvironment(viewer: RendererKit, texture: THREE.Texture | null, baseIntensity: number) {
   if (!viewer.scene) return;
+  viewer.sceneEnvBaseIntensity = baseIntensity;
   viewer.scene.environment = texture;
-  viewer.scene.environmentIntensity = intensity;
+  // syncGraphicsSettings applies envMapIntensity live; leave the read untracked
+  // so intensity moves do not rebuild the light rig through the lighting effect.
+  viewer.scene.environmentIntensity = baseIntensity * untrack(() => viewerSettings.envMapIntensity);
 }
 
 // A textured dome lights the scene as an equirect environment. The texture is

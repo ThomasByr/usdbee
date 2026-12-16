@@ -66,6 +66,7 @@ function integrateKit(): RendererKit {
     selectedNode: null,
     animationProgress: 0,
     pinnedCamera: null,
+    sceneEnvBaseIntensity: 1,
   } as unknown as RendererKit;
 }
 
@@ -1291,6 +1292,7 @@ describe("refreshSceneAfterEdit", () => {
     group.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
     kit.loadedGroup = group;
     kit.scene!.add(group);
+    kit.scene!.environment = new THREE.Texture();
     const previous = {
       mode: viewerSettings.transmissionMode,
       roughness: viewerSettings.roughnessScale,
@@ -1306,7 +1308,7 @@ describe("refreshSceneAfterEdit", () => {
       expect(material.wireframe).toBe(true);
       expect(material.transmission).toBe(0);
       expect(material.roughness).toBeCloseTo(1, 5);
-      expect(material.envMapIntensity).toBeCloseTo(0.5, 5);
+      expect(kit.scene!.environmentIntensity).toBeCloseTo(0.5, 5);
     } finally {
       viewerSettings.transmissionMode = previous.mode;
       viewerSettings.roughnessScale = previous.roughness;
@@ -1671,6 +1673,26 @@ describe("syncGraphicsSettings shadow triggers", () => {
 
     expect(consumeShadowUpdate()).toBe(false);
   });
+
+  it("scales the active environment intensity live from the stored base", () => {
+    const kit = graphicsKit();
+    kit.scene = new THREE.Scene();
+    kit.scene.environment = new THREE.Texture();
+    kit.sceneEnvBaseIntensity = 3;
+    const previous = viewerSettings.envMapIntensity;
+    try {
+      viewerSettings.envMapIntensity = 0.5;
+      syncGraphicsSettings(kit);
+      expect(kit.scene.environmentIntensity).toBeCloseTo(1.5, 10);
+
+      viewerSettings.envMapIntensity = 2;
+      syncGraphicsSettings(kit);
+      expect(kit.scene.environmentIntensity).toBeCloseTo(6, 10);
+      expect(kit.sceneEnvBaseIntensity).toBe(3);
+    } finally {
+      viewerSettings.envMapIntensity = previous;
+    }
+  });
 });
 
 // Kit the scene-light builder can drive: the integrateKit fake plus the
@@ -2011,6 +2033,35 @@ describe("syncSceneLights", () => {
     expect(kit.scene.environmentIntensity).toBeCloseTo(4 * 0.5, 10);
   });
 
+  it("multiplies a textured dome's authored intensity by envMapIntensity without clobbering the base", () => {
+    stubImageDocument();
+    const kit = lightKit();
+    const previous = viewerSettings.envMapIntensity;
+    viewerSettings.envMapIntensity = 0.5;
+    try {
+      syncSceneLights(
+        kit,
+        [stageLight({ kind: "dome", intensity: 2, exposure: 1, texture_file: "/tex/checker.png" })],
+        { ...LIGHT_SETTINGS, lightUnits: "usd", sceneLightScale: 0.5 },
+      );
+
+      expect(kit.sceneEnvBaseIntensity).toBeCloseTo(4 * 0.5, 10);
+      expect(kit.scene.environmentIntensity).toBeCloseTo(4 * 0.5 * 0.5, 10);
+
+      // A rig rebuild re-authors the base: it must stay the authored
+      // intensity, not the already-scaled effective value.
+      syncSceneLights(
+        kit,
+        [stageLight({ kind: "dome", intensity: 2, exposure: 1, texture_file: "/tex/checker.png" })],
+        { ...LIGHT_SETTINGS, lightUnits: "usd", sceneLightScale: 0.5 },
+      );
+      expect(kit.sceneEnvBaseIntensity).toBeCloseTo(4 * 0.5, 10);
+      expect(kit.scene.environmentIntensity).toBeCloseTo(4 * 0.5 * 0.5, 10);
+    } finally {
+      viewerSettings.envMapIntensity = previous;
+    }
+  });
+
   it("carries the authored color", () => {
     const kit = lightKit();
 
@@ -2155,6 +2206,22 @@ describe("syncSceneLights", () => {
     expect(kit.scene.environmentIntensity).toBe(1);
   });
 
+  it("scales the Auto fallback studio environment by envMapIntensity", () => {
+    const kit = lightKit();
+    kit.baseEnvironment = new THREE.Texture();
+    const previous = viewerSettings.envMapIntensity;
+    viewerSettings.envMapIntensity = 0.5;
+    try {
+      syncSceneLights(kit, [stageLight({ kind: "distant" })], { ...LIGHT_SETTINGS, lightingSource: "auto" });
+
+      expect(kit.scene.environment).toBe(kit.baseEnvironment);
+      expect(kit.sceneEnvBaseIntensity).toBe(1);
+      expect(kit.scene.environmentIntensity).toBeCloseTo(0.5, 10);
+    } finally {
+      viewerSettings.envMapIntensity = previous;
+    }
+  });
+
   it("leaves the environment null in explicit Scene when there is no dome", () => {
     const kit = lightKit();
     kit.baseEnvironment = new THREE.Texture();
@@ -2216,6 +2283,23 @@ describe("syncSceneLights", () => {
 
     expect(kit.scene.environment).toBe(kit.baseEnvironment);
     expect(kit.scene.environmentIntensity).toBe(1);
+  });
+
+  it("scales the studio base environment intensity by envMapIntensity", () => {
+    const kit = lightKit();
+    kit.baseEnvironment = new THREE.Texture();
+    kit.sceneEnvBaseIntensity = 4;
+    const previous = viewerSettings.envMapIntensity;
+    viewerSettings.envMapIntensity = 2;
+    try {
+      clearSceneLights(kit);
+
+      expect(kit.scene.environment).toBe(kit.baseEnvironment);
+      expect(kit.sceneEnvBaseIntensity).toBe(1);
+      expect(kit.scene.environmentIntensity).toBeCloseTo(2, 10);
+    } finally {
+      viewerSettings.envMapIntensity = previous;
+    }
   });
 
   it("leaves a lightless stage in scene mode with no environment", () => {

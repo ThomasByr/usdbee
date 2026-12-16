@@ -13,8 +13,8 @@ function applyMaterialScale(m: any, baseKey: string, prop: string, scale: number
 }
 
 // Applies the live per-material settings to one material: normal strength and
-// green flip, the recorded base scales, the UDIM atlas mipmap toggle, env map
-// intensity and the authored transmission's Opaque clamp.
+// green flip, the recorded base scales, the UDIM atlas mipmap toggle and the
+// authored transmission's Opaque clamp.
 // Returns true when a material property changed (the caller marks needsUpdate).
 export function applyMaterialSettings(m: any): boolean {
   let changed = false;
@@ -26,11 +26,6 @@ export function applyMaterialSettings(m: any): boolean {
       m.normalScale.set(normalStrength, normalY);
       changed = true;
     }
-  }
-  const envIntensity = viewerSettings.envMapIntensity;
-  if (typeof m.envMapIntensity === "number" && m.envMapIntensity !== envIntensity) {
-    m.envMapIntensity = envIntensity;
-    changed = true;
   }
   if (typeof m.userData?.authoredTransmission === "number") {
     const transmission = viewerSettings.transmissionMode === "opaque" ? 0 : m.userData.authoredTransmission;

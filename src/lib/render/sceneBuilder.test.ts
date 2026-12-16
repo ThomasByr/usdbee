@@ -1478,12 +1478,10 @@ describe("refreshMaterials", () => {
     const previous = {
       mode: viewerSettings.transmissionMode,
       roughness: viewerSettings.roughnessScale,
-      env: viewerSettings.envMapIntensity,
     };
     try {
       viewerSettings.transmissionMode = "opaque";
       viewerSettings.roughnessScale = 2;
-      viewerSettings.envMapIntensity = 0.5;
       info = { ...info, name: "Glass2" };
       await refreshMaterials(manifest, f, {}, byPathOf(group), () => false);
 
@@ -1491,11 +1489,9 @@ describe("refreshMaterials", () => {
       expect(material.transmission).toBe(0);
       expect(material.userData.authoredTransmission).toBe(1);
       expect(material.roughness).toBeCloseTo(1, 10);
-      expect(material.envMapIntensity).toBeCloseTo(0.5, 10);
     } finally {
       viewerSettings.transmissionMode = previous.mode;
       viewerSettings.roughnessScale = previous.roughness;
-      viewerSettings.envMapIntensity = previous.env;
     }
   });
 

@@ -40,6 +40,7 @@ export function saveGraphicsPreferences() {
       shadowMapType: viewerSettings.shadowMapType,
       anisotropy: viewerSettings.anisotropy,
       envMapIntensity: viewerSettings.envMapIntensity,
+      toneExposure: viewerSettings.toneExposure,
       toneMapping: viewerSettings.toneMapping,
       lightingSource: viewerSettings.lightingSource,
       sceneLightScale: viewerSettings.sceneLightScale,
@@ -69,6 +70,7 @@ export function loadGraphicsPreferences() {
       if (parsed.shadowMapType !== undefined) viewerSettings.shadowMapType = parsed.shadowMapType;
       if (parsed.anisotropy !== undefined) viewerSettings.anisotropy = parsed.anisotropy;
       if (parsed.envMapIntensity !== undefined) viewerSettings.envMapIntensity = parsed.envMapIntensity;
+      if (parsed.toneExposure !== undefined) viewerSettings.toneExposure = parsed.toneExposure;
       if (parsed.toneMapping !== undefined) viewerSettings.toneMapping = parsed.toneMapping;
       if (parsed.lightingSource !== undefined) viewerSettings.lightingSource = parsed.lightingSource;
       if (parsed.sceneLightScale !== undefined) viewerSettings.sceneLightScale = parsed.sceneLightScale;

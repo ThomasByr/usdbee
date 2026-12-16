@@ -37,6 +37,8 @@ export class RendererKit {
   stageCameras = $state.raw<CameraInfo[]>([]);
   sceneLights: THREE.Light[] = [];
   sceneEnv: THREE.Texture | null = null;
+  // Authored base intensity for scene.environment; envMapIntensity scales it.
+  sceneEnvBaseIntensity = 1;
   // The file the dome environment was built from: an unchanged path reuses the
   // texture instead of re-fetching it on every rig rebuild.
   sceneEnvPath: string | null = null;

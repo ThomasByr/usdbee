@@ -20,6 +20,7 @@ beforeEach(() => {
   viewerSettings.metalnessScale = 1;
   viewerSettings.udimMipmaps = false;
   viewerSettings.shadowBiasScale = 1;
+  viewerSettings.toneExposure = 0.4;
 });
 
 describe("graphics preferences", () => {
@@ -90,6 +91,16 @@ describe("graphics preferences", () => {
     expect(viewerSettings.shadowBiasScale).toBe(2.5);
   });
 
+  it("round-trips the tone mapping exposure", () => {
+    viewerSettings.toneExposure = 1.5;
+    saveGraphicsPreferences();
+
+    viewerSettings.toneExposure = 0.4;
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.toneExposure).toBe(1.5);
+  });
+
   it("keeps the defaults when an older blob carries no lighting keys", () => {
     localStorage.setItem("usdbee_graphics", JSON.stringify({ shadowsEnabled: false }));
 
@@ -108,6 +119,7 @@ describe("graphics preferences", () => {
     expect(viewerSettings.metalnessScale).toBe(1);
     expect(viewerSettings.udimMipmaps).toBe(false);
     expect(viewerSettings.shadowBiasScale).toBe(1);
+    expect(viewerSettings.toneExposure).toBe(0.4);
     viewerSettings.shadowsEnabled = true;
   });
 });
