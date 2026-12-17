@@ -2197,6 +2197,32 @@ describe("texture loading integration", () => {
     }
   });
 
+  it("drops in-flight texture progress on reset and still reports for a fresh load", async () => {
+    const staleFrame = deferred<ArrayBuffer>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const stale = vi.fn();
+    mockedInvoke.mockImplementation(exrIpc(() => staleFrame.promise) as any);
+    try {
+      await renderState.loadRenderScene(0, {}, undefined, stale);
+      expect(stale).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
+
+      clearRenderCaches();
+      staleFrame.resolve(exrFrame(2, 2));
+      await flushTextures();
+      expect(stale).toHaveBeenCalledTimes(1);
+
+      const fresh = vi.fn();
+      mockedInvoke.mockImplementation(exrIpc(() => exrFrame(2, 2)) as any);
+      await renderState.loadRenderScene(0, {}, undefined, fresh);
+      await flushTextures();
+
+      expect(fresh.mock.calls).toEqual([[{ done: 0, total: 1 }], [{ done: 1, total: 1 }], [null]]);
+    } finally {
+      clearRenderCaches();
+      waitSpy.mockRestore();
+    }
+  });
+
   it("does not write texture progress from a superseded load", async () => {
     const frame = deferred<ArrayBuffer>();
     const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);

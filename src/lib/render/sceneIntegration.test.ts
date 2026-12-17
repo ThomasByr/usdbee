@@ -1121,6 +1121,26 @@ describe("refreshSceneAfterEdit", () => {
     loadSpy.mockRestore();
   });
 
+  it("clears stranded texture progress when a structural edit rebuild runs", async () => {
+    const kit = integrateKit();
+    const oldGroup = new THREE.Group();
+    kit.loadedGroup = oldGroup;
+    kit.scene!.add(oldGroup);
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(true);
+    const loadSpy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockResolvedValue(namedGroup("/Scene/Shape").group);
+    loadOrchestrator.loadingProgress = { stage: "Loading Textures 1/3", percent: 96 };
+    try {
+      await refreshSceneAfterEdit(kit, ["/"]);
+
+      expect(loadOrchestrator.loadingProgress).toBeNull();
+    } finally {
+      refreshSpy.mockRestore();
+      loadSpy.mockRestore();
+    }
+  });
+
   it("keeps a pinned or look-through camera view across a rebuild", async () => {
     const kit = integrateKit();
     kit.loadedGroup = new THREE.Group();

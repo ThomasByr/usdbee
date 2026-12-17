@@ -319,6 +319,9 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
   // A same-stage structural fallback rebuild reuses the stage's decoded
   // textures, UDIM atlases and parsed MaterialX documents.
   resetLoadedScene(viewer, { keepCaches: true });
+  // The fallback runs untracked: clear any texture progress stranded by the
+  // superseded load instead of leaving the bar frozen on Loading Textures.
+  loadOrchestrator.loadingProgress = null;
   const group = await renderState.loadRenderScene(renderState.time ?? 0, loadOrchestrator.dependencies ?? {});
   if (!group) return false;
   integrateScene(viewer, group);

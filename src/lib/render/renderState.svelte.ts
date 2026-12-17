@@ -51,10 +51,9 @@ import {
 } from "./sceneBuilder";
 
 let loadGeneration = 0;
-// Bumped ONLY where a load begins (loadWork). loadGeneration also moves on
-// every playback step and edit refresh, so anything fetched at load time and
-// resolved afterwards must be guarded by this instead: playback steps run
-// while the scene is ready, racing the load-scoped replies.
+// Bumped where a load begins (loadWork) and on stage reset/close. Guard
+// load-scoped replies (time codes, texture progress) with this instead of
+// loadGeneration, which also moves on every playback step and edit refresh.
 let sceneLoadId = 0;
 let sceneLoading = false;
 let timeStepInFlight = false;
@@ -86,6 +85,8 @@ let queuedVerdict: ReturnType<typeof Promise.withResolvers<boolean>> | null = nu
 // open and close/reset. The material/texture caches key everything by file
 // path, so a new stage cannot reuse the old stage's images or documents.
 export function clearRenderCaches(): void {
+  // Close/reset drops load-scoped replies and texture progress still in flight.
+  sceneLoadId++;
   clearTextureCache();
   // Atlases are shared per tile set and are not disposed by material removal
   // (disposeScene only disposes top-level material textures), so they can
