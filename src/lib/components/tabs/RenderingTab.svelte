@@ -166,7 +166,7 @@
     <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Source
       <select bind:value={lightingSource} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value="auto">Auto (stage lights when present)</option>
+        <option value="auto">Auto (stage lights + studio reflections)</option>
         <option value="scene">Stage Lights Only</option>
         <option value="studio">Studio Rig Only</option>
       </select>
