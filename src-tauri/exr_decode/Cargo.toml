@@ -1,0 +1,8 @@
+[package]
+name = "exr_decode"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+exr = "1.74.3"
+rayon = "1.10"

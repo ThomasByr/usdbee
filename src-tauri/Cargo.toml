@@ -27,6 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
 tokio = { version = "1.50.0", features = ["time"] }
+exr_decode = { path = "exr_decode" }
 openusd = { version = "=0.9.0", features = ["mmap"] }
 openusd-schemas = { version = "=0.9.0", features = ["geom", "shade", "skel", "lux"] }
 zip = "9"

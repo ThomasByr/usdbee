@@ -2,6 +2,7 @@ mod app_info;
 pub mod cameras;
 mod cli;
 mod commands;
+pub mod exr_texture;
 mod fetcher;
 pub use commands::{open_usd_file_path, LoadGate, OPEN_IN_FLIGHT_MESSAGE};
 pub use fetcher::get_usdbee_cache_dir;
@@ -264,6 +265,7 @@ pub fn run() {
             stage::import_layer_text,
             stage::list_stage_layers,
             mtlx::get_mtlx_document,
+            exr_texture::get_exr_texture,
             omniverse::set_omniverse_url,
             omniverse::get_omniverse_url,
             cli::get_launch_options,
