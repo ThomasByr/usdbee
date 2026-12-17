@@ -27,7 +27,7 @@ pub fn decode_exr_frame(path: &Path, max_size: u32) -> Result<Vec<u8>, String> {
 }
 
 fn write_pixel_bytes(pixels: &[[u16; 4]], out: &mut [u8]) {
-    debug_assert_eq!(out.len(), pixels.len() * 8);
+    assert_eq!(out.len(), pixels.len() * 8);
     #[cfg(target_endian = "little")]
     {
         // SAFETY: `[u16; 4]` is 8 tightly packed bytes with no padding, and on
@@ -237,6 +237,12 @@ mod tests {
             shrunk[3],
             [half_bits(3.5), half_bits(3.5), half_bits(2.0), 0x3C00]
         );
+    }
+
+    #[test]
+    #[should_panic]
+    fn rejects_mismatched_output_length() {
+        write_pixel_bytes(&[[0u16; 4]], &mut [0u8; 7]);
     }
 
     #[test]
