@@ -16,7 +16,16 @@ export function textureUploadBytes(texture: Texture): number {
           ? 1
           : 1;
   const { width, height } = texture;
-  if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
+  if ((texture as { isCompressedTexture?: boolean }).isCompressedTexture) {
+    const mipmaps = (texture as { mipmaps?: { data?: { byteLength?: number } }[] }).mipmaps ?? [];
+    let total = 0;
+    for (const mipmap of mipmaps) {
+      const byteLength = mipmap?.data?.byteLength;
+      if (typeof byteLength === "number" && Number.isFinite(byteLength) && byteLength > 0)
+        total += byteLength;
+    }
+    if (total > 0) return total;
+  } else if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
     return width * height * channels * bytesPerChannel;
   }
   const data = (texture.image as { data?: { length?: number } } | undefined)?.data;
@@ -65,8 +74,9 @@ export function createTextureUploadPacer(options: TextureUploadPacerOptions = {}
 
   return {
     wait(costBytes) {
+      const cost = Number.isFinite(costBytes) && costBytes > 0 ? costBytes : 0;
       return new Promise<void>((resolve) => {
-        queue.push({ cost: costBytes, resolve });
+        queue.push({ cost, resolve });
         if (!scheduled) schedule();
       });
     },
