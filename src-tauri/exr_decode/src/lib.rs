@@ -61,7 +61,9 @@ fn decode_rgba16f(path: &Path) -> Result<RgbaHalf, String> {
             pixels: vec![[0u16; 4]; size.width() * size.height()],
         },
         |image, position, (r, g, b, a): (f16, f16, f16, f16)| {
-            let index = position.y() * image.width + position.x();
+            // three's EXRLoader writes rows at height - 1 - true_y; match that.
+            let y = image.height - 1 - position.y();
+            let index = y * image.width + position.x();
             image.pixels[index] = [r.to_bits(), g.to_bits(), b.to_bits(), a.to_bits()];
         },
     )
@@ -173,14 +175,15 @@ mod tests {
         for pixel in &samples {
             assert_eq!(pixel[3], 0x3C00, "alpha half bits filled to 1.0");
         }
-        // Row-major: pixel (0,0) = (1,1,2), pixel (3,1) = (4,2,6).
+        // Vertically flipped to match three's EXRLoader: top row is file y=1,
+        // so pixel (0,0) = (1,2,3) and pixel (3,1) = (4,1,5).
         assert_eq!(
             samples[0],
-            [half_bits(1.0), half_bits(1.0), half_bits(2.0), 0x3C00]
+            [half_bits(1.0), half_bits(2.0), half_bits(3.0), 0x3C00]
         );
         assert_eq!(
             samples[7],
-            [half_bits(4.0), half_bits(2.0), half_bits(6.0), 0x3C00]
+            [half_bits(4.0), half_bits(1.0), half_bits(5.0), 0x3C00]
         );
     }
 
