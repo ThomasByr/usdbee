@@ -289,6 +289,7 @@ fn shrink_rows_safe(params: &ShrinkParams, oy0: usize, dst: &mut [u32]) {
             let count_a = shrink_count(y_start, y_end, ax_s, ax_e);
             let count_b = shrink_count(y_start, y_end, bx_s, bx_e);
             let o = ox * 2;
+            // from_f32_const is bit-identical to from_f32 and skips F16C dispatch.
             let r16 = f16::from_f32_const(a0 / count_a).to_bits();
             let g16 = f16::from_f32_const(a1 / count_a).to_bits();
             let b16 = f16::from_f32_const(a2 / count_a).to_bits();
@@ -540,7 +541,7 @@ fn f16_table() -> &'static [f32; 65536] {
 
 fn half_bits_slice(samples: &[f16]) -> &[u16] {
     // SAFETY: half::f16 is repr(transparent) over u16, so the slice has the
-    // same alignment, length, and bit values as [u16].
+    // same alignment, length, and bit values as [u16]. The cast is lossless.
     unsafe { std::slice::from_raw_parts(samples.as_ptr().cast::<u16>(), samples.len()) }
 }
 
@@ -1047,6 +1048,53 @@ mod tests {
         let _ = fs::remove_file(&corrupt);
         let error = result.unwrap_err();
         assert!(!error.is_empty());
+    }
+
+    #[test]
+    fn from_f32_const_matches_from_f32_on_special_values() {
+        let values = [
+            0.0_f32,
+            -0.0,
+            1.0,
+            -1.0,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            f32::from_bits(u32::MAX),
+            2.0_f32.powi(-14),
+            2.0_f32.powi(-15),
+            2.0_f32.powi(-24),
+            3.0 * 2.0_f32.powi(-25),
+            2.0_f32.powi(-25),
+            65504.0,
+            65519.999,
+            65520.0,
+            65536.0,
+            1.0 + 2.0_f32.powi(-11),
+            1.0 + 3.0 * 2.0_f32.powi(-11),
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            f32::from_bits(0x7FC0_0001),
+            f32::from_bits(0x7FFF_FFFF),
+            f32::from_bits(0xFFC0_1234),
+        ];
+        for value in values {
+            assert_eq!(
+                f16::from_f32_const(value).to_bits(),
+                f16::from_f32(value).to_bits(),
+                "value bits {:#010x}",
+                value.to_bits()
+            );
+        }
+        for bits in 0..=u16::MAX {
+            let f32_value = f16::from_bits(bits).to_f32();
+            assert_eq!(
+                f16::from_f32_const(f32_value).to_bits(),
+                f16::from_f32(f32_value).to_bits(),
+                "half bits {bits:#06x}"
+            );
+        }
     }
 
     #[test]
