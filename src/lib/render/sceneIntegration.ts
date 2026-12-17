@@ -243,8 +243,11 @@ async function refreshStageLightsAndCameras(viewer: RendererKit): Promise<void> 
   await Promise.all([lights, cameras]);
 }
 
+let progressLoadToken = 0;
+
 export async function loadRustScene(viewer: RendererKit) {
   if (!viewer.scene) return;
+  const progressToken = ++progressLoadToken;
   // New stage/tab enter: the default reset drops the previous stage's caches.
   resetLoadedScene(viewer);
   viewer.animationProgress = 0;
@@ -254,12 +257,14 @@ export async function loadRustScene(viewer: RendererKit) {
   // past integration until the tracker clears it (or the load never handed
   // off, in which case the bar must still clear).
   let textureHandoff = false;
+  let finished = false;
   try {
     const group = await renderState.loadRenderScene(
       stageState.stageInfo?.start_time_code ?? 0,
       loadOrchestrator.dependencies ?? {},
       (stage, percent) => (loadOrchestrator.loadingProgress = { stage, percent }),
       (progress) => {
+        if (progressToken !== progressLoadToken) return;
         if (progress === null) {
           loadOrchestrator.loadingProgress = null;
           return;
@@ -276,8 +281,11 @@ export async function loadRustScene(viewer: RendererKit) {
     } else if (renderState.status === "error") {
       loadOrchestrator.openErrorModal("Error Rendering USD:\n\n" + renderState.error);
     }
+    finished = true;
   } finally {
-    if (!textureHandoff) loadOrchestrator.loadingProgress = null;
+    if (progressToken === progressLoadToken && (!finished || !textureHandoff)) {
+      loadOrchestrator.loadingProgress = null;
+    }
   }
 }
 

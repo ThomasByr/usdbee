@@ -2628,4 +2628,50 @@ describe("loadRustScene progress", () => {
     expect(loadOrchestrator.loadingProgress).toBeNull();
     spy.mockRestore();
   });
+
+  it("clears the bar when the load rejects after texture handoff", async () => {
+    const spy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockImplementation(async (_start, _fallbacks, _onProgress, onTextureProgress) => {
+        onTextureProgress?.({ done: 0, total: 4 });
+        throw new Error("boom");
+      });
+
+    const kit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
+    await expect(loadRustScene(kit)).rejects.toThrow("boom");
+
+    expect(loadOrchestrator.loadingProgress).toBeNull();
+    spy.mockRestore();
+  });
+
+  it("keeps a newer load's texture progress when a superseded load settles", async () => {
+    let resolveFirst!: (value: null) => void;
+    const first = new Promise<null>((resolve) => (resolveFirst = resolve));
+    const spy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockImplementationOnce(() => first)
+      .mockImplementationOnce(async (_start, _fallbacks, _onProgress, onTextureProgress) => {
+        onTextureProgress?.({ done: 0, total: 4 });
+        return null;
+      });
+
+    const firstKit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
+    const secondKit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
+    const firstLoad = loadRustScene(firstKit);
+    await loadRustScene(secondKit);
+
+    expect(loadOrchestrator.loadingProgress).toEqual({
+      stage: "Loading Textures 0/4",
+      percent: 95,
+    });
+
+    resolveFirst(null);
+    await firstLoad;
+
+    expect(loadOrchestrator.loadingProgress).toEqual({
+      stage: "Loading Textures 0/4",
+      percent: 95,
+    });
+    spy.mockRestore();
+  });
 });
