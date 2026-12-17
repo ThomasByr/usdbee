@@ -219,12 +219,35 @@ struct ShrinkParams<'a> {
     r: &'a [u16],
     g: &'a [u16],
     b: &'a [u16],
-    table: &'a [f32],
+    table: &'a [f32; 65536],
     src_width: usize,
     src_height: usize,
     out_width: usize,
-    xs: &'a [usize],
-    ys: &'a [usize],
+    xs: &'a [[usize; 2]],
+    ys: &'a [[usize; 2]],
+}
+
+macro_rules! sum_source_range {
+    ($r:expr, $g:expr, $b:expr, $table:expr, $base:expr, $start:expr, $end:expr, $s0:expr, $s1:expr, $s2:expr) => {{
+        let mut x = $start;
+        while x + 1 < $end {
+            let idx = $base + x;
+            $s0 += $table[usize::from($r[idx])];
+            $s1 += $table[usize::from($g[idx])];
+            $s2 += $table[usize::from($b[idx])];
+            let idx = idx + 1;
+            $s0 += $table[usize::from($r[idx])];
+            $s1 += $table[usize::from($g[idx])];
+            $s2 += $table[usize::from($b[idx])];
+            x += 2;
+        }
+        if x < $end {
+            let idx = $base + x;
+            $s0 += $table[usize::from($r[idx])];
+            $s1 += $table[usize::from($g[idx])];
+            $s2 += $table[usize::from($b[idx])];
+        }
+    }};
 }
 
 fn shrink_rows_safe(params: &ShrinkParams, oy0: usize, dst: &mut [u32]) {
@@ -242,43 +265,58 @@ fn shrink_rows_safe(params: &ShrinkParams, oy0: usize, dst: &mut [u32]) {
     let mut ly = 0_usize;
     while ly < rows {
         let oy = oy0 + ly;
-        let y_start = ys[oy * 2];
-        let y_end = ys[oy * 2 + 1];
+        let [y_start, y_end] = ys[oy];
         let dst_row = &mut dst[ly * out_width * 2..(ly + 1) * out_width * 2];
         let mut ox = 0_usize;
+        while ox + 1 < out_width {
+            let [ax_s, ax_e] = xs[ox];
+            let [bx_s, bx_e] = xs[ox + 1];
+            let mut a0 = 0.0_f32;
+            let mut a1 = 0.0_f32;
+            let mut a2 = 0.0_f32;
+            let mut b0 = 0.0_f32;
+            let mut b1 = 0.0_f32;
+            let mut b2 = 0.0_f32;
+            let mut y = y_start;
+            let mut base = (src_last - y_start) * src_width;
+            while y < y_end {
+                sum_source_range!(r, g, b, table, base, ax_s, ax_e, a0, a1, a2);
+                sum_source_range!(r, g, b, table, base, bx_s, bx_e, b0, b1, b2);
+                // One row up in the source image; the final wrap is never read.
+                base = base.wrapping_sub(src_width);
+                y += 1;
+            }
+            let count_a = shrink_count(y_start, y_end, ax_s, ax_e);
+            let count_b = shrink_count(y_start, y_end, bx_s, bx_e);
+            let o = ox * 2;
+            let r16 = f16::from_f32_const(a0 / count_a).to_bits();
+            let g16 = f16::from_f32_const(a1 / count_a).to_bits();
+            let b16 = f16::from_f32_const(a2 / count_a).to_bits();
+            dst_row[o] = u32::from(r16) | (u32::from(g16) << 16);
+            dst_row[o + 1] = u32::from(b16) | alpha_hi;
+            let r16 = f16::from_f32_const(b0 / count_b).to_bits();
+            let g16 = f16::from_f32_const(b1 / count_b).to_bits();
+            let b16 = f16::from_f32_const(b2 / count_b).to_bits();
+            dst_row[o + 2] = u32::from(r16) | (u32::from(g16) << 16);
+            dst_row[o + 3] = u32::from(b16) | alpha_hi;
+            ox += 2;
+        }
         while ox < out_width {
-            let x_start = xs[ox * 2];
-            let x_end = xs[ox * 2 + 1];
+            let [x_start, x_end] = xs[ox];
             let mut s0 = 0.0_f32;
             let mut s1 = 0.0_f32;
             let mut s2 = 0.0_f32;
             let mut y = y_start;
+            let mut base = (src_last - y_start) * src_width;
             while y < y_end {
-                let base = (src_last - y) * src_width;
-                let mut x = x_start;
-                while x + 1 < x_end {
-                    let idx = base + x;
-                    s0 += table[usize::from(r[idx])];
-                    s1 += table[usize::from(g[idx])];
-                    s2 += table[usize::from(b[idx])];
-                    let idx = idx + 1;
-                    s0 += table[usize::from(r[idx])];
-                    s1 += table[usize::from(g[idx])];
-                    s2 += table[usize::from(b[idx])];
-                    x += 2;
-                }
-                if x < x_end {
-                    let idx = base + x;
-                    s0 += table[usize::from(r[idx])];
-                    s1 += table[usize::from(g[idx])];
-                    s2 += table[usize::from(b[idx])];
-                }
+                sum_source_range!(r, g, b, table, base, x_start, x_end, s0, s1, s2);
+                base = base.wrapping_sub(src_width);
                 y += 1;
             }
             let count = shrink_count(y_start, y_end, x_start, x_end);
-            let r16 = f16::from_f32(s0 / count).to_bits();
-            let g16 = f16::from_f32(s1 / count).to_bits();
-            let b16 = f16::from_f32(s2 / count).to_bits();
+            let r16 = f16::from_f32_const(s0 / count).to_bits();
+            let g16 = f16::from_f32_const(s1 / count).to_bits();
+            let b16 = f16::from_f32_const(s2 / count).to_bits();
             let o = ox * 2;
             dst_row[o] = u32::from(r16) | (u32::from(g16) << 16);
             dst_row[o + 1] = u32::from(b16) | alpha_hi;
@@ -428,20 +466,18 @@ fn shrink_rows_rgba(
     out_width: usize,
     oy0: usize,
     dst: &mut [[u16; 4]],
-    xs: &[usize],
-    ys: &[usize],
+    xs: &[[usize; 2]],
+    ys: &[[usize; 2]],
 ) {
     let rows = dst.len() / out_width;
     let mut ly = 0_usize;
     while ly < rows {
         let oy = oy0 + ly;
-        let y_start = ys[oy * 2];
-        let y_end = ys[oy * 2 + 1];
+        let [y_start, y_end] = ys[oy];
         let row_dst = &mut dst[ly * out_width..(ly + 1) * out_width];
         let mut ox = 0_usize;
         while ox < out_width {
-            let x_start = xs[ox * 2];
-            let x_end = xs[ox * 2 + 1];
+            let [x_start, x_end] = xs[ox];
             let mut sum = [0.0_f32; 4];
             let mut y = y_start;
             while y < y_end {
@@ -472,14 +508,13 @@ fn shrink_rows_rgba(
     }
 }
 
-fn axis_ranges(source: usize, target: usize) -> Vec<usize> {
-    let mut ranges = Vec::with_capacity(target * 2);
+fn axis_ranges(source: usize, target: usize) -> Vec<[usize; 2]> {
+    let mut ranges = Vec::with_capacity(target);
     let mut index = 0_usize;
     while index < target {
         let start = ((index as u128 * source as u128) / target as u128) as usize;
         let end = (((index as u128 + 1) * source as u128) / target as u128) as usize;
-        ranges.push(start);
-        ranges.push(end.max(start + 1).min(source));
+        ranges.push([start, end.max(start + 1).min(source)]);
         index += 1;
     }
     ranges
@@ -492,15 +527,15 @@ fn worker_count(rows: usize) -> usize {
         .min(rows.max(1))
 }
 
-fn f16_table() -> &'static [f32] {
-    static TABLE: OnceLock<Vec<f32>> = OnceLock::new();
+fn f16_table() -> &'static [f32; 65536] {
+    static TABLE: OnceLock<Box<[f32; 65536]>> = OnceLock::new();
     TABLE
         .get_or_init(|| {
-            (0..=u16::MAX)
-                .map(|bits| f16::from_bits(bits).to_f32())
-                .collect()
+            Box::new(std::array::from_fn(|bits| {
+                f16::from_bits(bits as u16).to_f32()
+            }))
         })
-        .as_slice()
+        .as_ref()
 }
 
 fn half_bits_slice(samples: &[f16]) -> &[u16] {
@@ -851,6 +886,21 @@ mod tests {
         assert_eq!(target_size(7500, 7500, 2048).unwrap(), (2048, 2048));
         assert_eq!(target_size(3, 7, 4).unwrap(), (2, 4));
         assert_eq!(target_size(1, 100, 2).unwrap(), (1, 2));
+    }
+
+    #[test]
+    fn axis_ranges_partition_the_source_into_compact_pairs() {
+        assert_eq!(axis_ranges(3, 1), vec![[0, 3]]);
+        assert_eq!(axis_ranges(4, 4), vec![[0, 1], [1, 2], [2, 3], [3, 4]]);
+        assert_eq!(axis_ranges(5, 3), vec![[0, 1], [1, 3], [3, 5]]);
+        let wide = axis_ranges(7500, 2048);
+        assert_eq!(wide.len(), 2048);
+        assert_eq!(wide[0][0], 0);
+        assert_eq!(wide[2047][1], 7500);
+        for pair in wide.windows(2) {
+            assert_eq!(pair[0][1], pair[1][0]);
+            assert!(pair[0][0] < pair[0][1]);
+        }
     }
 
     #[test]
