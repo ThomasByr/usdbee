@@ -37,7 +37,7 @@ fn main() {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let started = Instant::now();
-        match exr_decode::decode_exr_frame(path, max_size) {
+        match usdbee_lib::exr_decode::decode_exr_frame(path, max_size) {
             Ok(frame) => {
                 let millis = started.elapsed().as_secs_f64() * 1000.0;
                 let width = u32_at(&frame, 0);

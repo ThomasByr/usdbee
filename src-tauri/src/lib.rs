@@ -2,6 +2,7 @@ mod app_info;
 pub mod cameras;
 mod cli;
 mod commands;
+pub mod exr_decode;
 pub mod exr_texture;
 mod fetcher;
 pub use commands::{open_usd_file_path, LoadGate, OPEN_IN_FLIGHT_MESSAGE};

@@ -10,7 +10,7 @@ pub fn decode_exr_bytes(path: &str, max_size: u32) -> Result<Vec<u8>, String> {
             "unsupported max_size {max_size}; expected 2048 or 4096"
         ));
     }
-    exr_decode::decode_exr_frame(Path::new(path), max_size)
+    crate::exr_decode::decode_exr_frame(Path::new(path), max_size)
 }
 
 #[tauri::command]
