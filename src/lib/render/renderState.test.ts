@@ -46,10 +46,12 @@ const mockedInvoke = vi.mocked(invoke);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((r) => {
-    resolve = r;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 beforeEach(() => {
@@ -2026,7 +2028,7 @@ function meshNode(path: string, material: string | null = null): RenderNode {
 
 // Textures attach on a promise chain after the scene build returns; one
 // macrotask flushes it.
-const flushTextures = () => new Promise<void>((resolve) => setTimeout(resolve, 25));
+const flushTextures = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("texture dedup", () => {
   it("decodes a file shared by two materials once", async () => {
@@ -2039,6 +2041,7 @@ describe("texture dedup", () => {
         onLoad?.(texture);
         return texture;
       });
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
     try {
       const prims = [meshNode("/Scene/A", "/Scene/Looks/A"), meshNode("/Scene/B", "/Scene/Looks/B")];
       mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
@@ -2080,6 +2083,7 @@ describe("texture dedup", () => {
     } finally {
       clearRenderCaches();
       loadSpy.mockRestore();
+      waitSpy.mockRestore();
     }
   });
 });
@@ -2165,6 +2169,38 @@ describe("texture loading integration", () => {
 
       expect(progress.mock.calls).toEqual([[{ done: 0, total: 1 }], [{ done: 1, total: 1 }], [null]]);
       expect(renderState.status).toBe("ready");
+    } finally {
+      clearRenderCaches();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("reports rejected EXR decode progress and evicts the cache entry for a retry", async () => {
+    const frame = deferred<ArrayBuffer>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const progress = vi.fn();
+    const exrCalls = () => mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_exr_texture");
+    mockedInvoke.mockImplementation(exrIpc(() => frame.promise) as any);
+    try {
+      const group = await renderState.loadRenderScene(0, {}, undefined, progress);
+      expect(group).toBeTruthy();
+      expect(renderState.status).toBe("ready");
+      expect(progress).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
+      expect(exrCalls()).toHaveLength(1);
+
+      frame.reject(new Error("decode failed"));
+      await flushTextures();
+
+      expect(progress.mock.calls).toEqual([[{ done: 0, total: 1 }], [{ done: 1, total: 1 }], [null]]);
+      expect(renderState.status).toBe("ready");
+      expect((findMesh(group!).material as THREE.MeshPhysicalMaterial).map).toBeNull();
+
+      mockedInvoke.mockImplementation(exrIpc(() => exrFrame(2, 2)) as any);
+      const retried = await renderState.loadRenderScene(0, {}, undefined, progress);
+      expect(retried).toBeTruthy();
+      expect(exrCalls()).toHaveLength(2);
+      await flushTextures();
+      expect((findMesh(retried!).material as THREE.MeshPhysicalMaterial).map).toBeTruthy();
     } finally {
       clearRenderCaches();
       waitSpy.mockRestore();

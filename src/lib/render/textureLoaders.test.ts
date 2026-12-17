@@ -129,8 +129,17 @@ describe("loadRustExrTexture", () => {
     expect(EXR_FRAME_HEADER_BYTES).toBe(12);
     expect(decode).toHaveBeenCalledWith("/cache/tex/bump.exr", 2048);
     expect(texture).toBeInstanceOf(THREE.DataTexture);
+    expect(texture.colorSpace).toBe(THREE.NoColorSpace);
+    expect(texture.format).toBe(THREE.RGBAFormat);
+    expect(texture.type).toBe(THREE.HalfFloatType);
+    expect(texture.magFilter).toBe(THREE.LinearFilter);
+    expect(texture.minFilter).toBe(THREE.LinearFilter);
     expect(texture.flipY).toBe(false);
     expect(texture.unpackAlignment).toBe(1);
+    const placeholder = texture.image as { width: number; height: number; data: Uint16Array };
+    expect(placeholder.width).toBe(1);
+    expect(placeholder.height).toBe(1);
+    expect(placeholder.data.length).toBe(4);
     expect(onLoad).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
 

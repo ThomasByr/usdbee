@@ -59,18 +59,35 @@ describe("createTextureLoadTracker", () => {
     expect(onComplete).toHaveBeenCalledOnce();
   });
 
-  it("does nothing on handOff when complete, empty, or repeated", () => {
+  it("does nothing on handOff when empty", () => {
     const onProgress = vi.fn();
     const onComplete = vi.fn();
     const tracker = createTextureLoadTracker({ onProgress, onComplete });
     tracker.handOff();
     expect(onProgress).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
 
-    const t2 = createTextureLoadTracker({ onProgress, onComplete });
-    void t2.begin(Promise.resolve());
+  it("ignores repeated handOff while pending", () => {
+    const onProgress = vi.fn();
+    const onComplete = vi.fn();
+    const tracker = createTextureLoadTracker({ onProgress, onComplete });
+    void tracker.begin(Promise.resolve());
     // Not awaited, so still pending: handOff reports then duplicate is ignored.
-    t2.handOff();
-    t2.handOff();
+    tracker.handOff();
+    tracker.handOff();
     expect(onProgress).toHaveBeenCalledOnce();
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("does nothing on handOff when all loads already settled", async () => {
+    const onProgress = vi.fn();
+    const onComplete = vi.fn();
+    const tracker = createTextureLoadTracker({ onProgress, onComplete });
+    await tracker.begin(Promise.resolve());
+    tracker.handOff();
+    expect(onProgress).not.toHaveBeenCalled();
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(tracker.snapshot()).toEqual({ done: 1, total: 1 });
   });
 });

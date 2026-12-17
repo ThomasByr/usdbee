@@ -377,6 +377,7 @@ describe("RenderingTab material settings", () => {
 
     await choose(select, "2048");
 
+    expect(select.value).toBe("2048");
     expect(save).toHaveBeenCalledTimes(1);
   });
 
