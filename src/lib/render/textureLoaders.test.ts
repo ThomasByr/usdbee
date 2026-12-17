@@ -5,7 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
-import { isExrPath, isKtx2Path, loadTexture, pickTextureLoader } from "./textureLoaders";
+import {
+  EXR_FRAME_HEADER_BYTES,
+  isExrPath,
+  isKtx2Path,
+  loadRustExrTexture,
+  loadTexture,
+  pickTextureLoader,
+} from "./textureLoaders";
 
 describe("pickTextureLoader", () => {
   it("routes exr paths to EXRLoader and image paths to TextureLoader", () => {
@@ -85,5 +92,104 @@ describe("loadTexture", () => {
     fail.mockRestore();
 
     expect(failed).toBe(true);
+  });
+});
+
+function exrFrame(width: number, height: number, channels = 4): ArrayBuffer {
+  const samples = width * height * channels;
+  const buffer = new ArrayBuffer(12 + samples * 2);
+  const view = new DataView(buffer);
+  view.setUint32(0, width, true);
+  view.setUint32(4, height, true);
+  view.setUint32(8, channels, true);
+  const data = new Uint16Array(buffer, 12, samples);
+  for (let i = 0; i < samples; i++) data[i] = i + 1;
+  return buffer;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("loadRustExrTexture", () => {
+  it("returns a placeholder and fills it from the decoded frame", async () => {
+    const frame = deferred<ArrayBuffer>();
+    const decode = vi.fn(() => frame.promise);
+    const onLoad = vi.fn();
+    const onError = vi.fn();
+
+    const texture = loadRustExrTexture("/cache/tex/bump.exr", 2048, decode, onLoad, onError);
+
+    expect(EXR_FRAME_HEADER_BYTES).toBe(12);
+    expect(decode).toHaveBeenCalledWith("/cache/tex/bump.exr", 2048);
+    expect(texture).toBeInstanceOf(THREE.DataTexture);
+    expect(texture.flipY).toBe(false);
+    expect(texture.unpackAlignment).toBe(1);
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+
+    frame.resolve(exrFrame(2, 1));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(onError).not.toHaveBeenCalled();
+    expect(texture.image.width).toBe(2);
+    expect(texture.image.height).toBe(1);
+    expect(texture.image.data).toBeInstanceOf(Uint16Array);
+    expect(Array.from(texture.image.data)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(texture.format).toBe(THREE.RGBAFormat);
+    expect(texture.type).toBe(THREE.HalfFloatType);
+    expect(texture.magFilter).toBe(THREE.LinearFilter);
+    expect(texture.minFilter).toBe(THREE.LinearFilter);
+    expect(texture.flipY).toBe(false);
+    expect(texture.unpackAlignment).toBe(1);
+    expect(texture.version).toBe(1);
+  });
+
+  it.each([
+    ["channels != 4", exrFrame(2, 1, 3)],
+    ["short header", new ArrayBuffer(8)],
+    ["wrong byte length", exrFrame(2, 1).slice(0, 24)],
+    ["zero width", exrFrame(0, 1)],
+    ["zero height", exrFrame(1, 0)],
+  ])("calls onError only for %s", async (_name, buffer) => {
+    const onLoad = vi.fn();
+    const onError = vi.fn();
+    loadRustExrTexture("/cache/tex/bump.exr", 2048, () => Promise.resolve(buffer), onLoad, onError);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onError only when decode rejects", async () => {
+    const onLoad = vi.fn();
+    const onError = vi.fn();
+    loadRustExrTexture("/cache/tex/bump.exr", 2048, () => Promise.reject(new Error("boom")), onLoad, onError);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onError only when decode throws synchronously", () => {
+    const onLoad = vi.fn();
+    const onError = vi.fn();
+    const texture = loadRustExrTexture(
+      "/cache/tex/bump.exr",
+      2048,
+      () => {
+        throw new Error("boom");
+      },
+      onLoad,
+      onError,
+    );
+    expect(texture).toBeInstanceOf(THREE.DataTexture);
+    expect(onLoad).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 });
