@@ -139,10 +139,11 @@ describe("loadRustExrTexture", () => {
 
     expect(onLoad).toHaveBeenCalledTimes(1);
     expect(onError).not.toHaveBeenCalled();
-    expect(texture.image.width).toBe(2);
-    expect(texture.image.height).toBe(1);
-    expect(texture.image.data).toBeInstanceOf(Uint16Array);
-    expect(Array.from(texture.image.data)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    const image = texture.image as { width: number; height: number; data: Uint16Array };
+    expect(image.width).toBe(2);
+    expect(image.height).toBe(1);
+    expect(image.data).toBeInstanceOf(Uint16Array);
+    expect(Array.from(image.data)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(texture.format).toBe(THREE.RGBAFormat);
     expect(texture.type).toBe(THREE.HalfFloatType);
     expect(texture.magFilter).toBe(THREE.LinearFilter);
