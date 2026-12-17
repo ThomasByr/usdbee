@@ -2574,4 +2574,38 @@ describe("loadRustScene progress", () => {
     expect(loadOrchestrator.loadingProgress).toBeNull();
     spy.mockRestore();
   });
+
+  it("keeps texture progress after integration and clears it when streaming completes", async () => {
+    renderState.status = "ready";
+    let textureProgress!: (progress: { done: number; total: number } | null) => void;
+    const spy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockImplementation(async (_start, _fallbacks, _onProgress, onTextureProgress) => {
+        textureProgress = onTextureProgress!;
+        textureProgress?.({ done: 0, total: 4 });
+        return null;
+      });
+
+    const kit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
+    await loadRustScene(kit);
+
+    expect(loadOrchestrator.loadingProgress).toEqual({ stage: "Loading Textures 0/4", percent: 95 });
+    textureProgress({ done: 2, total: 4 });
+    expect(loadOrchestrator.loadingProgress).toEqual({ stage: "Loading Textures 2/4", percent: 97 });
+    expect(renderState.status).toBe("ready");
+    textureProgress(null);
+    expect(loadOrchestrator.loadingProgress).toBeNull();
+    expect(renderState.status).toBe("ready");
+    spy.mockRestore();
+  });
+
+  it("clears the bar when a load never reports texture progress", async () => {
+    const spy = vi.spyOn(renderState, "loadRenderScene").mockImplementation(async () => null);
+
+    const kit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
+    await loadRustScene(kit);
+
+    expect(loadOrchestrator.loadingProgress).toBeNull();
+    spy.mockRestore();
+  });
 });

@@ -39,6 +39,8 @@ import { stageState } from "../stage/stageState.svelte";
 import { notificationStore } from "../notifications/notificationStore.svelte";
 import { consumeShadowUpdate } from "../three/shadowMapUpdate";
 import { encodePoseBatch, encodePoseFrame, type PoseFixtureNode } from "./poseFrameFixture";
+import { textureAttachPacer } from "./textureUploadPacer";
+import { viewerSettings } from "../state/viewerSettings.svelte";
 
 const mockedInvoke = vi.mocked(invoke);
 
@@ -2024,7 +2026,7 @@ function meshNode(path: string, material: string | null = null): RenderNode {
 
 // Textures attach on a promise chain after the scene build returns; one
 // macrotask flushes it.
-const flushTextures = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const flushTextures = () => new Promise<void>((resolve) => setTimeout(resolve, 25));
 
 describe("texture dedup", () => {
   it("decodes a file shared by two materials once", async () => {
@@ -2078,6 +2080,144 @@ describe("texture dedup", () => {
     } finally {
       clearRenderCaches();
       loadSpy.mockRestore();
+    }
+  });
+});
+
+function exrFrame(width = 2, height = 2): ArrayBuffer {
+  const buffer = new ArrayBuffer(12 + width * height * 8);
+  const view = new DataView(buffer);
+  view.setUint32(0, width, true);
+  view.setUint32(4, height, true);
+  view.setUint32(8, 4, true);
+  return buffer;
+}
+
+function exrTexturedMaterial(name: string): MaterialInfo {
+  return {
+    name,
+    surface: {
+      diffuse_color: null,
+      roughness: null,
+      metallic: null,
+      opacity: null,
+      normal: null,
+      textures: [{ input: "diffuseColor", file_path: "/Textures/albedo.exr", st_primvar: "st" }],
+    },
+  };
+}
+
+function exrIpc(texture: () => Promise<ArrayBuffer> | ArrayBuffer) {
+  return async (cmd: string, args: any) => {
+    if (cmd === "get_scene_manifest") return [meshNode("/Scene/Ball", "/Scene/Looks/Ball")];
+    if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+    if (cmd === "get_material_data") return exrTexturedMaterial(args.path);
+    if (cmd === "get_time_codes") return [];
+    if (cmd === "get_exr_texture") return texture();
+    throw new Error(`unexpected command: ${cmd}`);
+  };
+}
+
+describe("texture loading integration", () => {
+  it("decodes material EXRs through the Rust command with the configured max size and paces the attachment", async () => {
+    const gate = deferred<void>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait");
+    waitSpy.mockImplementation(() => Promise.resolve());
+    waitSpy.mockReturnValueOnce(gate.promise);
+    const previousMax = viewerSettings.maxExrSize;
+    viewerSettings.maxExrSize = 4096;
+    mockedInvoke.mockImplementation(exrIpc(() => exrFrame(2, 2)) as any);
+    try {
+      const group = await renderState.loadRenderScene();
+      expect(group).toBeTruthy();
+      expect(mockedInvoke).toHaveBeenCalledWith("get_exr_texture", {
+        path: "/Textures/albedo.exr",
+        maxSize: 4096,
+      });
+      await flushTextures();
+      // 2x2 RGBA16F: 2 * 2 * 4 channels * 2 bytes.
+      expect(waitSpy).toHaveBeenCalledWith(32);
+      // The attach waits on the pacer frame before resolving the texture promise.
+      expect((findMesh(group!).material as THREE.MeshPhysicalMaterial).map).toBeNull();
+      gate.resolve();
+      await flushTextures();
+      expect((findMesh(group!).material as THREE.MeshPhysicalMaterial).map).toBeTruthy();
+    } finally {
+      viewerSettings.maxExrSize = previousMax;
+      clearRenderCaches();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("reports handoff progress and completion while keeping the scene ready", async () => {
+    const frame = deferred<ArrayBuffer>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const progress = vi.fn();
+    mockedInvoke.mockImplementation(exrIpc(() => frame.promise) as any);
+    try {
+      const group = await renderState.loadRenderScene(0, {}, undefined, progress);
+      expect(group).toBeTruthy();
+      expect(renderState.status).toBe("ready");
+      expect(progress).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
+
+      frame.resolve(exrFrame(2, 2));
+      await flushTextures();
+
+      expect(progress.mock.calls).toEqual([[{ done: 0, total: 1 }], [{ done: 1, total: 1 }], [null]]);
+      expect(renderState.status).toBe("ready");
+    } finally {
+      clearRenderCaches();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("keeps reporting texture progress across a playback step of the same load", async () => {
+    const frame = deferred<ArrayBuffer>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const progress = vi.fn();
+    mockedInvoke.mockImplementation(exrIpc(() => frame.promise) as any);
+    try {
+      await renderState.loadRenderScene(0, {}, undefined, progress);
+      expect(progress).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
+
+      // A time step of the live scene moves the shared generation counter.
+      mockedInvoke.mockImplementationOnce((async (cmd: string) => {
+        if (cmd === "get_animated_pose") return poseFrame([], packedBatch([]));
+        throw new Error(`unexpected command: ${cmd}`);
+      }) as any);
+      await renderState.setStageTime(5);
+
+      frame.resolve(exrFrame(2, 2));
+      await flushTextures();
+
+      expect(progress.mock.calls).toEqual([[{ done: 0, total: 1 }], [{ done: 1, total: 1 }], [null]]);
+    } finally {
+      clearRenderCaches();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("does not write texture progress from a superseded load", async () => {
+    const frame = deferred<ArrayBuffer>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const stale = vi.fn();
+    mockedInvoke.mockImplementation(exrIpc(() => frame.promise) as any);
+    try {
+      await renderState.loadRenderScene(0, {}, undefined, stale);
+      expect(stale).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
+
+      const current = vi.fn();
+      await renderState.loadRenderScene(0, {}, undefined, current);
+      expect(current).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
+
+      frame.resolve(exrFrame(2, 2));
+      await flushTextures();
+
+      expect(stale).toHaveBeenCalledTimes(1);
+      expect(current.mock.calls).toEqual([[{ done: 0, total: 1 }], [{ done: 1, total: 1 }], [null]]);
+    } finally {
+      clearRenderCaches();
+      waitSpy.mockRestore();
     }
   });
 });

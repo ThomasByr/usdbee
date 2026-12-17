@@ -250,11 +250,26 @@ export async function loadRustScene(viewer: RendererKit) {
   viewer.animationProgress = 0;
   // The backend stream ends at 45 %: the upper half is this build.
   loadOrchestrator.loadingProgress = { stage: "Fetching Scene Manifest", percent: 50 };
+  // The scene is ready while textures stream: keep their progress visible
+  // past integration until the tracker clears it (or the load never handed
+  // off, in which case the bar must still clear).
+  let textureHandoff = false;
   try {
     const group = await renderState.loadRenderScene(
       stageState.stageInfo?.start_time_code ?? 0,
       loadOrchestrator.dependencies ?? {},
       (stage, percent) => (loadOrchestrator.loadingProgress = { stage, percent }),
+      (progress) => {
+        if (progress === null) {
+          loadOrchestrator.loadingProgress = null;
+          return;
+        }
+        textureHandoff = true;
+        loadOrchestrator.loadingProgress = {
+          stage: `Loading Textures ${progress.done}/${progress.total}`,
+          percent: 95 + Math.floor((5 * progress.done) / progress.total),
+        };
+      },
     );
     if (group) {
       integrateScene(viewer, group);
@@ -262,7 +277,7 @@ export async function loadRustScene(viewer: RendererKit) {
       loadOrchestrator.openErrorModal("Error Rendering USD:\n\n" + renderState.error);
     }
   } finally {
-    loadOrchestrator.loadingProgress = null;
+    if (!textureHandoff) loadOrchestrator.loadingProgress = null;
   }
 }
 

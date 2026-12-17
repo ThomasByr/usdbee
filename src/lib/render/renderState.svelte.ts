@@ -24,7 +24,10 @@ import {
 } from "./posePrefetch";
 import { loadCachedTexture, clearTextureCache } from "./textureCache";
 import { clearUdimAtlases } from "./materialConverter";
-import { loadTexture } from "./textureLoaders";
+import { isExrPath, loadRustExrTexture, loadTexture } from "./textureLoaders";
+import { textureAttachPacer, textureUploadBytes } from "./textureUploadPacer";
+import { createTextureLoadTracker } from "./textureLoadProgress";
+import { viewerSettings } from "../state/viewerSettings.svelte";
 import { applyMtlxResolution, clearMtlxCache } from "../materialx/resolve";
 import { mtlxDeps } from "../materialx/deps";
 import { formatMtlxFailureNotice, formatMtlxNotice, type MtlxIgnoredEntry } from "../materialx/notice";
@@ -226,17 +229,29 @@ const fetchers: SceneFetchers = {
   // cached there, mapped per material name onto the preview surface.
   resolveMtlx,
   // F6: one decode per file — loadCachedTexture loads through the shared
-  // loader on the first reference and clones for every later one. The loader
-  // is picked by extension (EXR is a data texture, not an image; KTX2 needs
-  // the GPU's transcode target).
-  loadTexture: (filePath: string, onError: () => void) =>
-    loadCachedTexture(filePath, onError, (onLoad, onImageError) => {
+  // loader on the first reference and clones for every later one. Material
+  // EXRs decode in Rust; the rest picks by extension (KTX2 needs the GPU's
+  // transcode target). The clone attaches on a paced frame.
+  loadTexture: async (filePath: string, onError: () => void) => {
+    const texture = await loadCachedTexture(filePath, onError, (onLoad, onImageError) => {
       try {
+        if (isExrPath(filePath)) {
+          return loadRustExrTexture(
+            filePath,
+            viewerSettings.maxExrSize,
+            (path, maxSize) => invoke<ArrayBuffer>("get_exr_texture", { path, maxSize }),
+            onLoad,
+            onImageError,
+          );
+        }
         return loadTexture(filePath, convertFileSrc(filePath), onLoad, onImageError);
       } catch {
         return null;
       }
-    }),
+    });
+    await textureAttachPacer.wait(textureUploadBytes(texture));
+    return texture;
+  },
 };
 
 // Spec §8 pin: the seconds -> time-code conversion lives ONLY in this
@@ -843,8 +858,9 @@ export const renderState = $state({
     startTime = 0,
     fallbackColors: FallbackDependencies = {},
     onProgress?: BuildProgress,
+    onTextureProgress?: (progress: { done: number; total: number } | null) => void,
   ): Promise<THREE.Group | null> {
-    const work = this.loadWork(startTime, fallbackColors, onProgress);
+    const work = this.loadWork(startTime, fallbackColors, onProgress, onTextureProgress);
     // Assigned right after the call: the work body runs synchronously up to
     // its first await, so no caller can observe the gap below.
     loadPromise = work.then(() => {});
@@ -855,6 +871,7 @@ export const renderState = $state({
     startTime: number,
     fallbackColors: FallbackDependencies,
     onProgress?: BuildProgress,
+    onTextureProgress?: (progress: { done: number; total: number } | null) => void,
   ): Promise<THREE.Group | null> {
     const generation = ++loadGeneration;
     const loadId = ++sceneLoadId;
@@ -866,6 +883,18 @@ export const renderState = $state({
     // late answer is dropped instead of merging into this array.
     const ignored: MtlxIgnoredEntry[] = [];
     const failed: string[] = [];
+    // Load-scoped guard: a superseded load's late settle never writes the
+    // live bar, while a playback step of the same scene still streams.
+    const textureTracker = onTextureProgress
+      ? createTextureLoadTracker({
+          onProgress: (done, total) => {
+            if (loadId === sceneLoadId) onTextureProgress({ done, total });
+          },
+          onComplete: () => {
+            if (loadId === sceneLoadId) onTextureProgress(null);
+          },
+        })
+      : null;
     const loadFetchers: SceneFetchers = {
       ...fetchers,
       resolveMtlx: async (infos: MaterialInfo[]) => {
@@ -875,6 +904,10 @@ export const renderState = $state({
           failed.push(...resolution.failed);
         }
         return resolution;
+      },
+      loadTexture: (filePath: string, onError: () => void) => {
+        const load = fetchers.loadTexture(filePath, onError);
+        return textureTracker ? textureTracker.begin(load) : load;
       },
     };
     // A new scene invalidates every looked-ahead pose (other stage, other
@@ -918,6 +951,7 @@ export const renderState = $state({
       // approximations are complete here.
       publishMtlxNotices(ignored, failed);
       this.status = "ready";
+      if (textureTracker && loadId === sceneLoadId) textureTracker.handOff();
       // Non-blocking: playback stays continuous if it starts before the
       // codes arrive; a superseding load discards the stale reply, and a
       // failed fetch leaves the list empty (continuous times).
