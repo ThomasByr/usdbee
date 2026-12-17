@@ -95,7 +95,39 @@ fn decode_planar_frame(planar: &Planar, max_size: u32) -> Result<Vec<u8>, String
         .checked_mul(8)
         .and_then(|bytes| bytes.checked_add(12))
         .ok_or_else(|| "output frame size overflow".to_string())?;
+    let mut frame = vec![0_u8; frame_len];
+    write_header(&mut frame, out_width, out_height)?;
+    if let Some(pixels) = frame_pixel_words(&mut frame) {
+        fill_planar_pixels(planar, out_width, out_height, pixels);
+        return Ok(frame);
+    }
     let mut pixels = vec![0_u32; packed_len];
+    fill_planar_pixels(planar, out_width, out_height, &mut pixels);
+    write_packed_bytes(&pixels, &mut frame[12..])?;
+    Ok(frame)
+}
+
+fn frame_pixel_words(frame: &mut [u8]) -> Option<&mut [u32]> {
+    if frame.len() < 12 || !cfg!(target_endian = "little") {
+        return None;
+    }
+    let pixel_bytes = &mut frame[12..];
+    if !pixel_bytes.len().is_multiple_of(4) || !(pixel_bytes.as_ptr() as usize).is_multiple_of(4) {
+        return None;
+    }
+    // SAFETY: the byte slice is 4-byte aligned and a multiple of four bytes
+    // long, and every u32 bit pattern is valid. On little-endian targets each
+    // u32's bytes match the packed RGBA16F LE layout. The slice borrows
+    // frame's pixels, so the allocation stays owned by `frame`.
+    Some(unsafe {
+        std::slice::from_raw_parts_mut(
+            pixel_bytes.as_mut_ptr().cast::<u32>(),
+            pixel_bytes.len() / 4,
+        )
+    })
+}
+
+fn fill_planar_pixels(planar: &Planar, out_width: usize, out_height: usize, pixels: &mut [u32]) {
     let r = half_bits_slice(&planar.r);
     let g = half_bits_slice(&planar.g);
     let b = half_bits_slice(&planar.b);
@@ -103,7 +135,7 @@ fn decode_planar_frame(planar: &Planar, max_size: u32) -> Result<Vec<u8>, String
     let rows_per_thread = out_height.div_ceil(threads);
 
     if out_width == planar.width && out_height == planar.height {
-        let mut rest = pixels.as_mut_slice();
+        let mut rest = pixels;
         let mut y0 = 0_usize;
         std::thread::scope(|scope| {
             while !rest.is_empty() {
@@ -130,7 +162,7 @@ fn decode_planar_frame(planar: &Planar, max_size: u32) -> Result<Vec<u8>, String
             ys: &ys,
         };
         let params = &params;
-        let mut rest = pixels.as_mut_slice();
+        let mut rest = pixels;
         let mut oy0 = 0_usize;
         std::thread::scope(|scope| {
             while !rest.is_empty() {
@@ -142,11 +174,6 @@ fn decode_planar_frame(planar: &Planar, max_size: u32) -> Result<Vec<u8>, String
             }
         });
     }
-
-    let mut frame = vec![0_u8; frame_len];
-    write_header(&mut frame, out_width, out_height)?;
-    write_packed_bytes(&pixels, &mut frame[12..])?;
-    Ok(frame)
 }
 
 fn interleave_rows_safe(
@@ -158,6 +185,7 @@ fn interleave_rows_safe(
     y0: usize,
     dst: &mut [u32],
 ) {
+    let alpha_hi = u32::from(ALPHA_ONE) << 16;
     let rows = dst.len() / (width * 2);
     let mut ly = 0_usize;
     while ly < rows {
@@ -165,33 +193,23 @@ fn interleave_rows_safe(
         let src_y = height - 1 - (y0 + ly);
         let base = src_y * width;
         let out = ly * width * 2;
-        if width.is_multiple_of(2) {
-            let pairs = width / 2;
-            let mut i = 0_usize;
-            while i < pairs {
-                let idx = base + i * 2;
-                let r0 = u32::from(r[idx]);
-                let r1 = u32::from(r[idx + 1]);
-                let g0 = u32::from(g[idx]);
-                let g1 = u32::from(g[idx + 1]);
-                let b0 = u32::from(b[idx]);
-                let b1 = u32::from(b[idx + 1]);
-                let o = out + i * 4;
-                dst[o] = r0 | (g0 << 16);
-                dst[o + 1] = b0 | (u32::from(ALPHA_ONE) << 16);
-                dst[o + 2] = r1 | (g1 << 16);
-                dst[o + 3] = b1 | (u32::from(ALPHA_ONE) << 16);
-                i += 1;
-            }
-        } else {
-            let mut x = 0_usize;
-            while x < width {
-                let idx = base + x;
-                let o = out + x * 2;
-                dst[o] = u32::from(r[idx]) | (u32::from(g[idx]) << 16);
-                dst[o + 1] = u32::from(b[idx]) | (u32::from(ALPHA_ONE) << 16);
-                x += 1;
-            }
+        let mut x = 0_usize;
+        while x + 1 < width {
+            let idx = base + x;
+            let o = out + x * 2;
+            dst[o] = u32::from(r[idx]) | (u32::from(g[idx]) << 16);
+            dst[o + 1] = u32::from(b[idx]) | alpha_hi;
+            let idx = idx + 1;
+            let o = o + 2;
+            dst[o] = u32::from(r[idx]) | (u32::from(g[idx]) << 16);
+            dst[o + 1] = u32::from(b[idx]) | alpha_hi;
+            x += 2;
+        }
+        if x < width {
+            let idx = base + x;
+            let o = out + x * 2;
+            dst[o] = u32::from(r[idx]) | (u32::from(g[idx]) << 16);
+            dst[o + 1] = u32::from(b[idx]) | alpha_hi;
         }
         ly += 1;
     }
@@ -210,30 +228,50 @@ struct ShrinkParams<'a> {
 }
 
 fn shrink_rows_safe(params: &ShrinkParams, oy0: usize, dst: &mut [u32]) {
-    let rows = dst.len() / (params.out_width * 2);
+    let alpha_hi = u32::from(ALPHA_ONE) << 16;
+    let r = params.r;
+    let g = params.g;
+    let b = params.b;
+    let table = params.table;
+    let src_width = params.src_width;
+    let src_last = params.src_height - 1;
+    let out_width = params.out_width;
+    let xs = params.xs;
+    let ys = params.ys;
+    let rows = dst.len() / (out_width * 2);
     let mut ly = 0_usize;
     while ly < rows {
         let oy = oy0 + ly;
-        let y_start = params.ys[oy * 2];
-        let y_end = params.ys[oy * 2 + 1];
+        let y_start = ys[oy * 2];
+        let y_end = ys[oy * 2 + 1];
+        let dst_row = &mut dst[ly * out_width * 2..(ly + 1) * out_width * 2];
         let mut ox = 0_usize;
-        while ox < params.out_width {
-            let x_start = params.xs[ox * 2];
-            let x_end = params.xs[ox * 2 + 1];
+        while ox < out_width {
+            let x_start = xs[ox * 2];
+            let x_end = xs[ox * 2 + 1];
             let mut s0 = 0.0_f32;
             let mut s1 = 0.0_f32;
             let mut s2 = 0.0_f32;
             let mut y = y_start;
             while y < y_end {
-                let src_y = params.src_height - 1 - y;
-                let base = src_y * params.src_width;
+                let base = (src_last - y) * src_width;
                 let mut x = x_start;
-                while x < x_end {
+                while x + 1 < x_end {
                     let idx = base + x;
-                    s0 += params.table[usize::from(params.r[idx])];
-                    s1 += params.table[usize::from(params.g[idx])];
-                    s2 += params.table[usize::from(params.b[idx])];
-                    x += 1;
+                    s0 += table[usize::from(r[idx])];
+                    s1 += table[usize::from(g[idx])];
+                    s2 += table[usize::from(b[idx])];
+                    let idx = idx + 1;
+                    s0 += table[usize::from(r[idx])];
+                    s1 += table[usize::from(g[idx])];
+                    s2 += table[usize::from(b[idx])];
+                    x += 2;
+                }
+                if x < x_end {
+                    let idx = base + x;
+                    s0 += table[usize::from(r[idx])];
+                    s1 += table[usize::from(g[idx])];
+                    s2 += table[usize::from(b[idx])];
                 }
                 y += 1;
             }
@@ -241,9 +279,9 @@ fn shrink_rows_safe(params: &ShrinkParams, oy0: usize, dst: &mut [u32]) {
             let r16 = f16::from_f32(s0 / count).to_bits();
             let g16 = f16::from_f32(s1 / count).to_bits();
             let b16 = f16::from_f32(s2 / count).to_bits();
-            let o = (ly * params.out_width + ox) * 2;
-            dst[o] = u32::from(r16) | (u32::from(g16) << 16);
-            dst[o + 1] = u32::from(b16) | (u32::from(ALPHA_ONE) << 16);
+            let o = ox * 2;
+            dst_row[o] = u32::from(r16) | (u32::from(g16) << 16);
+            dst_row[o + 1] = u32::from(b16) | alpha_hi;
             ox += 1;
         }
         ly += 1;
@@ -867,6 +905,30 @@ mod tests {
         let mut bytes = [0u8; 8];
         write_pixel_bytes_portable(&mixed, &mut bytes).unwrap();
         assert_eq!(bytes, [0x34, 0x12, 0x78, 0x56, 0xbc, 0x9a, 0xf0, 0xde]);
+    }
+
+    #[test]
+    #[cfg(target_endian = "little")]
+    fn frame_pixel_words_uses_aligned_pixel_bytes_only() {
+        let mut buf = vec![0_u8; 64];
+        let base = buf.as_ptr() as usize;
+        let aligned_offset = (4 - (base + 12) % 4) % 4;
+        let frame = &mut buf[aligned_offset..aligned_offset + 20];
+        let words = frame_pixel_words(frame).expect("4-byte aligned pixels");
+        assert_eq!(words.len(), 2);
+        words[0] = 0x5678_1234;
+        words[1] = 0xdef0_9abc;
+        assert_eq!(
+            &frame[12..],
+            &[0x34, 0x12, 0x78, 0x56, 0xbc, 0x9a, 0xf0, 0xde]
+        );
+
+        let misaligned_offset = (aligned_offset + 1) % 4;
+        let frame = &mut buf[misaligned_offset..misaligned_offset + 20];
+        assert!(frame_pixel_words(frame).is_none());
+
+        let mut short = [0_u8; 8];
+        assert!(frame_pixel_words(&mut short).is_none());
     }
 
     #[test]
