@@ -8,8 +8,8 @@
 
 [![Rust](https://img.shields.io/badge/Rust-1.96+-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![OpenUSD](https://img.shields.io/badge/OpenUSD.rs-0.9.0-green?logo=openlayers&logoColor=white)](https://docs.rs/openusd/0.8.0/openusd/)
-[![Tauri](https://img.shields.io/badge/Tauri-2.10+-blue?logo=tauri&logoColor=white)](https://tauri.app/)
-[![Svelte](https://img.shields.io/badge/Svelte-5.50+-ff3e00?logo=svelte&logoColor=white)](https://svelte.dev/)
+[![Tauri](https://img.shields.io/badge/Tauri-2.12+-blue?logo=tauri&logoColor=white)](https://tauri.app/)
+[![Svelte](https://img.shields.io/badge/Svelte-5.57+-ff3e00?logo=svelte&logoColor=white)](https://svelte.dev/)
 [![Three.js](https://img.shields.io/badge/Three.js-0.183+-black?logo=three.js&logoColor=white)](https://threejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![GitHub profile](https://img.shields.io/badge/GitHub-ThomasByr-181717?logo=github&logoColor=white)](https://github.com/ThomasByr)
