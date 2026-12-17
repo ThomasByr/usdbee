@@ -39,6 +39,7 @@
     metalnessScale = $bindable(),
     udimMipmaps = $bindable(),
     shadowBiasScale = $bindable(),
+    maxExrSize = $bindable(2048),
     cameras = [],
     activeCameraPath = null,
     pickCamera = async (_path: string | null) => {},
@@ -306,6 +307,13 @@
         <option value={4}>4x</option>
         <option value={8}>8x</option>
         <option value={16}>16x (Max Quality)</option>
+      </select>
+    </label>
+    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      EXR Max Resolution
+      <select bind:value={maxExrSize} onchange={saveGraphicsPreferences} class="dropdown">
+        <option value={2048}>2048 px (Default)</option>
+        <option value={4096}>4096 px</option>
       </select>
     </label>
     <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">

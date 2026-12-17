@@ -22,6 +22,7 @@ beforeEach(() => {
   viewerSettings.udimMipmaps = false;
   viewerSettings.shadowBiasScale = 1;
   viewerSettings.toneExposure = 0.4;
+  viewerSettings.maxExrSize = 2048;
 });
 
 describe("graphics preferences", () => {
@@ -110,6 +111,28 @@ describe("graphics preferences", () => {
     loadGraphicsPreferences();
 
     expect(viewerSettings.toneExposure).toBe(1.5);
+  });
+
+  it("defaults the max EXR size to 2048", () => {
+    expect(viewerSettings.maxExrSize).toBe(2048);
+  });
+
+  it("round-trips the max EXR size", () => {
+    viewerSettings.maxExrSize = 4096;
+    saveGraphicsPreferences();
+
+    viewerSettings.maxExrSize = 2048;
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.maxExrSize).toBe(4096);
+  });
+
+  it("rejects an invalid stored max EXR size", () => {
+    localStorage.setItem("usdbee_graphics", JSON.stringify({ maxExrSize: 1024 }));
+
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.maxExrSize).toBe(2048);
   });
 
   it("keeps the defaults when an older blob carries no lighting keys", () => {

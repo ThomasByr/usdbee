@@ -29,6 +29,7 @@ export const viewerSettings = $state({
   metalnessScale: 1.0,
   udimMipmaps: false,
   shadowBiasScale: 1.0,
+  maxExrSize: 2048 as 2048 | 4096,
 });
 
 export function saveGraphicsPreferences() {
@@ -57,6 +58,7 @@ export function saveGraphicsPreferences() {
       metalnessScale: viewerSettings.metalnessScale,
       udimMipmaps: viewerSettings.udimMipmaps,
       shadowBiasScale: viewerSettings.shadowBiasScale,
+      maxExrSize: viewerSettings.maxExrSize,
     }),
   );
 }
@@ -91,6 +93,7 @@ export function loadGraphicsPreferences() {
       if (parsed.metalnessScale !== undefined) viewerSettings.metalnessScale = parsed.metalnessScale;
       if (parsed.udimMipmaps !== undefined) viewerSettings.udimMipmaps = parsed.udimMipmaps;
       if (parsed.shadowBiasScale !== undefined) viewerSettings.shadowBiasScale = parsed.shadowBiasScale;
+      viewerSettings.maxExrSize = parsed.maxExrSize === 4096 ? 4096 : 2048;
     } catch (e) {
       console.warn("Failed to load graphics preferences", e);
     }

@@ -664,6 +664,7 @@
             bind:metalnessScale={viewerSettings.metalnessScale}
             bind:udimMipmaps={viewerSettings.udimMipmaps}
             bind:shadowBiasScale={viewerSettings.shadowBiasScale}
+            bind:maxExrSize={viewerSettings.maxExrSize}
             cameras={viewer.stageCameras}
             activeCameraPath={viewer.pinnedCamera ? viewer.pinnedCameraPath : null}
             pickCamera={pickRenderingCamera}

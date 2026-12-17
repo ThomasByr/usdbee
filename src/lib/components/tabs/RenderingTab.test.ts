@@ -77,6 +77,7 @@ const BASE = {
   metalnessScale: 1,
   udimMipmaps: false,
   shadowBiasScale: 1,
+  maxExrSize: 2048,
   saveGraphicsPreferences: () => {},
 };
 
@@ -357,6 +358,25 @@ describe("RenderingTab material settings", () => {
     checkbox!.checked = true;
     checkbox!.dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the EXR max resolution select and saves changes", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save, maxExrSize: 4096 });
+    await tick();
+    const group = groupNamed("Quality & Textures");
+    const label = [...group.querySelectorAll("label")].find((entry) =>
+      entry.textContent?.includes("EXR Max Resolution"),
+    );
+    const select = label?.querySelector("select") as HTMLSelectElement | null;
+    if (select === null || select === undefined) throw new Error("no EXR Max Resolution select rendered");
+
+    expect([...select.options].map((option) => option.value)).toEqual(["2048", "4096"]);
+    expect(select.value).toBe("4096");
+
+    await choose(select, "2048");
+
     expect(save).toHaveBeenCalledTimes(1);
   });
 
