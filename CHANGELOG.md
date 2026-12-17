@@ -8,6 +8,9 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 ## [Unreleased]
 
+- MTLX translation layer [WIP]
+- Variant switching
+
 ## [1.3.0] - 2026-12-09
 
 - Bump `openusd` rust from `0.8.0` to `0.9.0`
