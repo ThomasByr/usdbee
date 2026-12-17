@@ -146,7 +146,7 @@ KTX2 falls back to the material colour, and `.hdr` files are not sampled.
 
 Materials are UsdPreviewSurface only. Some MTLX materials are rendered through a best effort translation layer.
 MDL shaders are not read: a scene that references one still opens, and the skipped files are listed
-in the Stage messages dialog. UsdLux lights drive the viewport with Lighting source when set to Auto or Scene.
+in the Stage messages dialog.
 
 </details>
 
