@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_os = "windows")]
 const ENV_VAR: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 const CONFIG_DIR: &str = "com.tbyr.usdbee";
 const PREFS_FILE: &str = "gpu.json";
@@ -49,19 +50,27 @@ pub fn switch_for(mode: GpuMode) -> Option<&'static str> {
     }
 }
 
-// Appends the mode's switch to any existing browser arguments and keeps the
-// value the user already set.
+// Appends the mode's switch to any existing browser arguments, dropping both
+// GPU switches first so a stale opposite switch cannot win.
 pub fn browser_arg_value(existing: Option<&str>, mode: GpuMode) -> Option<String> {
     let trimmed = existing.map(str::trim).filter(|value| !value.is_empty());
     let Some(switch) = switch_for(mode) else {
         return trimmed.map(str::to_string);
     };
-    match trimmed {
-        Some(text) if text.split_whitespace().any(|token| token == switch) => {
-            Some(text.to_string())
-        }
-        Some(text) => Some(format!("{text} {switch}")),
-        None => Some(switch.to_string()),
+    let other = switch_for(GpuMode::High).unwrap();
+    let other_switch = switch_for(GpuMode::Low).unwrap();
+    let kept = trimmed
+        .map(|text| {
+            text.split_whitespace()
+                .filter(|token| *token != other && *token != other_switch)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default();
+    if kept.is_empty() {
+        Some(switch.to_string())
+    } else {
+        Some(format!("{kept} {switch}"))
     }
 }
 
@@ -263,6 +272,27 @@ mod tests {
                 GpuMode::Low
             ),
             Some("--ignore-gpu-blocklist --force_low_power_gpu".to_string())
+        );
+        assert_eq!(
+            browser_arg_value(
+                Some("--ignore-gpu-blocklist --force_high_performance_gpu --disable-gpu-sandbox"),
+                GpuMode::Low
+            ),
+            Some("--ignore-gpu-blocklist --disable-gpu-sandbox --force_low_power_gpu".to_string())
+        );
+        assert_eq!(
+            browser_arg_value(
+                Some("--ignore-gpu-blocklist --force_low_power_gpu"),
+                GpuMode::High
+            ),
+            Some("--ignore-gpu-blocklist --force_high_performance_gpu".to_string())
+        );
+        assert_eq!(
+            browser_arg_value(
+                Some("--ignore-gpu-blocklist --force_high_performance_gpu"),
+                GpuMode::Auto
+            ),
+            Some("--ignore-gpu-blocklist --force_high_performance_gpu".to_string())
         );
     }
 
