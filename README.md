@@ -98,8 +98,7 @@ To get the file used in the demo, you can use the
 [Carbon Frame Bike](https://github.com/usd-wg/assets/tree/main/full_assets/CarbonFrameBike).
 
 ```sh
-curl -L -o assets/CarbonFrameBike.usdz \
-  https://github.com/usd-wg/assets/raw/refs/heads/main/full_assets/CarbonFrameBike/CarbonFrameBike.usdz
+curl -L -o assets/CarbonFrameBike.usdz https://github.com/usd-wg/assets/raw/refs/heads/main/full_assets/CarbonFrameBike/CarbonFrameBike.usdz
 ```
 
 Then open the `assets/CarbonFrameBike.usdz` file in USDBEE.
