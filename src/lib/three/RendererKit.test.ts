@@ -318,3 +318,25 @@ describe("reset camera view", () => {
     expect(kit.fov).toBe(75);
   });
 });
+
+describe("active gpu name", () => {
+  it("reads the friendly name from the debug renderer info", () => {
+    const { kit } = makeKit(false);
+    const raw =
+      "ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU (0x000028E0) Direct3D11 vs_5_0 ps_5_0, D3D11)";
+    const gl = {
+      getExtension: vi.fn(() => ({ UNMASKED_RENDERER_WEBGL: 0x9246 })),
+      getParameter: vi.fn(() => raw),
+    };
+    kit.renderer = {
+      ...(kit.renderer as unknown as Record<string, unknown>),
+      getContext: () => gl,
+    } as unknown as THREE.WebGLRenderer;
+
+    expect(kit.activeGpuName()).toBe("NVIDIA GeForce RTX 4060 Laptop GPU");
+  });
+
+  it("returns Unknown when no renderer exists", () => {
+    expect(new RendererKit().activeGpuName()).toBe("Unknown");
+  });
+});

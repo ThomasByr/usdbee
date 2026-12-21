@@ -12,6 +12,7 @@ import { SHADOW_BASE_BIAS, initOnDemandShadows, renderWithShadowUpdate } from "#
 import { nextFrameTime, shouldRenderFrame } from "#lib/three/fpsLimiter.js";
 import { configureTextureSupport } from "#lib/render/textureLoaders.js";
 import type { CameraInfo, LightInfo } from "#lib/stage/types.js";
+import { gpuNameFromRenderer } from "#lib/three/gpuName.js";
 
 export class RendererKit {
   canvas: HTMLCanvasElement | null = null;
@@ -218,6 +219,10 @@ export class RendererKit {
     }
 
     this.animate();
+  }
+
+  public activeGpuName(): string {
+    return gpuNameFromRenderer(this.renderer);
   }
 
   private animate = (time: DOMHighResTimeStamp = 0) => {
