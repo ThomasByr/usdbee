@@ -16,5 +16,9 @@ export function shouldRenderFrame(now: number, lastFrameTime: number, interval: 
  * one, so skipped frames leave no phase error behind.
  */
 export function nextFrameTime(now: number, lastFrameTime: number, interval: number): number {
-  return now - ((now - lastFrameTime) % interval);
+  const elapsed = now - lastFrameTime;
+  // A render inside the epsilon window has not completed a whole interval,
+  // but the anchor must still move to the next grid point or the next tick
+  // renders again immediately.
+  return lastFrameTime + Math.max(1, Math.floor(elapsed / interval)) * interval;
 }

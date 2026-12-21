@@ -41,11 +41,14 @@ describe("shouldRenderFrame", () => {
     expect(renders).toHaveLength(120);
   });
 
-  it("skips and renders in a fixed pattern on a 144 Hz callback stream", () => {
-    // 144 Hz callbacks, maxFps 60: roughly two of three callbacks are skipped.
-    const { renders } = simulate(ticks(6.9, 600), INTERVAL_60);
-    expect(renders.length).toBeGreaterThan(200);
-    expect(renders.length).toBeLessThan(300);
+  it("never exceeds the cap on high-refresh callback streams", () => {
+    // At 90, 120, 144, 165 and 240 Hz callbacks the gate must hold 60 fps.
+    for (const hz of [90, 120, 144, 165, 240]) {
+      const seconds = 60;
+      const { renders } = simulate(ticks(1000 / hz, hz * seconds), INTERVAL_60);
+      expect(renders.length).toBeLessThanOrEqual(Math.ceil(60 * seconds) + 1);
+      expect(renders.length).toBeGreaterThanOrEqual(0.98 * 60 * seconds);
+    }
   });
 
   it("keeps the render cadence from drifting", () => {
@@ -89,10 +92,10 @@ describe("nextFrameTime", () => {
     expect(nextFrameTime(34.5, 16.666666666666668, INTERVAL_60)).toBeCloseTo(2 * INTERVAL_60, 6);
   });
 
-  it("does not advance inside the epsilon window", () => {
-    // A render that fires one millisecond early keeps the anchor where it was,
-    // so the next render is not pushed a whole interval later.
+  it("advances inside the epsilon window", () => {
+    // A render that fires one millisecond early must still move the anchor to
+    // the next grid point, or the next tick renders again immediately.
     const early = INTERVAL_60 - FPS_EPSILON_MS + 0.5;
-    expect(nextFrameTime(early, 0, INTERVAL_60)).toBe(0);
+    expect(nextFrameTime(early, 0, INTERVAL_60)).toBe(INTERVAL_60);
   });
 });
