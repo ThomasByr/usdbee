@@ -5,6 +5,7 @@ mod commands;
 pub mod exr_decode;
 pub mod exr_texture;
 mod fetcher;
+pub mod gpu_prefs;
 pub use commands::{open_usd_file_path, LoadGate, OPEN_IN_FLIGHT_MESSAGE};
 pub use fetcher::get_usdbee_cache_dir;
 pub mod lights;
@@ -125,6 +126,8 @@ fn build_system_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<
 pub fn run() {
     // Must run before Tauri starts: the web process reads the variable at spawn.
     webkit_compat::init();
+    // Must run before Tauri creates the webview: WebView2 reads the arguments at spawn.
+    gpu_prefs::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if cli::wants_help(&args) {
         println!("{}", cli::USAGE);
@@ -276,7 +279,9 @@ pub fn run() {
             updater_prefs::get_update_auto_check,
             updater_prefs::set_update_auto_check,
             webkit_compat::compat_status,
-            webkit_compat::set_compat_pref
+            webkit_compat::set_compat_pref,
+            gpu_prefs::gpu_status,
+            gpu_prefs::set_gpu_pref
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

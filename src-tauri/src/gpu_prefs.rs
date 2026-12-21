@@ -1,0 +1,303 @@
+// The GPU preference is read before Tauri starts and becomes a WebView2
+// browser argument on Windows. The decision is pure so tests never touch the
+// process environment.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+
+const ENV_VAR: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+const CONFIG_DIR: &str = "com.tbyr.usdbee";
+const PREFS_FILE: &str = "gpu.json";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GpuMode {
+    Auto,
+    #[default]
+    High,
+    Low,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct GpuPrefs {
+    #[serde(default)]
+    pub mode: GpuMode,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct GpuReport {
+    pub supported: bool,
+    pub switchable: bool,
+    pub high_name: Option<String>,
+    pub low_name: Option<String>,
+    pub running_mode: GpuMode,
+    pub stored_mode: GpuMode,
+}
+
+// The report of the process that is already running. The webview reads the
+// browser arguments at spawn time, so a later change cannot reach it.
+static REPORT: OnceLock<GpuReport> = OnceLock::new();
+
+pub fn switch_for(mode: GpuMode) -> Option<&'static str> {
+    match mode {
+        GpuMode::Auto => None,
+        GpuMode::High => Some("--force_high_performance_gpu"),
+        GpuMode::Low => Some("--force_low_power_gpu"),
+    }
+}
+
+// Appends the mode's switch to any existing browser arguments and keeps the
+// value the user already set.
+pub fn browser_arg_value(existing: Option<&str>, mode: GpuMode) -> Option<String> {
+    let trimmed = existing.map(str::trim).filter(|value| !value.is_empty());
+    let Some(switch) = switch_for(mode) else {
+        return trimmed.map(str::to_string);
+    };
+    match trimmed {
+        Some(text) if text.split_whitespace().any(|token| token == switch) => {
+            Some(text.to_string())
+        }
+        Some(text) => Some(format!("{text} {switch}")),
+        None => Some(switch.to_string()),
+    }
+}
+
+pub fn prefs_path_from(base: Option<PathBuf>) -> Option<PathBuf> {
+    base.map(|dir| dir.join(CONFIG_DIR).join(PREFS_FILE))
+}
+
+fn prefs_path() -> Option<PathBuf> {
+    prefs_path_from(dirs::config_dir())
+}
+
+pub fn read_prefs(path: &Path) -> GpuMode {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<GpuPrefs>(&raw).ok())
+        .map(|prefs| prefs.mode)
+        .unwrap_or(GpuMode::High)
+}
+
+pub fn write_prefs(path: &Path, prefs: &GpuPrefs) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+    }
+    let json = serde_json::to_string_pretty(prefs)
+        .map_err(|e| format!("Failed to encode the GPU preference: {e}"))?;
+    std::fs::write(path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+pub fn report_from(
+    supported: bool,
+    high_name: Option<String>,
+    low_name: Option<String>,
+    running_mode: GpuMode,
+    stored_mode: GpuMode,
+) -> GpuReport {
+    let switchable =
+        supported && high_name.is_some() && low_name.is_some() && high_name != low_name;
+    GpuReport {
+        supported,
+        switchable,
+        high_name,
+        low_name,
+        running_mode,
+        stored_mode,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn adapter_names() -> (Option<String>, Option<String>) {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory2, IDXGIAdapter1, IDXGIFactory6, DXGI_ADAPTER_FLAG_SOFTWARE,
+        DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
+        DXGI_GPU_PREFERENCE_MINIMUM_POWER,
+    };
+
+    fn adapter_name(factory: &IDXGIFactory6, preference: DXGI_GPU_PREFERENCE) -> Option<String> {
+        let adapter: IDXGIAdapter1 =
+            unsafe { factory.EnumAdapterByGpuPreference(0, preference).ok()? };
+        let desc = unsafe { adapter.GetDesc1().ok()? };
+        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            return None;
+        }
+        let end = desc
+            .Description
+            .iter()
+            .position(|&code| code == 0)
+            .unwrap_or(desc.Description.len());
+        let name = String::from_utf16_lossy(&desc.Description[..end]);
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            None
+        } else {
+            Some(name)
+        }
+    }
+
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) else {
+            return (None, None);
+        };
+        (
+            adapter_name(&factory, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
+            adapter_name(&factory, DXGI_GPU_PREFERENCE_MINIMUM_POWER),
+        )
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn adapter_names() -> (Option<String>, Option<String>) {
+    (None, None)
+}
+
+pub fn init() -> GpuReport {
+    let stored_mode = prefs_path()
+        .map(|path| read_prefs(&path))
+        .unwrap_or(GpuMode::High);
+    let supported = cfg!(target_os = "windows");
+    let (high_name, low_name) = adapter_names();
+    #[cfg(target_os = "windows")]
+    {
+        let existing = std::env::var(ENV_VAR).ok();
+        if let Some(value) = browser_arg_value(existing.as_deref(), stored_mode) {
+            std::env::set_var(ENV_VAR, value);
+        }
+    }
+    let report = report_from(supported, high_name, low_name, stored_mode, stored_mode);
+    let _ = REPORT.set(report.clone());
+    let label = match stored_mode {
+        GpuMode::Auto => "auto",
+        GpuMode::High => "high",
+        GpuMode::Low => "low",
+    };
+    println!("usdbee: GPU preference: {label}");
+    report
+}
+
+#[tauri::command]
+pub fn gpu_status() -> GpuReport {
+    let mut report = REPORT.get().cloned().unwrap_or_else(|| {
+        report_from(
+            cfg!(target_os = "windows"),
+            None,
+            None,
+            GpuMode::High,
+            GpuMode::High,
+        )
+    });
+    if let Some(path) = prefs_path() {
+        report.stored_mode = read_prefs(&path);
+    }
+    report
+}
+
+// Only writes the file: the running webview already read its arguments.
+#[tauri::command]
+pub fn set_gpu_pref(mode: GpuMode) -> Result<(), String> {
+    let path = prefs_path().ok_or_else(|| "cannot resolve the config directory".to_string())?;
+    write_prefs(&path, &GpuPrefs { mode })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_corrupt_and_unknown_modes_fall_back_to_high() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PREFS_FILE);
+        assert_eq!(read_prefs(&path), GpuMode::High);
+        std::fs::write(&path, "{}").unwrap();
+        assert_eq!(read_prefs(&path), GpuMode::High);
+        std::fs::write(&path, "{not json").unwrap();
+        assert_eq!(read_prefs(&path), GpuMode::High);
+        std::fs::write(&path, r#"{"mode":"turbo"}"#).unwrap();
+        assert_eq!(read_prefs(&path), GpuMode::High);
+    }
+
+    #[test]
+    fn round_trips_low() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_DIR).join(PREFS_FILE);
+        write_prefs(&path, &GpuPrefs { mode: GpuMode::Low }).unwrap();
+        assert_eq!(read_prefs(&path), GpuMode::Low);
+    }
+
+    #[test]
+    fn switch_per_mode() {
+        assert_eq!(switch_for(GpuMode::Auto), None);
+        assert_eq!(
+            switch_for(GpuMode::High),
+            Some("--force_high_performance_gpu")
+        );
+        assert_eq!(switch_for(GpuMode::Low), Some("--force_low_power_gpu"));
+    }
+
+    #[test]
+    fn browser_args_composition() {
+        assert_eq!(
+            browser_arg_value(None, GpuMode::High),
+            Some("--force_high_performance_gpu".to_string())
+        );
+        assert_eq!(
+            browser_arg_value(Some(""), GpuMode::High),
+            Some("--force_high_performance_gpu".to_string())
+        );
+        assert_eq!(
+            browser_arg_value(Some("--ignore-gpu-blocklist"), GpuMode::Low),
+            Some("--ignore-gpu-blocklist --force_low_power_gpu".to_string())
+        );
+        assert_eq!(
+            browser_arg_value(Some("--ignore-gpu-blocklist"), GpuMode::Auto),
+            Some("--ignore-gpu-blocklist".to_string())
+        );
+        assert_eq!(browser_arg_value(None, GpuMode::Auto), None);
+        assert_eq!(
+            browser_arg_value(
+                Some("--ignore-gpu-blocklist --force_low_power_gpu"),
+                GpuMode::Low
+            ),
+            Some("--ignore-gpu-blocklist --force_low_power_gpu".to_string())
+        );
+    }
+
+    #[test]
+    fn report_switchable_cases() {
+        let high = Some("NVIDIA RTX".to_string());
+        let low = Some("Intel Iris Xe".to_string());
+        assert!(
+            report_from(
+                true,
+                high.clone(),
+                low.clone(),
+                GpuMode::High,
+                GpuMode::High
+            )
+            .switchable
+        );
+        assert!(!report_from(true, high.clone(), high, GpuMode::High, GpuMode::High).switchable);
+        assert!(!report_from(true, low.clone(), None, GpuMode::High, GpuMode::High).switchable);
+        assert!(
+            !report_from(
+                false,
+                Some("NVIDIA RTX".to_string()),
+                low,
+                GpuMode::High,
+                GpuMode::High
+            )
+            .switchable
+        );
+    }
+
+    #[test]
+    fn prefs_path_joins_config_dir() {
+        let path = prefs_path_from(Some(PathBuf::from("base"))).unwrap();
+        assert!(path.ends_with(Path::new(CONFIG_DIR).join(PREFS_FILE)));
+        assert_eq!(prefs_path_from(None), None);
+    }
+}

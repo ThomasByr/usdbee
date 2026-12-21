@@ -5080,6 +5080,7 @@ dependencies = [
  "ureq",
  "walkdir",
  "webkit2gtk",
+ "windows",
  "zip",
 ]
 
