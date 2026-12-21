@@ -16,7 +16,7 @@
         "width": 800,
         "height": 600,
         "visible": false,
-        "additionalBrowserArgs": "--ignore-gpu-blocklist --js-flags=--max-old-space-size=16384",
+        "additionalBrowserArgs": "--ignore-gpu-blocklist --force_high_performance_gpu --js-flags=--max-old-space-size=16384",
         "backgroundColor": "#1e1e1e",
         "theme": "Dark"
       }
