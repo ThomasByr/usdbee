@@ -15,7 +15,7 @@
   import KeyRecorder from "#lib/components/KeyRecorder.svelte";
   import SliderField from "#lib/components/SliderField.svelte";
   import Modal from "#lib/components/Modal.svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { relaunch } from "@tauri-apps/plugin-process";
   import { gpuState, loadGpuStatus, setGpuMode, type GpuMode } from "#lib/state/gpuState.svelte.js";
 
@@ -78,18 +78,83 @@
   let gpuError = $state<string | null>(null);
   let showRestartModal = $state(false);
   let relaunchError = $state<string | null>(null);
+  let gpuMenuOpen = $state(false);
+  let gpuRoot = $state<HTMLElement | null>(null);
+  let gpuTriggerEl = $state<HTMLButtonElement | null>(null);
+  let gpuOptionEls = $state<HTMLButtonElement[]>([]);
 
-  async function onGpuChange(event: Event) {
-    const select = event.currentTarget as HTMLSelectElement;
+  const gpuOptions = $derived.by(() => {
+    const report = gpuState.report;
+    if (report === null) return [];
+    return [
+      { value: "auto" as GpuMode, name: "Automatic (Windows default)", detail: null },
+      {
+        value: "high" as GpuMode,
+        name: "High performance",
+        detail: report.high_name ?? "dedicated GPU",
+      },
+      {
+        value: "low" as GpuMode,
+        name: "Power saving",
+        detail: report.low_name ?? "integrated GPU",
+      },
+    ];
+  });
+
+  const selectedGpu = $derived(gpuOptions.find((o) => o.value === gpuState.storedMode) ?? gpuOptions[0]);
+
+  async function chooseGpuMode(mode: GpuMode) {
+    gpuMenuOpen = false;
     gpuError = null;
-    const error = await setGpuMode(select.value as GpuMode);
+    const error = await setGpuMode(mode);
     if (error !== null) {
       gpuError = error;
-      select.value = gpuState.storedMode ?? "";
       return;
     }
     if (gpuState.pendingRestart) showRestartModal = true;
   }
+
+  async function onGpuTriggerKeydown(event: KeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    gpuMenuOpen = true;
+    await tick();
+    gpuOptionEls[event.key === "ArrowDown" ? 0 : gpuOptions.length - 1]?.focus();
+  }
+
+  function onGpuMenuKeydown(event: KeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const current = gpuOptionEls.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      current < 0
+        ? step > 0
+          ? 0
+          : gpuOptions.length - 1
+        : (current + step + gpuOptions.length) % gpuOptions.length;
+    gpuOptionEls[next]?.focus();
+  }
+
+  $effect(() => {
+    if (!gpuMenuOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (gpuRoot?.contains(event.target as Node)) return;
+      gpuMenuOpen = false;
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      gpuMenuOpen = false;
+      gpuTriggerEl?.focus();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  });
 
   async function restartNow() {
     relaunchError = null;
@@ -133,14 +198,54 @@
     {:else if !gpuState.report.switchable}
       <div class="theme-hint">This system has a single GPU.</div>
     {:else}
-      <label style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
-        Use GPU
-        <select class="dropdown" style="width: auto" value={gpuState.storedMode ?? ""} onchange={onGpuChange}>
-          <option value="auto">Automatic (Windows default)</option>
-          <option value="high">{`High performance — ${gpuState.report.high_name ?? "dedicated GPU"}`}</option>
-          <option value="low">{`Power saving — ${gpuState.report.low_name ?? "integrated GPU"}`}</option>
-        </select>
-      </label>
+      <div class="gpu-picker" bind:this={gpuRoot}>
+        <span id="gpu-picker-label" class="gpu-label">Use GPU</span>
+        <button
+          type="button"
+          class="dropdown gpu-trigger"
+          bind:this={gpuTriggerEl}
+          aria-haspopup="listbox"
+          aria-expanded={gpuMenuOpen}
+          aria-labelledby="gpu-picker-label"
+          onclick={() => (gpuMenuOpen = !gpuMenuOpen)}
+          onkeydown={onGpuTriggerKeydown}
+        >
+          <span class="gpu-text">
+            <span class="gpu-name">{selectedGpu.name}</span>
+            {#if selectedGpu.detail}
+              <span class="gpu-detail">{selectedGpu.detail}</span>
+            {/if}
+          </span>
+          <span class="gpu-caret" aria-hidden="true">▾</span>
+        </button>
+        {#if gpuMenuOpen}
+          <div
+            class="gpu-menu"
+            role="listbox"
+            tabindex="-1"
+            aria-labelledby="gpu-picker-label"
+            onkeydown={onGpuMenuKeydown}
+          >
+            {#each gpuOptions as option, i (option.value)}
+              <button
+                type="button"
+                role="option"
+                class="gpu-option"
+                class:selected={option.value === gpuState.storedMode}
+                aria-selected={option.value === gpuState.storedMode}
+                data-gpu-mode={option.value}
+                bind:this={gpuOptionEls[i]}
+                onclick={() => void chooseGpuMode(option.value)}
+              >
+                <span class="gpu-name">{option.name}</span>
+                {#if option.detail}
+                  <span class="gpu-detail">{option.detail}</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
     {/if}
     {#if gpuState.pendingRestart}
       <div class="theme-hint">Restart usdbee to apply.</div>
@@ -414,5 +519,100 @@
     display: flex;
     gap: 4px;
     flex-shrink: 0;
+  }
+
+  .gpu-picker {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .gpu-label {
+    font-size: 13px;
+  }
+
+  .gpu-trigger {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .gpu-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .gpu-name,
+  .gpu-detail {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .gpu-name {
+    font-size: 13px;
+  }
+
+  .gpu-detail {
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+
+  .gpu-caret {
+    flex: none;
+    font-size: 10px;
+    color: var(--text-dim);
+  }
+
+  .gpu-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px;
+    max-height: 240px;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    box-shadow: 0 4px 12px var(--shadow);
+  }
+
+  .gpu-option {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .gpu-option:hover,
+  .gpu-option:focus-visible {
+    background: var(--control-bg-active);
+  }
+
+  .gpu-option.selected {
+    background: var(--control-bg-hover);
   }
 </style>

@@ -212,19 +212,18 @@ function mockGpu(report: unknown, setError?: string): void {
   });
 }
 
-function gpuSelect(): HTMLSelectElement | null {
-  const selects = [...document.querySelectorAll<HTMLSelectElement>("select")];
-  return (
-    selects.find((select) =>
-      [...select.options].some((option) => option.textContent?.trim() === "Automatic (Windows default)"),
-    ) ?? null
-  );
+function gpuTrigger(): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>(".gpu-trigger");
 }
 
-async function changeGpu(value: string): Promise<void> {
-  const select = gpuSelect()!;
-  select.value = value;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+async function openGpuMenu(): Promise<void> {
+  gpuTrigger()!.click();
+  await settle();
+}
+
+async function changeGpu(mode: string): Promise<void> {
+  await openGpuMenu();
+  document.querySelector<HTMLButtonElement>(`[data-gpu-mode="${mode}"]`)!.click();
   await settle();
 }
 
@@ -241,31 +240,51 @@ describe("SettingsTab GPU group", () => {
     await settle();
 
     expect(document.body.textContent).toContain("Using GPU: NVIDIA GeForce RTX 4060 Laptop GPU");
-    const select = gpuSelect()!;
-    expect(select).not.toBeNull();
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      "Automatic (Windows default)",
-      "High performance — NVIDIA GeForce RTX 4060 Laptop GPU",
-      "Power saving — Intel(R) Iris(R) Xe Graphics",
-    ]);
+    const trigger = gpuTrigger()!;
+    expect(trigger).not.toBeNull();
+    expect(trigger.textContent).toContain("High performance");
+    expect(trigger.textContent).toContain("NVIDIA GeForce RTX 4060 Laptop GPU");
+
+    await openGpuMenu();
+    const options = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(options).toHaveLength(3);
+    expect(options[0]!.textContent).toContain("Automatic (Windows default)");
+    expect(options[1]!.textContent).toContain("High performance");
+    expect(options[1]!.textContent).toContain("NVIDIA GeForce RTX 4060 Laptop GPU");
+    expect(options[2]!.textContent).toContain("Power saving");
+    expect(options[2]!.textContent).toContain("Intel(R) Iris(R) Xe Graphics");
   });
 
-  it("hides the GPU select on unsupported platforms", async () => {
+  it("hides the GPU picker on unsupported platforms", async () => {
     mockGpu({ ...GPU_REPORT, supported: false });
     mountTab();
     await settle();
 
-    expect(gpuSelect()).toBeNull();
+    expect(gpuTrigger()).toBeNull();
     expect(document.body.textContent).toContain("GPU selection is available on Windows only.");
   });
 
-  it("hides the GPU select on single-GPU systems", async () => {
+  it("hides the GPU picker on single-GPU systems", async () => {
     mockGpu({ ...GPU_REPORT, switchable: false });
     mountTab();
     await settle();
 
-    expect(gpuSelect()).toBeNull();
+    expect(gpuTrigger()).toBeNull();
     expect(document.body.textContent).toContain("This system has a single GPU.");
+  });
+
+  it("closes the GPU menu on Escape", async () => {
+    mockGpu(GPU_REPORT);
+    mountTab();
+    await settle();
+
+    await openGpuMenu();
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
   });
 
   it("opens the restart modal after saving and keeps the hint on Restart Later", async () => {
@@ -276,6 +295,7 @@ describe("SettingsTab GPU group", () => {
     await changeGpu("low");
 
     expect(mockedInvoke).toHaveBeenCalledWith("set_gpu_pref", { mode: "low" });
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
     expect(document.body.textContent).toContain("Restart Required");
 
     buttonNamed("Restart Later").click();
@@ -299,14 +319,15 @@ describe("SettingsTab GPU group", () => {
     expect(mockedRelaunch).toHaveBeenCalledTimes(1);
   });
 
-  it("reverts the select and shows the error when saving fails", async () => {
+  it("reverts the trigger and shows the error when saving fails", async () => {
     mockGpu(GPU_REPORT, "disk full");
     mountTab();
     await settle();
 
     await changeGpu("low");
 
-    expect(gpuSelect()!.value).toBe("high");
+    expect(gpuTrigger()!.textContent).toContain("High performance");
+    expect(gpuTrigger()!.textContent).toContain("NVIDIA GeForce RTX 4060 Laptop GPU");
     expect(document.querySelector("[role='alert']")?.textContent).toContain("disk full");
     expect(document.body.textContent).not.toContain("Restart Required");
   });
