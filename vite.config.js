@@ -56,16 +56,13 @@ export default defineConfig(async () => ({
   },
   build: {
     chunkSizeWarningLimit: 2000,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        /** @param {string} id */
-        manualChunks(id) {
-          if (id.includes("node_modules/svelte/")) {
-            return "svelte";
-          }
-          if (id.includes("node_modules/three/")) {
-            return "three";
-          }
+        codeSplitting: {
+          groups: [
+            { name: "svelte", test: /node_modules[\\/]svelte[\\/]/ },
+            { name: "three", test: /node_modules[\\/]three[\\/]/ },
+          ],
         },
       },
     },
