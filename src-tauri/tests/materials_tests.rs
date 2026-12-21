@@ -1148,6 +1148,7 @@ fn tiles_inside_a_package_resolve_through_the_stage_resolver() {
                 .expect("tile parent")
                 .join("package.usdz")
                 .to_string_lossy()
+                .replace('\\', "/")
         ),
         "each tile names its place inside the package"
     );

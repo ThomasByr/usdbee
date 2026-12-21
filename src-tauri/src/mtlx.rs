@@ -753,8 +753,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        document_paths, image_paths, read_document, resolved, source_for, source_for_with_memo,
-        MtlxMemo,
+        clean, document_paths, image_paths, read_document, resolved, source_for,
+        source_for_with_memo, MtlxMemo,
     };
     use crate::materials::material_info;
     use crate::stage::open_stage;
@@ -1284,7 +1284,7 @@ def Xform "World" (
     <input name="file" type="filename" value="tex/a.jpg" />
   </image>
 </materialx>"#;
-        let expected = dir.path().join("tex/a.jpg").to_string_lossy().to_string();
+        let expected = clean(&dir.path().join("tex/a.jpg").to_string_lossy());
         assert_eq!(
             image_paths(text, dir.path()),
             vec![expected],
