@@ -1,20 +1,17 @@
-//! UsdSkel skinning (skinning feature, Task 2): evaluate the skeletal
-//! binding of one skinned prim at `time` and rewrite its points (and
-//! vertex-scoped authored normals) in place, in the prim's own local
-//! space — the same space `tessellation::mesh_data` reads points in.
+//! UsdSkel skinning: evaluate the skeletal binding of one skinned prim at `time` and rewrite its points (and
+//! vertex-scoped authored normals) in place, in the prim's own local space — the same space
+//! `tessellation::mesh_data` reads points in.
 //!
-//! The math is entirely the openusd-schemas `skel` toolkit: binding
-//! resolution (`BindingAPI`), the skeleton's static data (`SkeletonQuery`),
-//! the per-prim influence set (`SkinningQuery`) and the linear-blend-skinning
-//! helpers. The one piece this module owns is the space mapping: the crate's
-//! `skinned_points` returns points in SKEL space (the SkelRoot's frame), so
-//! the results must be mapped back into the mesh's local space through the
-//! mesh's local-to-SkelRoot chain `L` (points through `L⁻¹`, normals through
-//! the inverse-transpose of `L⁻¹`, renormalized).
+//! The math is entirely the openusd-schemas `skel` toolkit: binding resolution (`BindingAPI`), the skeleton's
+//! static data (`SkeletonQuery`), the per-prim influence set (`SkinningQuery`) and the linear-blend-skinning
+//! helpers. The one piece this module owns is the space mapping: the crate's `skinned_points` returns points
+//! in SKEL space (the SkelRoot's frame), so the results must be mapped back into the mesh's local space
+//! through the mesh's local-to-SkelRoot chain `L` (points through `L⁻¹`, normals through the
+//! inverse-transpose of `L⁻¹`, renormalized).
 //!
-//! The backend never panics on user data, so every crate call here is
-//! preceded by a validation guard and every failure surfaces as a readable
-//! `Err` (the tessellation caller then logs and renders the prim unskinned).
+//! The backend never panics on user data, so every crate call here is preceded by a validation guard and
+//! every failure surfaces as a readable `Err` (the tessellation caller then logs and renders the prim
+//! unskinned).
 
 use std::collections::HashMap;
 

@@ -1,17 +1,14 @@
-//! UsdGeom camera introspection (Round 2 F5): every camera prim in a composed
-//! stage -> `CameraInfo` for the look-through command. Pure over openusd types
-//! — no Tauri types; in the app this runs inside the stage-owner thread
+//! UsdGeom camera introspection: every camera prim in a composed stage -> `CameraInfo` for the look-through
+//! command. Pure over openusd types — no Tauri types; in the app this runs inside the stage-owner thread
 //! (stage.rs `GetCameras` arm) once per load.
 //!
-//! Fail-soft per prim: a camera whose typed reads break, or whose xform stack
-//! cannot be evaluated, drops itself, never the stage. The traversal never
-//! returns an error.
+//! Fail-soft per prim: a camera whose typed reads break, or whose xform stack cannot be evaluated, drops
+//! itself, never the stage. The traversal never returns an error.
 //!
-//! Authored-only vs schema fallback: `projection`, `focal_length` and both
-//! apertures fold the schema fallback (perspective, 50, 20.9550, 15.2908), so a
-//! bare `def Camera` still frames a sane view. `clipping_range` stays
-//! authored-only: USD's 1..1000000 fallback is scene-scale dependent, and the
-//! frontend picks its own near/far instead.
+//! Authored-only vs schema fallback: `projection`, `focal_length` and both apertures fold the schema fallback
+//! (perspective, 50, 20.9550, 15.2908), so a bare `def Camera` still frames a sane view. `clipping_range`
+//! stays authored-only: USD's 1..1000000 fallback is scene-scale dependent, and the frontend picks its own
+//! near/far instead.
 
 use crate::values;
 use openusd::sdf;

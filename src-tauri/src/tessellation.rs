@@ -1,24 +1,17 @@
-//! Tessellation (Phase 2, Tasks 1/5): one composed geometry prim ->
-//! render-ready data. A pure function over the openusd `Prim` — no
-//! Tauri types; in the app this runs inside the stage-owner thread.
+//! Tessellation: one composed geometry prim -> render-ready data. A pure function over the openusd `Prim` —
+//! no Tauri types; in the app this runs inside the stage-owner thread.
 //!
-//! `Mesh` prims triangulate by fanning each face `(v0, vi, vi+1)` over
-//! `faceVertexIndices` and `faceVertexCounts` (holes and bridging are out
-//! of scope; subdivision meshes render their base hull). `BasisCurves` and
-//! `NurbsCurves` prims tessellate to open 6-sided tubes (no end caps) with
-//! constant widths; a NURBS curve is sampled with de Boor first so the tube
-//! follows its curvature, while a BasisCurve keeps its control polygon;
-//! `Points` prims tessellate to a point cloud (indices empty); `Sphere` prims
-//! tessellate analytically at a fixed 24×12 density, `Cube` prims to six
-//! flat quads with per-face UVs, `Plane` prims to a single quad on the
-//! axes their `axis` names, `Cylinder` and `Cylinder_1` prims to a revolved
-//! surface with closed caps, `Cone` prims to a revolved cone on a closed base,
-//! and `Capsule` and `Capsule_1` prims to a cylinder section capped by two half
-//! spheres.
-//! Authored `normals`, `primvars:st` and `primvars:displayColor` are read
-//! at the queried time code; for meshes unauthored normals are generated
-//! as per-vertex area-weighted face-normal averages. A Mesh with
-//! `orientation = "leftHanded"` has its emitted triangle winding reversed
+//! `Mesh` prims triangulate by fanning each face `(v0, vi, vi+1)` over `faceVertexIndices` and
+//! `faceVertexCounts` (holes and bridging are out of scope; subdivision meshes render their base hull).
+//! `BasisCurves` and `NurbsCurves` prims tessellate to open 6-sided tubes (no end caps) with constant widths;
+//! a NURBS curve is sampled with de Boor first so the tube follows its curvature, while a BasisCurve keeps
+//! its control polygon; `Points` prims tessellate to a point cloud (indices empty); `Sphere` prims tessellate
+//! analytically at a fixed 24×12 density, `Cube` prims to six flat quads with per-face UVs, `Plane` prims to
+//! a single quad on the axes their `axis` names, `Cylinder` and `Cylinder_1` prims to a revolved surface with
+//! closed caps, `Cone` prims to a revolved cone on a closed base, and `Capsule` and `Capsule_1` prims to a
+//! cylinder section capped by two half spheres. Authored `normals`, `primvars:st` and `primvars:displayColor`
+//! are read at the queried time code; for meshes unauthored normals are generated as per-vertex area-weighted
+//! face-normal averages. A Mesh with `orientation = "leftHanded"` has its emitted triangle winding reversed
 //! so the renderer's right-handed front faces match USD's.
 
 use openusd::gf::{Vec2f, Vec3f};

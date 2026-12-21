@@ -1,16 +1,14 @@
-//! UsdLux light introspection (Round 2 F4): every light prim in a composed
-//! stage -> `LightInfo` for the viewport. Pure over openusd types — no Tauri
-//! types; in the app this runs inside the stage-owner thread (stage.rs
+//! UsdLux light introspection: every light prim in a composed stage -> `LightInfo` for the viewport. Pure
+//! over openusd types — no Tauri types; in the app this runs inside the stage-owner thread (stage.rs
 //! `GetLights` arm) once per load.
 //!
-//! Fail-soft per prim: a prim whose typed reads break drops itself, never the
-//! stage. The traversal never returns an error.
+//! Fail-soft per prim: a prim whose typed reads break drops itself, never the stage. The traversal never
+//! returns an error.
 //!
-//! Authored-only vs schema fallback: every shared light field and every
-//! kind-specific size folds the schema fallback, so a bare `def SphereLight`
-//! still maps to a sane light. Only `texture_file` (no declared fallback),
-//! `shaping` (present only where ShapingAPI is applied) and `enabled` (the
-//! prim's computed visibility) carry no fallback.
+//! Authored-only vs schema fallback: every shared light field and every kind-specific size folds the schema
+//! fallback, so a bare `def SphereLight` still maps to a sane light. Only `texture_file` (no declared
+//! fallback), `shaping` (present only where ShapingAPI is applied) and `enabled` (the prim's computed
+//! visibility) carry no fallback.
 
 use crate::parser::display_path;
 use crate::values;

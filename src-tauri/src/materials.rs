@@ -1,11 +1,9 @@
-//! UsdShade material introspection (Phase 2, Task 3): one composed Material
-//! (or a mesh's bound material) -> `MaterialInfo` for the viewport. Pure over
-//! openusd types — no Tauri types; in the app this runs inside the
-//! stage-owner thread (stage.rs `GetMaterial` arm).
+//! UsdShade material introspection: one composed Material (or a mesh's bound material) -> `MaterialInfo` for
+//! the viewport. Pure over openusd types — no Tauri types; in the app this runs inside the stage-owner thread
+//! (stage.rs `GetMaterial` arm).
 //!
-//! Fail-soft everywhere: unknown shader ids, unknown inputs and missing
-//! texture files degrade to absent data, never errors. Only a broken path
-//! or a composition failure is an `Err`.
+//! Fail-soft everywhere: unknown shader ids, unknown inputs and missing texture files degrade to absent data,
+//! never errors. Only a broken path or a composition failure is an `Err`.
 
 use std::collections::HashMap;
 
