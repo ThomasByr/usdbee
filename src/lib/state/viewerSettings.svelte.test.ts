@@ -22,6 +22,7 @@ beforeEach(() => {
   viewerSettings.udimMipmaps = false;
   viewerSettings.shadowBiasScale = 1;
   viewerSettings.toneExposure = 0.4;
+  viewerSettings.shadowMapType = "PCF";
   viewerSettings.maxExrSize = 2048;
 });
 
@@ -125,6 +126,24 @@ describe("graphics preferences", () => {
     loadGraphicsPreferences();
 
     expect(viewerSettings.maxExrSize).toBe(4096);
+  });
+
+  it("migrates a stored legacy PCFSoft shadow type to PCF", () => {
+    localStorage.setItem("usdbee_graphics", JSON.stringify({ shadowMapType: "PCFSoft" }));
+
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.shadowMapType).toBe("PCF");
+  });
+
+  it("round-trips the shadow map type", () => {
+    viewerSettings.shadowMapType = "VSM";
+    saveGraphicsPreferences();
+
+    viewerSettings.shadowMapType = "PCF";
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.shadowMapType).toBe("VSM");
   });
 
   it("rejects an invalid stored max EXR size", () => {

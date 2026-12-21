@@ -133,7 +133,7 @@ export class RendererKit {
     this.renderer.toneMappingExposure = 1.0;
 
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     initOnDemandShadows(this.renderer.shadowMap);
     // KTX2 transcode targets come from this renderer's WebGL extensions.
     configureTextureSupport(this.renderer);

@@ -57,7 +57,7 @@ const BASE = {
   dirIntensity: 1,
   shadowsEnabled: true,
   shadowMapSize: 1024,
-  shadowMapType: "PCFSoft",
+  shadowMapType: "PCF",
   anisotropy: 8,
   envMapIntensity: 1,
   backgroundColor: "#1e1e1e",
@@ -387,6 +387,19 @@ describe("RenderingTab material settings", () => {
     const select = materialGroup().querySelector("select") as HTMLSelectElement;
 
     expect(select.value).toBe("opaque");
+  });
+
+  it("offers only the live shadow map types, defaulting to PCF", async () => {
+    render({});
+    await tick();
+    const label = [...groupNamed("Shadows").querySelectorAll("label")].find((entry) =>
+      entry.textContent?.includes("Shadow Type"),
+    );
+    const select = label?.querySelector("select") as HTMLSelectElement | null;
+    if (select === null) throw new Error("no Shadow Type select rendered");
+
+    expect([...select.options].map((option) => option.value)).toEqual(["Basic", "PCF", "VSM"]);
+    expect(select.value).toBe("PCF");
   });
 });
 

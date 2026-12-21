@@ -1300,7 +1300,7 @@ describe("refreshSceneAfterEdit", () => {
       setPixelRatio: vi.fn(),
       transmissionResolutionScale: 1,
       toneMapping: THREE.ACESFilmicToneMapping,
-      shadowMap: { type: THREE.PCFSoftShadowMap },
+      shadowMap: { type: THREE.PCFShadowMap },
       capabilities: { getMaxAnisotropy: () => 16 },
     } as unknown as RendererKit["renderer"];
     kit.showWireframe = true;
@@ -1361,7 +1361,7 @@ describe("syncGraphicsSettings shadow triggers", () => {
   function graphicsKit(): RendererKit {
     return {
       renderer: {
-        shadowMap: { type: THREE.PCFSoftShadowMap, enabled: true, needsUpdate: false },
+        shadowMap: { type: THREE.PCFShadowMap, enabled: true, needsUpdate: false },
         toneMapping: THREE.ACESFilmicToneMapping,
         toneMappingExposure: 1,
         setPixelRatio: vi.fn(),
@@ -1398,6 +1398,30 @@ describe("syncGraphicsSettings shadow triggers", () => {
     syncGraphicsSettings(kit);
 
     expect(kit.renderer.shadowMap.type).toBe(THREE.VSMShadowMap);
+    expect(consumeShadowUpdate()).toBe(true);
+  });
+
+  it("applies PCF and requests a redraw when the shadow map type changes", () => {
+    const kit = graphicsKit();
+    kit.renderer.shadowMap.type = THREE.BasicShadowMap;
+    viewerSettings.shadowMapType = "PCF";
+    consumeShadowUpdate();
+
+    syncGraphicsSettings(kit);
+
+    expect(kit.renderer.shadowMap.type).toBe(THREE.PCFShadowMap);
+    expect(consumeShadowUpdate()).toBe(true);
+  });
+
+  it("maps a legacy PCFSoft value to PCF", () => {
+    const kit = graphicsKit();
+    kit.renderer.shadowMap.type = THREE.BasicShadowMap;
+    viewerSettings.shadowMapType = "PCFSoft";
+    consumeShadowUpdate();
+
+    syncGraphicsSettings(kit);
+
+    expect(kit.renderer.shadowMap.type).toBe(THREE.PCFShadowMap);
     expect(consumeShadowUpdate()).toBe(true);
   });
 

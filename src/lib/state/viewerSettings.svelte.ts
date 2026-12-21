@@ -8,7 +8,7 @@ export const viewerSettings = $state({
   shadowsEnabled: true,
   renderScale: 1.0,
   shadowMapSize: 2048,
-  shadowMapType: "PCFSoft",
+  shadowMapType: "PCF",
   anisotropy: 8,
   envMapIntensity: 1.0,
   toneMapping: "ACESFilmic",
@@ -71,7 +71,10 @@ export function loadGraphicsPreferences() {
       if (parsed.shadowsEnabled !== undefined) viewerSettings.shadowsEnabled = parsed.shadowsEnabled;
       if (parsed.renderScale !== undefined) viewerSettings.renderScale = parsed.renderScale;
       if (parsed.shadowMapSize !== undefined) viewerSettings.shadowMapSize = parsed.shadowMapSize;
-      if (parsed.shadowMapType !== undefined) viewerSettings.shadowMapType = parsed.shadowMapType;
+      if (parsed.shadowMapType !== undefined) {
+        // The old soft option was removed when three r183 deprecated it; PCF now uses the soft filter.
+        viewerSettings.shadowMapType = parsed.shadowMapType === "PCFSoft" ? "PCF" : parsed.shadowMapType;
+      }
       if (parsed.anisotropy !== undefined) viewerSettings.anisotropy = parsed.anisotropy;
       if (parsed.envMapIntensity !== undefined) viewerSettings.envMapIntensity = parsed.envMapIntensity;
       if (parsed.toneExposure !== undefined) viewerSettings.toneExposure = parsed.toneExposure;

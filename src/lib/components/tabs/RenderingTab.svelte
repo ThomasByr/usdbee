@@ -280,8 +280,7 @@
       Shadow Type
       <select bind:value={shadowMapType} onchange={saveGraphicsPreferences} class="dropdown">
         <option value="Basic">Basic (Fastest)</option>
-        <option value="PCF">PCF (Simple Filter)</option>
-        <option value="PCFSoft">PCF Soft (Good Default)</option>
+        <option value="PCF">PCF (Good Default)</option>
         <option value="VSM">VSM (Variance Soft)</option>
       </select>
     </label>

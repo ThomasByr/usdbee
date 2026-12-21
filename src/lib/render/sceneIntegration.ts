@@ -517,11 +517,9 @@ export function syncGraphicsSettings(viewer: RendererKit) {
     const newShadowType =
       sMapType === "Basic"
         ? THREE.BasicShadowMap
-        : sMapType === "PCF"
-          ? THREE.PCFShadowMap
-          : sMapType === "VSM"
-            ? THREE.VSMShadowMap
-            : THREE.PCFSoftShadowMap;
+        : sMapType === "VSM"
+          ? THREE.VSMShadowMap
+          : THREE.PCFShadowMap;
     if (viewer.renderer.shadowMap.type !== newShadowType) {
       viewer.renderer.shadowMap.type = newShadowType;
       needsMaterialUpdate = true;
