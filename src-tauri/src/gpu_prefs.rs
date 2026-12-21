@@ -119,17 +119,37 @@ pub fn report_from(
     }
 }
 
+// Prefs can be polluted by per-app Windows graphics preferences, so the labels
+// are derived from the enumerated hardware adapters first.
+fn choose_adapter_names(
+    adapters: &[String],
+    high_pref: Option<String>,
+    low_pref: Option<String>,
+    default_pref: Option<String>,
+) -> (Option<String>, Option<String>) {
+    let in_list = |name: Option<String>| name.filter(|n| adapters.contains(n));
+    let Some(first) = adapters.first() else {
+        return (None, None);
+    };
+    let high = in_list(high_pref).unwrap_or_else(|| first.clone());
+    let low = in_list(low_pref)
+        .filter(|n| *n != high)
+        .or_else(|| in_list(default_pref).filter(|n| *n != high))
+        .or_else(|| adapters.iter().find(|a| **a != high).cloned());
+    (Some(high), low)
+}
+
 #[cfg(target_os = "windows")]
 fn adapter_names() -> (Option<String>, Option<String>) {
+    use windows::core::Interface;
     use windows::Win32::Graphics::Dxgi::{
-        CreateDXGIFactory2, IDXGIAdapter1, IDXGIFactory6, DXGI_ADAPTER_FLAG_SOFTWARE,
-        DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE,
-        DXGI_GPU_PREFERENCE_MINIMUM_POWER,
+        CreateDXGIFactory2, IDXGIAdapter1, IDXGIFactory1, IDXGIFactory6,
+        DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE,
+        DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, DXGI_GPU_PREFERENCE_MINIMUM_POWER,
+        DXGI_GPU_PREFERENCE_UNSPECIFIED,
     };
 
-    fn adapter_name(factory: &IDXGIFactory6, preference: DXGI_GPU_PREFERENCE) -> Option<String> {
-        let adapter: IDXGIAdapter1 =
-            unsafe { factory.EnumAdapterByGpuPreference(0, preference).ok()? };
+    fn hardware_name(adapter: &IDXGIAdapter1) -> Option<String> {
         let desc = unsafe { adapter.GetDesc1().ok()? };
         if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
             return None;
@@ -139,22 +159,40 @@ fn adapter_names() -> (Option<String>, Option<String>) {
             .iter()
             .position(|&code| code == 0)
             .unwrap_or(desc.Description.len());
-        let name = String::from_utf16_lossy(&desc.Description[..end]);
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            None
-        } else {
-            Some(name)
-        }
+        let name = String::from_utf16_lossy(&desc.Description[..end])
+            .trim()
+            .to_string();
+        (!name.is_empty()).then_some(name)
+    }
+
+    fn adapter_name(factory: &IDXGIFactory6, preference: DXGI_GPU_PREFERENCE) -> Option<String> {
+        let adapter: IDXGIAdapter1 =
+            unsafe { factory.EnumAdapterByGpuPreference(0, preference).ok()? };
+        hardware_name(&adapter)
     }
 
     unsafe {
         let Ok(factory) = CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) else {
             return (None, None);
         };
-        (
+        let Ok(factory1) = factory.cast::<IDXGIFactory1>() else {
+            return (None, None);
+        };
+        let mut adapters = Vec::new();
+        let mut index = 0;
+        while let Ok(adapter) = factory1.EnumAdapters1(index) {
+            index += 1;
+            if let Some(name) = hardware_name(&adapter) {
+                if !adapters.contains(&name) {
+                    adapters.push(name);
+                }
+            }
+        }
+        choose_adapter_names(
+            &adapters,
             adapter_name(&factory, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE),
             adapter_name(&factory, DXGI_GPU_PREFERENCE_MINIMUM_POWER),
+            adapter_name(&factory, DXGI_GPU_PREFERENCE_UNSPECIFIED),
         )
     }
 }
@@ -322,6 +360,69 @@ mod tests {
             )
             .switchable
         );
+    }
+
+    #[test]
+    fn choose_adapter_names_prefers_hardware_adapters() {
+        let two = ["Intel".to_string(), "NVIDIA".to_string()];
+        let polluted = choose_adapter_names(
+            &two,
+            Some("NVIDIA".to_string()),
+            Some("NVIDIA".to_string()),
+            Some("Intel".to_string()),
+        );
+        assert_eq!(polluted.0.as_deref(), Some("NVIDIA"));
+        assert_eq!(polluted.1.as_deref(), Some("Intel"));
+        let no_default = choose_adapter_names(
+            &two,
+            Some("NVIDIA".to_string()),
+            Some("NVIDIA".to_string()),
+            None,
+        );
+        assert_eq!(no_default.0.as_deref(), Some("NVIDIA"));
+        assert_eq!(no_default.1.as_deref(), Some("Intel"));
+        let low_differs = choose_adapter_names(
+            &two,
+            Some("NVIDIA".to_string()),
+            Some("Intel".to_string()),
+            None,
+        );
+        assert_eq!(low_differs.0.as_deref(), Some("NVIDIA"));
+        assert_eq!(low_differs.1.as_deref(), Some("Intel"));
+
+        let single = ["Intel".to_string()];
+        let one = choose_adapter_names(
+            &single,
+            Some("Intel".to_string()),
+            Some("Intel".to_string()),
+            Some("Intel".to_string()),
+        );
+        assert_eq!(one.0.as_deref(), Some("Intel"));
+        assert_eq!(one.1, None);
+
+        assert_eq!(
+            choose_adapter_names(
+                &[],
+                Some("NVIDIA".to_string()),
+                Some("Intel".to_string()),
+                None
+            ),
+            (None, None)
+        );
+
+        let ab = ["A".to_string(), "B".to_string()];
+        let no_high = choose_adapter_names(&ab, None, None, None);
+        assert_eq!(no_high.0.as_deref(), Some("A"));
+        assert_eq!(no_high.1.as_deref(), Some("B"));
+
+        let software = choose_adapter_names(
+            &two,
+            Some("Microsoft Basic Render Driver".to_string()),
+            Some("Microsoft Basic Render Driver".to_string()),
+            Some("Microsoft Basic Render Driver".to_string()),
+        );
+        assert_eq!(software.0.as_deref(), Some("Intel"));
+        assert_eq!(software.1.as_deref(), Some("NVIDIA"));
     }
 
     #[test]
