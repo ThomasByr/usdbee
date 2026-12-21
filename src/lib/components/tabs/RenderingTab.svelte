@@ -1,13 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import SliderField from "$lib/components/SliderField.svelte";
+  import SliderField from "#lib/components/SliderField.svelte";
   import {
     compatState,
     loadCompatReport,
     setBannerEnabled,
     setCompatMode,
     type CompatMode,
-  } from "$lib/state/compatState.svelte";
+  } from "#lib/state/compatState.svelte.js";
 
   let {
     maxFps = $bindable(),

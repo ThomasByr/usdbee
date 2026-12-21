@@ -89,7 +89,7 @@ export function applyTransform(object: THREE.Object3D, matrix: number[]): void {
 }
 
 // Exported for renderState's in-place geometry rebuilds (Task 6).
-export function toBufferGeometry(buffer: ArrayBuffer): THREE.BufferGeometry {
+export function toBufferGeometry(buffer: ArrayBuffer | Uint8Array): THREE.BufferGeometry {
   const decoded = decodeGeometry(buffer);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(decoded.positions, 3));

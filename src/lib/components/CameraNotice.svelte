@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CAMERA_NOTICE_MS, cameraNotice } from "$lib/state/cameraNotice.svelte";
+  import { CAMERA_NOTICE_MS, cameraNotice } from "#lib/state/cameraNotice.svelte.js";
 </script>
 
 {#if cameraNotice.text !== null}

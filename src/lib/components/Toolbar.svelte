@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { editState } from "$lib/state/editState.svelte";
-  import { tabsState } from "$lib/state/tabsState.svelte";
-  import { variantModalState } from "$lib/state/variantModalState.svelte";
-  import type { RendererKit } from "$lib/three/RendererKit.svelte";
-  import type { GizmoMode } from "$lib/render/xformOps";
-  import { formatCompactCount } from "$lib/compactCount";
-  import { stageState } from "$lib/stage/stageState.svelte";
+  import { editState } from "#lib/state/editState.svelte.js";
+  import { tabsState } from "#lib/state/tabsState.svelte.js";
+  import { variantModalState } from "#lib/state/variantModalState.svelte.js";
+  import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+  import type { GizmoMode } from "#lib/render/xformOps.js";
+  import { formatCompactCount } from "#lib/compactCount.js";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
   import Icon from "./icons/Icon.svelte";
   import type { IconName } from "./icons/icons";
   import VariantModal from "./VariantModal.svelte";

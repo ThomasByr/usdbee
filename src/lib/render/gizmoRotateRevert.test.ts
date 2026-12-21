@@ -14,18 +14,18 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { renderState } from "$lib/render/renderState.svelte";
-import { stageState } from "$lib/stage/stageState.svelte";
+import { renderState } from "#lib/render/renderState.svelte.js";
+import { stageState } from "#lib/stage/stageState.svelte.js";
 import {
   disposeGizmo,
   frameSyncGizmo,
   gateCommitStageRefresh,
   gizmoPolicy,
   initGizmo,
-} from "$lib/render/gizmoCommit.svelte";
-import { refreshSceneAfterEdit } from "$lib/render/sceneIntegration";
-import type { RendererKit } from "$lib/three/RendererKit.svelte";
-import type { PrimDetails, RenderNode } from "$lib/stage/types";
+} from "#lib/render/gizmoCommit.svelte.js";
+import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
+import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+import type { PrimDetails, RenderNode } from "#lib/stage/types.js";
 
 const PATH = "/Scene/Shape";
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];

@@ -3,8 +3,8 @@
   import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { openUrl } from "@tauri-apps/plugin-opener";
-  import Modal from "$lib/components/Modal.svelte";
-  import { updateState, checkForUpdates, installUpdate } from "$lib/state/updateState.svelte";
+  import Modal from "#lib/components/Modal.svelte";
+  import { updateState, checkForUpdates, installUpdate } from "#lib/state/updateState.svelte.js";
 
   interface BuildInfo {
     version: string;

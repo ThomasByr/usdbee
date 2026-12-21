@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { ValuePayload } from "$lib/stage/types";
-  import { formatValue } from "$lib/stage/valueFormat";
+  import type { ValuePayload } from "#lib/stage/types.js";
+  import { formatValue } from "#lib/stage/valueFormat.js";
 
   let { value }: { value: ValuePayload } = $props();
 

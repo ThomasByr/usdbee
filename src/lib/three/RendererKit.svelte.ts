@@ -4,14 +4,14 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUniformsLib.js";
 // @ts-ignore
 import Stats from "three/addons/libs/stats.module.js";
-import { viewerSettings } from "$lib/state/viewerSettings.svelte";
-import { controlsState } from "$lib/state/controlsState.svelte";
+import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
+import { controlsState } from "#lib/state/controlsState.svelte.js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import * as frameDiag from "$lib/perf/frameDiag";
-import { SHADOW_BASE_BIAS, initOnDemandShadows, renderWithShadowUpdate } from "$lib/three/shadowMapUpdate";
-import { nextFrameTime, shouldRenderFrame } from "$lib/three/fpsLimiter";
-import { configureTextureSupport } from "$lib/render/textureLoaders";
-import type { CameraInfo, LightInfo } from "$lib/stage/types";
+import * as frameDiag from "#lib/perf/frameDiag.js";
+import { SHADOW_BASE_BIAS, initOnDemandShadows, renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
+import { nextFrameTime, shouldRenderFrame } from "#lib/three/fpsLimiter.js";
+import { configureTextureSupport } from "#lib/render/textureLoaders.js";
+import type { CameraInfo, LightInfo } from "#lib/stage/types.js";
 
 export class RendererKit {
   canvas: HTMLCanvasElement | null = null;

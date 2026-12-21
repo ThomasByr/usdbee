@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatKeyName } from "$lib/utils/format";
-  import { keyToken } from "$lib/utils/keys";
+  import { formatKeyName } from "#lib/utils/format.js";
+  import { keyToken } from "#lib/utils/keys.js";
 
   let {
     binding = $bindable(),

@@ -5,8 +5,8 @@ import { mount, tick, unmount } from "svelte";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 import { invoke } from "@tauri-apps/api/core";
-import type { CameraInfo } from "$lib/stage/types";
-import { compatState, setBannerEnabled, type CompatReport } from "$lib/state/compatState.svelte";
+import type { CameraInfo } from "#lib/stage/types.js";
+import { compatState, setBannerEnabled, type CompatReport } from "#lib/state/compatState.svelte.js";
 import RenderingTab from "./RenderingTab.svelte";
 
 const CAMERAS: CameraInfo[] = [

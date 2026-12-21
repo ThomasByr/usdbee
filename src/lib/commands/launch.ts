@@ -3,7 +3,7 @@
 // Runs once per app start, after the Viewport publishes its viewer.
 
 import { invoke } from "@tauri-apps/api/core";
-import { tabsState } from "$lib/state/tabsState.svelte";
+import { tabsState } from "#lib/state/tabsState.svelte.js";
 import { dispatchCommand } from "./dispatch";
 import { bridgeViewer } from "./viewerRef";
 

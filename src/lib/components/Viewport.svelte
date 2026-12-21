@@ -1,16 +1,16 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
-  import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
-  import { tabsState } from "$lib/state/tabsState.svelte";
-  import { recentFiles } from "$lib/state/recentFiles.svelte";
-  import { stageState } from "$lib/stage/stageState.svelte";
+  import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
+  import { tabsState } from "#lib/state/tabsState.svelte.js";
+  import { recentFiles } from "#lib/state/recentFiles.svelte.js";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
   import {
     renderState,
     snapToTimeCodes,
     toAbsoluteTime,
     toPlayheadOffset,
-  } from "$lib/render/renderState.svelte";
+  } from "#lib/render/renderState.svelte.js";
   import {
     clearSceneLights,
     integrateScene,
@@ -22,21 +22,21 @@
     syncGraphicsSettings,
     syncLightRig,
     syncSceneLights,
-  } from "$lib/render/sceneIntegration";
+  } from "#lib/render/sceneIntegration.js";
   import {
     disposeGizmo,
     gateCommitStageRefresh,
     getGizmoError,
     getGizmoGate,
     initGizmo,
-  } from "$lib/render/gizmoCommit.svelte";
-  import type { GizmoMode } from "$lib/render/xformOps";
-  import type { RendererKit } from "$lib/three/RendererKit.svelte";
-  import { controlsState } from "$lib/state/controlsState.svelte";
-  import { viewerSettings } from "$lib/state/viewerSettings.svelte";
-  import { consumeLaunchOptions } from "$lib/commands/launch";
-  import { setBridgeViewer } from "$lib/commands/viewerRef";
-  import { formatTimeline, formatTimelineEnd, playbackState } from "$lib/state/playbackState.svelte";
+  } from "#lib/render/gizmoCommit.svelte.js";
+  import type { GizmoMode } from "#lib/render/xformOps.js";
+  import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+  import { controlsState } from "#lib/state/controlsState.svelte.js";
+  import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
+  import { consumeLaunchOptions } from "#lib/commands/launch.js";
+  import { setBridgeViewer } from "#lib/commands/viewerRef.js";
+  import { formatTimeline, formatTimelineEnd, playbackState } from "#lib/state/playbackState.svelte.js";
   import * as THREE from "three";
   import Toolbar from "./Toolbar.svelte";
   import CameraNotice from "./CameraNotice.svelte";
@@ -201,14 +201,14 @@
     // interval (or a socket) with nothing left to stop it.
     let disposed = false;
     if (import.meta.env.DEV) {
-      void import("$lib/dev/mcpBridge.svelte").then((bridge) => {
+      void import("#lib/dev/mcpBridge.svelte.js").then((bridge) => {
         if (disposed) return;
         stopBridge = bridge.startMcpBridge(viewer);
       });
       // Idle only: playback and loads invoke on their own schedule, which is
       // what the ping exists to imitate. A scrub is a schedule of its own: one
       // pose step per drag step, so the transport is not quiet between them.
-      void import("$lib/dev/transportKeepAlive").then((keepAlive) => {
+      void import("#lib/dev/transportKeepAlive.js").then((keepAlive) => {
         if (disposed) return;
         stopKeepAlive = keepAlive.startTransportKeepAlive({
           isIdle: () =>

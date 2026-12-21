@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { mount, unmount, tick } from "svelte";
-import type { ValuePayload } from "$lib/stage/types";
+import type { ValuePayload } from "#lib/stage/types.js";
 import Harness from "./__tests__/attribute-editor-harness.svelte";
 
 const payload = (type: string, data: unknown): ValuePayload => ({ type, data });

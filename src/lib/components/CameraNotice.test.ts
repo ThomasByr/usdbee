@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 
 import CameraNotice from "./CameraNotice.svelte";
-import { cameraNotice, resetCameraNoticeTimer, showCameraNotice } from "$lib/state/cameraNotice.svelte";
+import { cameraNotice, resetCameraNoticeTimer, showCameraNotice } from "#lib/state/cameraNotice.svelte.js";
 
 let host: HTMLElement;
 let component: ReturnType<typeof mount>;

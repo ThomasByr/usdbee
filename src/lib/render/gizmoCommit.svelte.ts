@@ -1,18 +1,18 @@
 import * as THREE from "three";
-import { TransformGizmo, previewLocalMatrix, type GizmoCommit } from "$lib/render/transformGizmo";
+import { TransformGizmo, previewLocalMatrix, type GizmoCommit } from "#lib/render/transformGizmo.js";
 import {
   composeOpUpdate,
   evaluateGizmoGate,
   matricesClose,
   type GizmoMode,
   type OpWrite,
-} from "$lib/render/xformOps";
-import { stageState } from "$lib/stage/stageState.svelte";
-import type { PrimDetails } from "$lib/stage/types";
-import { renderState } from "$lib/render/renderState.svelte";
-import { refreshSceneAfterEdit } from "$lib/render/sceneIntegration";
-import { requestShadowUpdate } from "$lib/three/shadowMapUpdate";
-import type { RendererKit } from "$lib/three/RendererKit.svelte";
+} from "#lib/render/xformOps.js";
+import { stageState } from "#lib/stage/stageState.svelte.js";
+import type { PrimDetails } from "#lib/stage/types.js";
+import { renderState } from "#lib/render/renderState.svelte.js";
+import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
+import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
+import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 
 // Transform gizmo editing policy (Phase 3 Task 4), moved out of the
 // viewport component: anchor sync, commit lock + error state and the

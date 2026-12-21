@@ -5,8 +5,8 @@
 <script lang="ts">
   import Modal from "./Modal.svelte";
   import Icon from "./icons/Icon.svelte";
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import type { PrimVariantSets, VariantSetInfo } from "$lib/stage/types";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import type { PrimVariantSets, VariantSetInfo } from "#lib/stage/types.js";
 
   let { onClose }: { onClose: () => void } = $props();
 

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { formatBytes, isShaderAsset, isTexture } from "$lib/utils/format";
-  import { openContainingFolder } from "$lib/utils/reveal";
+  import { formatBytes, isShaderAsset, isTexture } from "#lib/utils/format.js";
+  import { openContainingFolder } from "#lib/utils/reveal.js";
 
   let {
     rootFile,

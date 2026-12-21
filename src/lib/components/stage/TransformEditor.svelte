@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import type { AttributeInfo } from "$lib/stage/types";
-  import { parseEditedValue } from "$lib/stage/valueEdit";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import type { AttributeInfo } from "#lib/stage/types.js";
+  import { parseEditedValue } from "#lib/stage/valueEdit.js";
 
   // Numeric transform-op editors (Phase 3, Task 4): per-axis fields for
   // the authored triplet ops the gizmo also authors (translate, rotateXYZ

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import { formatValue } from "$lib/stage/valueFormat";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import { formatValue } from "#lib/stage/valueFormat.js";
   import AttributeEditor from "./AttributeEditor.svelte";
   import TransformEditor from "./TransformEditor.svelte";
 

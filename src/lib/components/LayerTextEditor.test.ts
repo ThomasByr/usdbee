@@ -7,8 +7,8 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() =
 
 import { invoke } from "@tauri-apps/api/core";
 import LayerTextEditor from "./LayerTextEditor.svelte";
-import { stageState } from "$lib/stage/stageState.svelte";
-import type { LayerInfo } from "$lib/stage/types";
+import { stageState } from "#lib/stage/stageState.svelte.js";
+import type { LayerInfo } from "#lib/stage/types.js";
 
 const mockedInvoke = vi.mocked(invoke);
 

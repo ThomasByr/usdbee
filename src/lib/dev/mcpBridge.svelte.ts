@@ -1,12 +1,12 @@
 // Dev-only MCP bridge: the running app dials OUT to the local MCP server's
 // WebSocket host and executes the commands a coding agent sends. The command
-// set itself lives in $lib/commands/dispatch, which the palette shares; only
+// set itself lives in #lib/commands/dispatch, which the palette shares; only
 // the transport and its dev-only ping stay here. A production bundle must
 // carry none of this: startMcpBridge returns null outside a dev build, and
 // the caller imports it dynamically behind the same gate.
 
-import { dispatchCommand, numberArg, type BridgeViewer } from "$lib/commands/dispatch";
-import { pingTransport } from "$lib/dev/transportKeepAlive";
+import { dispatchCommand, numberArg, type BridgeViewer } from "#lib/commands/dispatch.js";
+import { pingTransport } from "#lib/dev/transportKeepAlive.js";
 
 export { dispatchCommand, type BridgeViewer };
 

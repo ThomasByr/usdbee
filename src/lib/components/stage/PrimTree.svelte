@@ -1,7 +1,7 @@
 <script lang="ts">
-  import type { PrimNode } from "$lib/stage/types";
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import { collectPaths, filterTree } from "$lib/stage/treeUtils";
+  import type { PrimNode } from "#lib/stage/types.js";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import { collectPaths, filterTree } from "#lib/stage/treeUtils.js";
   import { untrack } from "svelte";
   import {
     OVERSCAN,
@@ -10,7 +10,7 @@
     ensureRowVisible,
     flattenTree,
     visibleRange,
-  } from "$lib/stage/treeWindowing";
+  } from "#lib/stage/treeWindowing.js";
   import PrimTreeNode from "./PrimTreeNode.svelte";
 
   let { onHighlight }: { onHighlight?: (node: PrimNode) => void } = $props();

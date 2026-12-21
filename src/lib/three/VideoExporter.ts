@@ -3,7 +3,7 @@ import { FFmpeg } from "@ffmpeg/ffmpeg";
 import { toBlobURL } from "@ffmpeg/util";
 import { save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
-import { renderWithShadowUpdate } from "$lib/three/shadowMapUpdate";
+import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 
 // Video frames: the drawing buffer is not preserved, so the copy must land in
 // the render's task. A 2D canvas owns the copy, so the JPEG encode can be

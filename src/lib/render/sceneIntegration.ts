@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { untrack } from "svelte";
-import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
-import { stageState } from "$lib/stage/stageState.svelte";
+import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
+import { stageState } from "#lib/stage/stageState.svelte.js";
 import {
   renderState,
   advanceStageTime,
@@ -11,24 +11,24 @@ import {
   snapToTimeCodes,
   snapToPlayableTime,
   toPlayheadOffset,
-} from "$lib/render/renderState.svelte";
+} from "#lib/render/renderState.svelte.js";
 import {
   holeQueryTime,
   invalidatePoseBuffer,
   isPrefetchDead,
   poseBufferAnchoredAt,
-} from "$lib/render/posePrefetch";
-import { disposeScene } from "$lib/render/sceneBuilder";
-import { clearRenderCaches } from "$lib/render/renderState.svelte";
-import { isExrPath, pickTextureLoader } from "$lib/render/textureLoaders";
-import { upAxisRotation } from "$lib/stage/upAxis";
-import * as frameDiag from "$lib/perf/frameDiag";
-import { requestShadowUpdate, SHADOW_BASE_BIAS } from "$lib/three/shadowMapUpdate";
-import { viewerSettings } from "$lib/state/viewerSettings.svelte";
-import { applyMaterialSettings, type MaterialSettings } from "$lib/render/materialSettings";
-import type { RendererKit } from "$lib/three/RendererKit.svelte";
-import type { LightInfo } from "$lib/stage/types";
-import { usdLightIntensity, type LightUnits } from "$lib/render/lightUnits";
+} from "#lib/render/posePrefetch.js";
+import { disposeScene } from "#lib/render/sceneBuilder.js";
+import { clearRenderCaches } from "#lib/render/renderState.svelte.js";
+import { isExrPath, pickTextureLoader } from "#lib/render/textureLoaders.js";
+import { upAxisRotation } from "#lib/stage/upAxis.js";
+import * as frameDiag from "#lib/perf/frameDiag.js";
+import { requestShadowUpdate, SHADOW_BASE_BIAS } from "#lib/three/shadowMapUpdate.js";
+import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
+import { applyMaterialSettings, type MaterialSettings } from "#lib/render/materialSettings.js";
+import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+import type { LightInfo } from "#lib/stage/types.js";
+import { usdLightIntensity, type LightUnits } from "#lib/render/lightUnits.js";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 export { usdLightIntensity };

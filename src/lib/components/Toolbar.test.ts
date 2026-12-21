@@ -8,7 +8,7 @@ const editMocks = vi.hoisted(() => ({
   redo: vi.fn(async () => {}),
 }));
 
-vi.mock("$lib/state/editState.svelte", () => ({
+vi.mock("#lib/state/editState.svelte.js", () => ({
   editState: {
     canUndo: false,
     canRedo: false,
@@ -19,15 +19,15 @@ vi.mock("$lib/state/editState.svelte", () => ({
 
 const stageMocks = vi.hoisted(() => ({
   inventoryMap: null as {
-    set(key: string, value: import("$lib/stage/types").PrimVariantSets[]): void;
+    set(key: string, value: import("#lib/stage/types.js").PrimVariantSets[]): void;
   } | null,
   hasOverrides: false,
   setVariantSelectionAt: vi.fn(async () => null as string | null),
 }));
 
-vi.mock("$lib/stage/stageState.svelte", async () => {
+vi.mock("#lib/stage/stageState.svelte.js", async () => {
   const { SvelteMap } = await import("svelte/reactivity");
-  const inventoryMap = new SvelteMap<string, import("$lib/stage/types").PrimVariantSets[]>();
+  const inventoryMap = new SvelteMap<string, import("#lib/stage/types.js").PrimVariantSets[]>();
   inventoryMap.set("items", []);
   stageMocks.inventoryMap = inventoryMap;
   return {
@@ -44,15 +44,15 @@ vi.mock("$lib/stage/stageState.svelte", async () => {
   };
 });
 
-function setInventory(items: import("$lib/stage/types").PrimVariantSets[]) {
+function setInventory(items: import("#lib/stage/types.js").PrimVariantSets[]) {
   stageMocks.inventoryMap!.set("items", items);
 }
 
 import Toolbar from "./Toolbar.svelte";
-import type { RendererKit } from "$lib/three/RendererKit.svelte";
-import { tabsState } from "$lib/state/tabsState.svelte";
-import { editState } from "$lib/state/editState.svelte";
-import { variantModalState } from "$lib/state/variantModalState.svelte";
+import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+import { tabsState } from "#lib/state/tabsState.svelte.js";
+import { editState } from "#lib/state/editState.svelte.js";
+import { variantModalState } from "#lib/state/variantModalState.svelte.js";
 
 const viewer = {
   fov: 75,

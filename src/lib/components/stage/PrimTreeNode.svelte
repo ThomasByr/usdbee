@@ -1,8 +1,8 @@
 <script lang="ts">
-  import type { PrimNode } from "$lib/stage/types";
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import { isGprim } from "$lib/stage/treeUtils";
-  import Icon from "$lib/components/icons/Icon.svelte";
+  import type { PrimNode } from "#lib/stage/types.js";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import { isGprim } from "#lib/stage/treeUtils.js";
+  import Icon from "#lib/components/icons/Icon.svelte";
   import AppearancePopover from "./AppearancePopover.svelte";
 
   let {

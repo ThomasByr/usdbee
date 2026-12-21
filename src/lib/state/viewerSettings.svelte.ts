@@ -1,4 +1,4 @@
-import type { LightUnits } from "$lib/render/lightUnits";
+import type { LightUnits } from "#lib/render/lightUnits.js";
 
 export const viewerSettings = $state({
   maxFps: 60, // 0 = Uncapped

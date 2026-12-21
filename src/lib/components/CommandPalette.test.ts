@@ -9,15 +9,15 @@ import { mount, tick, unmount } from "svelte";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({ entries: [] })) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
-vi.mock("$lib/commands/dispatch", () => ({
+vi.mock("#lib/commands/dispatch.js", () => ({
   dispatchCommand: vi.fn(),
   fetchManifest: vi.fn(async () => []),
 }));
 
 import CommandPalette from "./CommandPalette.svelte";
 import { invoke } from "@tauri-apps/api/core";
-import { COMMANDS, type Command } from "$lib/commands/registry.mjs";
-import { paletteState } from "$lib/state/commandPaletteState.svelte";
+import { COMMANDS, type Command } from "#lib/commands/registry.mjs";
+import { paletteState } from "#lib/state/commandPaletteState.svelte.js";
 
 let instance: ReturnType<typeof mount> | null = null;
 

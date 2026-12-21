@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 
 import CompatNotice from "./CompatNotice.svelte";
-import { compatState, setBannerEnabled, type CompatReport } from "$lib/state/compatState.svelte";
+import { compatState, setBannerEnabled, type CompatReport } from "#lib/state/compatState.svelte.js";
 
 const report: CompatReport = {
   mode: "auto",

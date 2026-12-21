@@ -6,52 +6,52 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { saveWindowState, StateFlags } from "@tauri-apps/plugin-window-state";
   import { onMount, tick, untrack } from "svelte";
-  import ErrorModal from "$lib/components/ErrorModal.svelte";
-  import TabBar from "$lib/components/TabBar.svelte";
-  import FilesTab from "$lib/components/tabs/FilesTab.svelte";
-  import HierarchyTab from "$lib/components/tabs/HierarchyTab.svelte";
-  import RenderingTab from "$lib/components/tabs/RenderingTab.svelte";
-  import LayerTextTab from "$lib/components/tabs/LayerTextTab.svelte";
-  import SettingsTab from "$lib/components/tabs/SettingsTab.svelte";
-  import ExportModal from "$lib/components/ExportModal.svelte";
-  import Modal from "$lib/components/Modal.svelte";
-  import SaveDialog from "$lib/components/SaveDialog.svelte";
-  import { runExport } from "$lib/three/VideoExporter";
+  import ErrorModal from "#lib/components/ErrorModal.svelte";
+  import TabBar from "#lib/components/TabBar.svelte";
+  import FilesTab from "#lib/components/tabs/FilesTab.svelte";
+  import HierarchyTab from "#lib/components/tabs/HierarchyTab.svelte";
+  import RenderingTab from "#lib/components/tabs/RenderingTab.svelte";
+  import LayerTextTab from "#lib/components/tabs/LayerTextTab.svelte";
+  import SettingsTab from "#lib/components/tabs/SettingsTab.svelte";
+  import ExportModal from "#lib/components/ExportModal.svelte";
+  import Modal from "#lib/components/Modal.svelte";
+  import SaveDialog from "#lib/components/SaveDialog.svelte";
+  import { runExport } from "#lib/three/VideoExporter.js";
   import {
     viewerSettings,
     loadGraphicsPreferences,
     saveGraphicsPreferences,
-  } from "$lib/state/viewerSettings.svelte";
+  } from "#lib/state/viewerSettings.svelte.js";
   import {
     controlsState,
     loadControlPreferences,
     saveControlPreferences,
-  } from "$lib/state/controlsState.svelte";
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import { tabsState } from "$lib/state/tabsState.svelte";
-  import { initDragDrop } from "$lib/dnd/dragDrop";
-  import { editState } from "$lib/state/editState.svelte";
-  import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
-  import { initTheme } from "$lib/state/themeState.svelte";
-  import { loadPlaybackState } from "$lib/state/playbackState.svelte";
-  import { loadCompatReport } from "$lib/state/compatState.svelte";
-  import { windowCloseConfirmNeeded } from "$lib/state/closeGuard";
-  import type { StageSummary } from "$lib/stage/types";
-  import { layerTextState } from "$lib/state/layerTextState.svelte";
-  import { renderState, toAbsoluteTime } from "$lib/render/renderState.svelte";
-  import type { GizmoMode } from "$lib/render/xformOps";
-  import { publishStageNotices } from "$lib/stage/modalErrors";
-  import { notificationStore } from "$lib/notifications/notificationStore.svelte";
-  import NotificationToast from "$lib/components/NotificationToast.svelte";
-  import Viewport from "$lib/components/Viewport.svelte";
-  import { clearCameraNotice } from "$lib/state/cameraNotice.svelte";
-  import CommandPalette from "$lib/components/CommandPalette.svelte";
-  import AboutModal from "$lib/components/AboutModal.svelte";
-  import { updateState, checkForUpdates, startupAutoCheck } from "$lib/state/updateState.svelte";
-  import { paletteState } from "$lib/state/commandPaletteState.svelte";
-  import { dispatchCommand } from "$lib/commands/dispatch";
-  import { matchesBinding } from "$lib/utils/keys";
-  import { RendererKit } from "$lib/three/RendererKit.svelte";
+  } from "#lib/state/controlsState.svelte.js";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import { tabsState } from "#lib/state/tabsState.svelte.js";
+  import { initDragDrop } from "#lib/dnd/dragDrop.js";
+  import { editState } from "#lib/state/editState.svelte.js";
+  import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
+  import { initTheme } from "#lib/state/themeState.svelte.js";
+  import { loadPlaybackState } from "#lib/state/playbackState.svelte.js";
+  import { loadCompatReport } from "#lib/state/compatState.svelte.js";
+  import { windowCloseConfirmNeeded } from "#lib/state/closeGuard.js";
+  import type { StageSummary } from "#lib/stage/types.js";
+  import { layerTextState } from "#lib/state/layerTextState.svelte.js";
+  import { renderState, toAbsoluteTime } from "#lib/render/renderState.svelte.js";
+  import type { GizmoMode } from "#lib/render/xformOps.js";
+  import { publishStageNotices } from "#lib/stage/modalErrors.js";
+  import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
+  import NotificationToast from "#lib/components/NotificationToast.svelte";
+  import Viewport from "#lib/components/Viewport.svelte";
+  import { clearCameraNotice } from "#lib/state/cameraNotice.svelte.js";
+  import CommandPalette from "#lib/components/CommandPalette.svelte";
+  import AboutModal from "#lib/components/AboutModal.svelte";
+  import { updateState, checkForUpdates, startupAutoCheck } from "#lib/state/updateState.svelte.js";
+  import { paletteState } from "#lib/state/commandPaletteState.svelte.js";
+  import { dispatchCommand } from "#lib/commands/dispatch.js";
+  import { matchesBinding } from "#lib/utils/keys.js";
+  import { RendererKit } from "#lib/three/RendererKit.svelte.js";
 
   // State
   let viewer = new RendererKit();

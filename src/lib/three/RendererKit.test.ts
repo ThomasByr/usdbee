@@ -10,8 +10,8 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 import * as THREE from "three";
 import { RendererKit } from "./RendererKit.svelte";
-import * as frameDiag from "$lib/perf/frameDiag";
-import { viewerSettings } from "$lib/state/viewerSettings.svelte";
+import * as frameDiag from "#lib/perf/frameDiag.js";
+import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
 import { consumeShadowUpdate, requestShadowUpdate } from "./shadowMapUpdate";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

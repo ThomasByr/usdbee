@@ -17,8 +17,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue([]) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
-vi.mock("$lib/stage/stageState.svelte", () => ({ stageState: { activeStageId: 1 } }));
-vi.mock("$lib/state/editState.svelte", () => ({
+vi.mock("#lib/stage/stageState.svelte.js", () => ({ stageState: { activeStageId: 1 } }));
+vi.mock("#lib/state/editState.svelte.js", () => ({
   editState: {
     dirtyLayers: mocks.dirtyLayers,
     editTarget: { layer_identifier: "/scene/root.usda", is_session: false, is_usdz_stage: false },

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, unmount, tick } from "svelte";
-import type { PrimDetails } from "$lib/stage/types";
+import type { PrimDetails } from "#lib/stage/types.js";
 import AppearancePopover from "../AppearancePopover.svelte";
 
 const mocks = vi.hoisted(() => ({
@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   activeStageId: 1,
 }));
 
-vi.mock("$lib/stage/stageState.svelte", () => ({
+vi.mock("#lib/stage/stageState.svelte.js", () => ({
   stageState: {
     fetchPrimDetails: mocks.fetchPrimDetails,
     getMaterialInfo: mocks.getMaterialInfo,

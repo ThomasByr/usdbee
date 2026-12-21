@@ -6,7 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 import SettingsTab from "./tabs/SettingsTab.svelte";
-import { DEFAULT_KEYBINDINGS, controlsState, resetKeybindings } from "$lib/state/controlsState.svelte";
+import { DEFAULT_KEYBINDINGS, controlsState, resetKeybindings } from "#lib/state/controlsState.svelte.js";
 
 let instance: ReturnType<typeof mount> | null = null;
 

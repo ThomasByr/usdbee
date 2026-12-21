@@ -4,12 +4,12 @@
   // module owns what the palette remembers and the dispatcher runs commands.
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
-  import { commandTitle, type Command } from "$lib/commands/registry.mjs";
-  import { fetchManifest } from "$lib/commands/dispatch";
-  import { paletteState } from "$lib/state/commandPaletteState.svelte";
-  import { controlsState } from "$lib/state/controlsState.svelte";
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import type { RenderNode } from "$lib/stage/types";
+  import { commandTitle, type Command } from "#lib/commands/registry.mjs";
+  import { fetchManifest } from "#lib/commands/dispatch.js";
+  import { paletteState } from "#lib/state/commandPaletteState.svelte.js";
+  import { controlsState } from "#lib/state/controlsState.svelte.js";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import type { RenderNode } from "#lib/stage/types.js";
   import {
     dirKey,
     filterDirEntries,
@@ -18,7 +18,7 @@
     resultText,
     stepSuggestion,
     type Suggestion,
-  } from "$lib/utils/palette";
+  } from "#lib/utils/palette.js";
 
   let root = $state<HTMLDivElement>();
   let queryInput = $state<HTMLInputElement>();

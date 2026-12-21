@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { flushSync, mount, unmount, tick } from "svelte";
-import type { PrimVariantSets } from "$lib/stage/types";
+import type { PrimVariantSets } from "#lib/stage/types.js";
 import VariantModal from "./VariantModal.svelte";
 import variantModalSource from "./VariantModal.svelte?raw";
 
@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   hasVariantOverrides: vi.fn(() => false),
 }));
 
-vi.mock("$lib/stage/stageState.svelte", async () => {
+vi.mock("#lib/stage/stageState.svelte.js", async () => {
   const { SvelteMap } = await import("svelte/reactivity");
   const inventoryMap = new SvelteMap<string, PrimVariantSets[]>();
   inventoryMap.set("items", []);

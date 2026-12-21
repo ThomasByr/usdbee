@@ -1,19 +1,19 @@
 <script lang="ts">
-  import { themeState, setThemePreference, type ThemePreference } from "$lib/state/themeState.svelte";
-  import { playbackState, setTimelineUnits, type TimelineUnits } from "$lib/state/playbackState.svelte";
-  import { recentFiles } from "$lib/state/recentFiles.svelte";
-  import { tabsState } from "$lib/state/tabsState.svelte";
-  import { openContainingFolder } from "$lib/utils/reveal";
-  import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
+  import { themeState, setThemePreference, type ThemePreference } from "#lib/state/themeState.svelte.js";
+  import { playbackState, setTimelineUnits, type TimelineUnits } from "#lib/state/playbackState.svelte.js";
+  import { recentFiles } from "#lib/state/recentFiles.svelte.js";
+  import { tabsState } from "#lib/state/tabsState.svelte.js";
+  import { openContainingFolder } from "#lib/utils/reveal.js";
+  import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
   import {
     controlsState,
     resetControls,
     resetKeybindings,
     saveKeybindings,
-  } from "$lib/state/controlsState.svelte";
-  import Icon from "$lib/components/icons/Icon.svelte";
-  import KeyRecorder from "$lib/components/KeyRecorder.svelte";
-  import SliderField from "$lib/components/SliderField.svelte";
+  } from "#lib/state/controlsState.svelte.js";
+  import Icon from "#lib/components/icons/Icon.svelte";
+  import KeyRecorder from "#lib/components/KeyRecorder.svelte";
+  import SliderField from "#lib/components/SliderField.svelte";
 
   // Display names for the binding keys; the keys themselves stay camelCase.
   const KEY_LABELS: Record<string, string> = {

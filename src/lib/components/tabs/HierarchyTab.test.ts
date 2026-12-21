@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, tick, unmount } from "svelte";
 import * as THREE from "three";
-import { buildScene } from "$lib/render/sceneBuilder";
-import type { PrimNode, RenderNode } from "$lib/stage/types";
+import { buildScene } from "#lib/render/sceneBuilder.js";
+import type { PrimNode, RenderNode } from "#lib/stage/types.js";
 import HierarchyTab from "./HierarchyTab.svelte";
 
 const mocks = vi.hoisted(() => ({
@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   tree: [] as PrimNode[],
 }));
 
-vi.mock("$lib/stage/stageState.svelte", () => ({
+vi.mock("#lib/stage/stageState.svelte.js", () => ({
   stageState: {
     selectPrim: mocks.selectPrim,
     ensureTree: mocks.ensureTree,
@@ -33,7 +33,7 @@ vi.mock("$lib/stage/stageState.svelte", () => ({
   },
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("$lib/components/stage/PropertyInspector.svelte", () => import("./__tests__/inspector-mock.svelte"));
+vi.mock("#lib/components/stage/PropertyInspector.svelte", () => import("./__tests__/inspector-mock.svelte"));
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 function node(overrides: Partial<RenderNode>): RenderNode {

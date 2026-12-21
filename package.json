@@ -39,9 +39,9 @@
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@release-it/bumper": "^8.0.1",
-    "@sveltejs/adapter-static": "^3.0.6",
-    "@sveltejs/kit": "^2.9.0",
-    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.5.3",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "^2",
     "@types/three": "^0.183.1",
     "happy-dom": "^21.0.4",
@@ -51,10 +51,13 @@
     "rimraf": "^6.0.0",
     "svelte": "^5.0.0",
     "svelte-check": "^4.4.5",
-    "typescript": "~5.6.2",
-    "vite": "^6.4.6",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.5",
     "vitest": "^5.0.5",
     "ws": "^8.22.1",
     "zod": "^4.6.7"
+  },
+  "imports": {
+    "#lib/*": "./src/lib/*"
   }
 }

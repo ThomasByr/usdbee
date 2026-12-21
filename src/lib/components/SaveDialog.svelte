@@ -1,11 +1,11 @@
 <script lang="ts">
   import { save } from "@tauri-apps/plugin-dialog";
   import { invoke } from "@tauri-apps/api/core";
-  import Modal from "$lib/components/Modal.svelte";
-  import { editState } from "$lib/state/editState.svelte";
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import type { LayerSaveRequest, LayerInfo } from "$lib/stage/types";
-  import { layerDisplayName } from "$lib/stage/layerText";
+  import Modal from "#lib/components/Modal.svelte";
+  import { editState } from "#lib/state/editState.svelte.js";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import type { LayerSaveRequest, LayerInfo } from "#lib/stage/types.js";
+  import { layerDisplayName } from "#lib/stage/layerText.js";
 
   let { onClose } = $props<{ onClose: () => void }>();
   let modal = $state<Modal>();

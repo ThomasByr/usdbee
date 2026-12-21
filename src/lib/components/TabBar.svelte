@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { tabsState, tabDisplayName } from "$lib/state/tabsState.svelte";
-  import { editState } from "$lib/state/editState.svelte";
-  import { layerTextState } from "$lib/state/layerTextState.svelte";
-  import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
+  import { tabsState, tabDisplayName } from "#lib/state/tabsState.svelte.js";
+  import { editState } from "#lib/state/editState.svelte.js";
+  import { layerTextState } from "#lib/state/layerTextState.svelte.js";
+  import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
   import Icon from "./icons/Icon.svelte";
   import Modal from "./Modal.svelte";
   import NotificationBell from "./NotificationBell.svelte";

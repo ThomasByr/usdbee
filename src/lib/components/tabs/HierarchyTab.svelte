@@ -1,10 +1,10 @@
 <script lang="ts">
   import * as THREE from "three";
-  import PrimTree from "$lib/components/stage/PrimTree.svelte";
-  import PropertyInspector from "$lib/components/stage/PropertyInspector.svelte";
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import { bindSelectionBox } from "$lib/render/sceneIntegration";
-  import type { RendererKit } from "$lib/three/RendererKit.svelte";
+  import PrimTree from "#lib/components/stage/PrimTree.svelte";
+  import PropertyInspector from "#lib/components/stage/PropertyInspector.svelte";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import { bindSelectionBox } from "#lib/render/sceneIntegration.js";
+  import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 
   let { viewer }: { viewer: RendererKit } = $props();
 

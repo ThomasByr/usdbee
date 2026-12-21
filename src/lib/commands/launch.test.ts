@@ -4,12 +4,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("$lib/state/tabsState.svelte", () => ({ tabsState: { openTab: vi.fn(async () => {}) } }));
+vi.mock("#lib/state/tabsState.svelte.js", () => ({ tabsState: { openTab: vi.fn(async () => {}) } }));
 vi.mock("./dispatch", () => ({ dispatchCommand: vi.fn(async () => ({})) }));
 vi.mock("./viewerRef", () => ({ bridgeViewer: vi.fn(() => null) }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { tabsState } from "$lib/state/tabsState.svelte";
+import { tabsState } from "#lib/state/tabsState.svelte.js";
 import { dispatchCommand } from "./dispatch";
 import { bridgeViewer } from "./viewerRef";
 

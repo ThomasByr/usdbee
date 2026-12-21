@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, tick, unmount } from "svelte";
 
-import type { KeepAliveOptions } from "$lib/dev/transportKeepAlive";
+import type { KeepAliveOptions } from "#lib/dev/transportKeepAlive.js";
 
 const dev = vi.hoisted(() => ({
   startTransportKeepAlive: vi.fn((_options: KeepAliveOptions) => () => {}),
@@ -37,12 +37,12 @@ const scene = vi.hoisted(() => ({
   installPlaybackDriver: vi.fn(),
 }));
 
-vi.mock("$lib/dev/transportKeepAlive", async () => {
+vi.mock("#lib/dev/transportKeepAlive.js", async () => {
   await dev.gate;
   return { startTransportKeepAlive: dev.startTransportKeepAlive };
 });
-vi.mock("$lib/dev/mcpBridge.svelte", () => ({ startMcpBridge: dev.startMcpBridge }));
-vi.mock("$lib/render/renderState.svelte", async () => {
+vi.mock("#lib/dev/mcpBridge.svelte.js", () => ({ startMcpBridge: dev.startMcpBridge }));
+vi.mock("#lib/render/renderState.svelte.js", async () => {
   const { SvelteMap } = await import("svelte/reactivity");
   state.times = new SvelteMap<string, number | null>([[`time`, null]]);
   return {
@@ -62,7 +62,7 @@ vi.mock("$lib/render/renderState.svelte", async () => {
     toPlayheadOffset: (time: number, start: number) => time - start,
   };
 });
-vi.mock("$lib/render/sceneIntegration", () => ({
+vi.mock("#lib/render/sceneIntegration.js", () => ({
   integrateScene: vi.fn(),
   loadRustScene: vi.fn(),
   installPlaybackDriver: scene.installPlaybackDriver,
@@ -74,35 +74,35 @@ vi.mock("$lib/render/sceneIntegration", () => ({
   clearSceneLights: vi.fn(),
   sceneLightsActive: vi.fn(() => false),
 }));
-vi.mock("$lib/render/gizmoCommit.svelte", () => ({
+vi.mock("#lib/render/gizmoCommit.svelte.js", () => ({
   disposeGizmo: vi.fn(),
   gateCommitStageRefresh: () => false,
   getGizmoError: () => null,
   getGizmoGate: () => ({ message: null, attachable: false }),
   initGizmo: vi.fn(),
 }));
-vi.mock("$lib/state/loadOrchestrator.svelte", () => ({
+vi.mock("#lib/state/loadOrchestrator.svelte.js", () => ({
   loadOrchestrator: {
     rootFile: null,
     loadingProgress: null,
     init: () => Promise.resolve(() => {}),
   },
 }));
-vi.mock("$lib/state/tabsState.svelte", () => ({
+vi.mock("#lib/state/tabsState.svelte.js", () => ({
   tabsState: { init: () => Promise.resolve(() => {}), openTab: vi.fn() },
 }));
-vi.mock("$lib/state/editState.svelte", () => ({
+vi.mock("#lib/state/editState.svelte.js", () => ({
   editState: { canUndo: false, canRedo: false },
 }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: () => Promise.resolve(() => {}) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("$lib/commands/launch", () => ({ consumeLaunchOptions: vi.fn(async () => {}) }));
+vi.mock("#lib/commands/launch.js", () => ({ consumeLaunchOptions: vi.fn(async () => {}) }));
 
 import Viewport from "./Viewport.svelte";
-import { tabsState } from "$lib/state/tabsState.svelte";
-import { recentFiles } from "$lib/state/recentFiles.svelte";
+import { tabsState } from "#lib/state/tabsState.svelte.js";
+import { recentFiles } from "#lib/state/recentFiles.svelte.js";
 import { SvelteMap } from "svelte/reactivity";
-import type { RendererKit } from "$lib/three/RendererKit.svelte";
+import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 
 // A reactive mirror of the kit's $state fields the template reads: a plain
 // object would swallow the writes the effects make, which is exactly what the

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 
 import NotificationBell from "./NotificationBell.svelte";
-import { notificationStore } from "$lib/notifications/notificationStore.svelte";
+import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
 
 let host: HTMLElement;
 let component: ReturnType<typeof mount>;

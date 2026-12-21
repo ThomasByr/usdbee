@@ -1,9 +1,9 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import * as THREE from "three";
-  import DependenciesTab from "$lib/components/DependenciesTab.svelte";
-  import { filteredDependencies, loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
-  import type { RendererKit } from "$lib/three/RendererKit.svelte";
+  import DependenciesTab from "#lib/components/DependenciesTab.svelte";
+  import { filteredDependencies, loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
+  import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 
   let { viewer }: { viewer: RendererKit } = $props();
 

@@ -1,10 +1,10 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import type { LayerInfo } from "$lib/stage/types";
-  import { layerDisplayName, layerTextStageChangedAction } from "$lib/stage/layerText";
-  import { layerTextState } from "$lib/state/layerTextState.svelte";
-  import { stageState } from "$lib/stage/stageState.svelte";
+  import type { LayerInfo } from "#lib/stage/types.js";
+  import { layerDisplayName, layerTextStageChangedAction } from "#lib/stage/layerText.js";
+  import { layerTextState } from "#lib/state/layerTextState.svelte.js";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
 
   // The Task 6 text layer editor: pick a stage layer, edit its usda text in
   // a plain textarea, save it back into the stage's in-memory layer. The

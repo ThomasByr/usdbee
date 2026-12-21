@@ -4,7 +4,7 @@
     compatState,
     dismissCompatNotice,
     setBannerEnabled,
-  } from "$lib/state/compatState.svelte";
+  } from "#lib/state/compatState.svelte.js";
 
   // The warning is about the Rendering tab's Compatibility group, so it gets
   // its own path: the Viewport's camera list still owns onOpenSettings.

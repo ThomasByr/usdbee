@@ -1,10 +1,10 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import { stageState } from "$lib/stage/stageState.svelte";
-  import { applyToBranch, branchSummary } from "$lib/stage/appearance";
-  import { collectSubtreeGprims, type SubtreeGprims } from "$lib/stage/treeUtils";
-  import type { MaterialInfo, PrimDetails, ValuePayload } from "$lib/stage/types";
-  import Icon from "$lib/components/icons/Icon.svelte";
+  import { stageState } from "#lib/stage/stageState.svelte.js";
+  import { applyToBranch, branchSummary } from "#lib/stage/appearance.js";
+  import { collectSubtreeGprims, type SubtreeGprims } from "#lib/stage/treeUtils.js";
+  import type { MaterialInfo, PrimDetails, ValuePayload } from "#lib/stage/types.js";
+  import Icon from "#lib/components/icons/Icon.svelte";
   import AttributeEditor from "./AttributeEditor.svelte";
 
   // Anchored appearance popover for one prim-tree row (Task 8). Every

@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 
-vi.mock("$lib/stage/stageState.svelte", () => {
+vi.mock("#lib/stage/stageState.svelte.js", () => {
   const stageState = {
     activeStageId: 1,
     selectedPath: "/Scene/Prim" as string | null,
@@ -18,14 +18,14 @@ vi.mock("$lib/stage/stageState.svelte", () => {
   return { stageState };
 });
 
-vi.mock("$lib/render/sceneIntegration", () => ({
+vi.mock("#lib/render/sceneIntegration.js", () => ({
   refreshSceneAfterEdit: vi.fn(async () => {}),
 }));
 
-import { stageState } from "$lib/stage/stageState.svelte";
-import { renderState } from "$lib/render/renderState.svelte";
-import { RendererKit } from "$lib/three/RendererKit.svelte";
-import type { PrimDetails } from "$lib/stage/types";
+import { stageState } from "#lib/stage/stageState.svelte.js";
+import { renderState } from "#lib/render/renderState.svelte.js";
+import { RendererKit } from "#lib/three/RendererKit.svelte.js";
+import type { PrimDetails } from "#lib/stage/types.js";
 import {
   disposeGizmo,
   frameSyncGizmo,
@@ -34,8 +34,8 @@ import {
   initGizmo,
   syncGizmoAnchor,
 } from "./gizmoCommit.svelte";
-import { refreshSceneAfterEdit } from "$lib/render/sceneIntegration";
-import { consumeShadowUpdate } from "$lib/three/shadowMapUpdate";
+import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
+import { consumeShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 
 const stage = stageState as unknown as {
   selectedPath: string | null;

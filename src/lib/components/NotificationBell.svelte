@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { notificationStore } from "$lib/notifications/notificationStore.svelte";
+  import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
 
   // The history behind the corner toasts: a badge with the session's notice
   // count and the full list, newest first. It is the only surface that keeps

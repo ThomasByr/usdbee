@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/plugin-window-state", () => ({
   saveWindowState: vi.fn(async () => {}),
   StateFlags: { ALL: 0 },
 }));
-vi.mock("$lib/stage/stageState.svelte", () => {
+vi.mock("#lib/stage/stageState.svelte.js", () => {
   const stageState = {
     activeStageId: 1,
     status: "ready",
@@ -28,33 +28,33 @@ vi.mock("$lib/stage/stageState.svelte", () => {
   };
   return { stageState };
 });
-vi.mock("$lib/render/renderState.svelte", () => ({
+vi.mock("#lib/render/renderState.svelte.js", () => ({
   renderState: {
     time: 5 as number | null,
     hasAnimated: false,
     setStageTime: vi.fn(async () => {}),
   },
 }));
-vi.mock("$lib/state/tabsState.svelte", () => ({
+vi.mock("#lib/state/tabsState.svelte.js", () => ({
   tabsState: { openTab: vi.fn(async () => {}), closeConfirmed: vi.fn(async () => {}) },
 }));
-vi.mock("$lib/state/loadOrchestrator.svelte", () => ({
+vi.mock("#lib/state/loadOrchestrator.svelte.js", () => ({
   loadOrchestrator: { modalError: null as string | null },
 }));
 // The transform must route through the gizmo-commit authoring entry, never
 // through a raw attribute write the bridge owns.
-vi.mock("$lib/render/gizmoCommit.svelte", () => ({ authorLocalTransform: vi.fn(async () => null) }));
+vi.mock("#lib/render/gizmoCommit.svelte.js", () => ({ authorLocalTransform: vi.fn(async () => null) }));
 
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as THREE from "three";
-import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
-import { renderState } from "$lib/render/renderState.svelte";
-import { stageState } from "$lib/stage/stageState.svelte";
-import { tabsState } from "$lib/state/tabsState.svelte";
-import { authorLocalTransform } from "$lib/render/gizmoCommit.svelte";
-import * as frameDiag from "$lib/perf/frameDiag";
-import type { PrimDetails, RenderNode } from "$lib/stage/types";
+import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
+import { renderState } from "#lib/render/renderState.svelte.js";
+import { stageState } from "#lib/stage/stageState.svelte.js";
+import { tabsState } from "#lib/state/tabsState.svelte.js";
+import { authorLocalTransform } from "#lib/render/gizmoCommit.svelte.js";
+import * as frameDiag from "#lib/perf/frameDiag.js";
+import type { PrimDetails, RenderNode } from "#lib/stage/types.js";
 import {
   dispatchCommand,
   handleMessage,

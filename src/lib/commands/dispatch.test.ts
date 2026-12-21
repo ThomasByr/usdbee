@@ -10,7 +10,7 @@ vi.mock("@tauri-apps/plugin-window-state", () => ({
   saveWindowState: vi.fn(async () => {}),
   StateFlags: { ALL: 0 },
 }));
-vi.mock("$lib/stage/stageState.svelte", () => {
+vi.mock("#lib/stage/stageState.svelte.js", () => {
   const stageState = {
     activeStageId: 1,
     status: "ready",
@@ -26,7 +26,7 @@ vi.mock("$lib/stage/stageState.svelte", () => {
   };
   return { stageState };
 });
-vi.mock("$lib/render/renderState.svelte", async (importOriginal) => {
+vi.mock("#lib/render/renderState.svelte.js", async (importOriginal) => {
   // The mock owns the playhead, like the real module: setStageTime writes it.
   const state: { time: number | null; setStageTime: ReturnType<typeof vi.fn> } = {
     time: 5,
@@ -34,19 +34,22 @@ vi.mock("$lib/render/renderState.svelte", async (importOriginal) => {
       state.time = time;
     }),
   };
-  return { ...(await importOriginal<typeof import("$lib/render/renderState.svelte")>()), renderState: state };
+  return {
+    ...(await importOriginal<typeof import("#lib/render/renderState.svelte.js")>()),
+    renderState: state,
+  };
 });
-vi.mock("$lib/state/tabsState.svelte", () => ({
+vi.mock("#lib/state/tabsState.svelte.js", () => ({
   tabsState: {
     openTab: vi.fn(async () => {}),
     closeTab: vi.fn(async () => {}),
     closeConfirmed: vi.fn(async () => {}),
   },
 }));
-vi.mock("$lib/state/loadOrchestrator.svelte", () => ({
+vi.mock("#lib/state/loadOrchestrator.svelte.js", () => ({
   loadOrchestrator: { modalError: null as string | null },
 }));
-vi.mock("$lib/state/cameraNotice.svelte", () => ({
+vi.mock("#lib/state/cameraNotice.svelte.js", () => ({
   CAMERA_NOTICE_MS: 2000,
   cameraNotice: { text: null as string | null, seq: 0 },
   showCameraNotice: vi.fn(),
@@ -57,14 +60,14 @@ vi.mock("$lib/state/cameraNotice.svelte", () => ({
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { saveWindowState } from "@tauri-apps/plugin-window-state";
 import * as THREE from "three";
-import { stageState } from "$lib/stage/stageState.svelte";
-import { renderState } from "$lib/render/renderState.svelte";
-import { tabsState } from "$lib/state/tabsState.svelte";
-import { loadOrchestrator } from "$lib/state/loadOrchestrator.svelte";
-import { showCameraNotice } from "$lib/state/cameraNotice.svelte";
+import { stageState } from "#lib/stage/stageState.svelte.js";
+import { renderState } from "#lib/render/renderState.svelte.js";
+import { tabsState } from "#lib/state/tabsState.svelte.js";
+import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
+import { showCameraNotice } from "#lib/state/cameraNotice.svelte.js";
 import { dispatchCommand, fetchManifest, type BridgeViewer } from "./dispatch";
-import { variantModalState } from "$lib/state/variantModalState.svelte";
-import type { CameraInfo, PrimVariantSets } from "$lib/stage/types";
+import { variantModalState } from "#lib/state/variantModalState.svelte.js";
+import type { CameraInfo, PrimVariantSets } from "#lib/stage/types.js";
 
 const stage = stageState as unknown as {
   activeStageId: number;

@@ -8,7 +8,7 @@ import {
   INFO_LIFETIME_MS,
   WARNING_LIFETIME_MS,
   notificationStore,
-} from "$lib/notifications/notificationStore.svelte";
+} from "#lib/notifications/notificationStore.svelte.js";
 
 let host: HTMLElement;
 let component: ReturnType<typeof mount>;

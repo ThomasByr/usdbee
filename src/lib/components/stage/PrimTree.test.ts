@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, unmount, tick } from "svelte";
-import type { PrimNode } from "$lib/stage/types";
-import { ROW_HEIGHT } from "$lib/stage/treeWindowing";
+import type { PrimNode } from "#lib/stage/types.js";
+import { ROW_HEIGHT } from "#lib/stage/treeWindowing.js";
 import PrimTree from "./PrimTree.svelte";
 import PrimTreeNodeHarness from "./__tests__/prim-tree-node-harness.svelte";
 
@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   selectedPath: null as string | null,
 }));
 
-vi.mock("$lib/stage/stageState.svelte", () => ({
+vi.mock("#lib/stage/stageState.svelte.js", () => ({
   stageState: {
     selectPrim: mocks.selectPrim,
     fetchPrimDetails: mocks.fetchPrimDetails,

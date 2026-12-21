@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { WebGLRenderer, PerspectiveCamera, Scene } from "three";
   import * as THREE from "three";
-  import { renderWithShadowUpdate } from "$lib/three/shadowMapUpdate";
-  import Modal from "$lib/components/Modal.svelte";
+  import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
+  import Modal from "#lib/components/Modal.svelte";
 
   let {
     renderer = null,

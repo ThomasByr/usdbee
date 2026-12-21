@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { notificationStore } from "$lib/notifications/notificationStore.svelte";
+  import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
 
   // Corner stack of the live notices. It never dismisses anything by itself:
   // the store's lifetimes do, and this component only reports the pointer.

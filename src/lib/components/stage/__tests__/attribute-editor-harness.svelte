@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { ValuePayload } from "$lib/stage/types";
-  import AttributeEditor from "$lib/components/stage/AttributeEditor.svelte";
+  import type { ValuePayload } from "#lib/stage/types.js";
+  import AttributeEditor from "#lib/components/stage/AttributeEditor.svelte";
 
   let {
     value,

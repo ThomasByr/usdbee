@@ -4,14 +4,14 @@ import { mount, unmount, tick } from "svelte";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue([]) }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
-vi.mock("$lib/state/editState.svelte", () => ({ editState: { dirtyLayers: [] } }));
-vi.mock("$lib/state/layerTextState.svelte", () => ({ layerTextState: { draftDirty: false } }));
-vi.mock("$lib/state/loadOrchestrator.svelte", () => ({
+vi.mock("#lib/state/editState.svelte.js", () => ({ editState: { dirtyLayers: [] } }));
+vi.mock("#lib/state/layerTextState.svelte.js", () => ({ layerTextState: { draftDirty: false } }));
+vi.mock("#lib/state/loadOrchestrator.svelte.js", () => ({
   loadOrchestrator: { openUsdFile: vi.fn(), rootFile: null },
 }));
 
 import TabBar from "./TabBar.svelte";
-import { tabsState } from "$lib/state/tabsState.svelte";
+import { tabsState } from "#lib/state/tabsState.svelte.js";
 
 // happy-dom has no PointerEvent constructor; the handlers only read
 // button/clientX/pointerId, so a MouseEvent with the pointer type works.

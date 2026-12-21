@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ValuePayload } from "$lib/stage/types";
+  import type { ValuePayload } from "#lib/stage/types.js";
   import {
     colorArrayHex,
     commitColorArray,
@@ -7,7 +7,7 @@
     isColorArray,
     isEditableValue,
     parseEditedValue,
-  } from "$lib/stage/valueEdit";
+  } from "#lib/stage/valueEdit.js";
   import ValueView from "./ValueView.svelte";
 
   // `oncommit` receives the edited payload and returns the backend error
