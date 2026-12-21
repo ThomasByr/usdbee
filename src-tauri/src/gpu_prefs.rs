@@ -51,26 +51,25 @@ pub fn switch_for(mode: GpuMode) -> Option<&'static str> {
 }
 
 // Appends the mode's switch to any existing browser arguments, dropping both
-// GPU switches first so a stale opposite switch cannot win.
+// GPU switches first so a stale switch (including one inherited from the
+// parent process across relaunch) cannot win. None means the variable should
+// not be set (or should be removed when it existed).
 pub fn browser_arg_value(existing: Option<&str>, mode: GpuMode) -> Option<String> {
     let trimmed = existing.map(str::trim).filter(|value| !value.is_empty());
-    let Some(switch) = switch_for(mode) else {
-        return trimmed.map(str::to_string);
-    };
-    let other = switch_for(GpuMode::High).unwrap();
-    let other_switch = switch_for(GpuMode::Low).unwrap();
+    let high_switch = switch_for(GpuMode::High).unwrap();
+    let low_switch = switch_for(GpuMode::Low).unwrap();
     let kept = trimmed
         .map(|text| {
             text.split_whitespace()
-                .filter(|token| *token != other && *token != other_switch)
+                .filter(|token| *token != high_switch && *token != low_switch)
                 .collect::<Vec<_>>()
                 .join(" ")
         })
         .unwrap_or_default();
-    if kept.is_empty() {
-        Some(switch.to_string())
-    } else {
-        Some(format!("{kept} {switch}"))
+    match (switch_for(mode), kept.is_empty()) {
+        (_, true) => switch_for(mode).map(str::to_string),
+        (Some(switch), false) => Some(format!("{kept} {switch}")),
+        (None, false) => Some(kept),
     }
 }
 
@@ -211,8 +210,10 @@ pub fn init() -> GpuReport {
     #[cfg(target_os = "windows")]
     {
         let existing = std::env::var(ENV_VAR).ok();
-        if let Some(value) = browser_arg_value(existing.as_deref(), stored_mode) {
-            std::env::set_var(ENV_VAR, value);
+        match browser_arg_value(existing.as_deref(), stored_mode) {
+            Some(value) => std::env::set_var(ENV_VAR, value),
+            None if existing.is_some() => std::env::remove_var(ENV_VAR),
+            None => {}
         }
     }
     let report = report_from(supported, high_name, low_name, stored_mode, stored_mode);
@@ -330,7 +331,11 @@ mod tests {
                 Some("--ignore-gpu-blocklist --force_high_performance_gpu"),
                 GpuMode::Auto
             ),
-            Some("--ignore-gpu-blocklist --force_high_performance_gpu".to_string())
+            Some("--ignore-gpu-blocklist".to_string())
+        );
+        assert_eq!(
+            browser_arg_value(Some("--force_high_performance_gpu"), GpuMode::Auto),
+            None
         );
     }
 
