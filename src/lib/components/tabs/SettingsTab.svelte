@@ -14,6 +14,10 @@
   import Icon from "#lib/components/icons/Icon.svelte";
   import KeyRecorder from "#lib/components/KeyRecorder.svelte";
   import SliderField from "#lib/components/SliderField.svelte";
+  import Modal from "#lib/components/Modal.svelte";
+  import { onMount } from "svelte";
+  import { relaunch } from "@tauri-apps/plugin-process";
+  import { gpuState, loadGpuStatus, setGpuMode, type GpuMode } from "#lib/state/gpuState.svelte.js";
 
   // Display names for the binding keys; the keys themselves stay camelCase.
   const KEY_LABELS: Record<string, string> = {
@@ -64,7 +68,37 @@
     saveControlPreferences,
     keysPressed,
     updateOmniverseUrl,
+    usingGpu = "",
   } = $props<any>();
+
+  onMount(() => {
+    void loadGpuStatus();
+  });
+
+  let gpuError = $state<string | null>(null);
+  let showRestartModal = $state(false);
+  let relaunchError = $state<string | null>(null);
+
+  async function onGpuChange(event: Event) {
+    const select = event.currentTarget as HTMLSelectElement;
+    gpuError = null;
+    const error = await setGpuMode(select.value as GpuMode);
+    if (error !== null) {
+      gpuError = error;
+      select.value = gpuState.storedMode ?? "";
+      return;
+    }
+    if (gpuState.pendingRestart) showRestartModal = true;
+  }
+
+  async function restartNow() {
+    relaunchError = null;
+    try {
+      await relaunch();
+    } catch (e) {
+      relaunchError = e instanceof Error ? e.message : String(e);
+    }
+  }
 </script>
 
 <div class="settings-panel">
@@ -87,6 +121,33 @@
       Currently {themeState.resolved === "light" ? "Light" : "Dark"}
       <Icon name={themeState.resolved === "light" ? "sun" : "moon"} />
     </div>
+  </div>
+
+  <div class="settings-group">
+    <h3>GPU</h3>
+    <div class="theme-hint">Using GPU: {usingGpu || "Unknown"}</div>
+    {#if gpuState.report === null}
+      <div class="theme-hint">GPU status unavailable.</div>
+    {:else if !gpuState.report.supported}
+      <div class="theme-hint">GPU selection is available on Windows only.</div>
+    {:else if !gpuState.report.switchable}
+      <div class="theme-hint">This system has a single GPU.</div>
+    {:else}
+      <label style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
+        Use GPU
+        <select class="dropdown" style="width: auto" value={gpuState.storedMode ?? ""} onchange={onGpuChange}>
+          <option value="auto">Automatic (Windows default)</option>
+          <option value="high">{`High performance — ${gpuState.report.high_name ?? "dedicated GPU"}`}</option>
+          <option value="low">{`Power saving — ${gpuState.report.low_name ?? "integrated GPU"}`}</option>
+        </select>
+      </label>
+    {/if}
+    {#if gpuState.pendingRestart}
+      <div class="theme-hint">Restart usdbee to apply.</div>
+    {/if}
+    {#if gpuError !== null}
+      <div class="theme-hint" role="alert" style="color: var(--warning)">{gpuError}</div>
+    {/if}
   </div>
 
   <div class="settings-group">
@@ -294,6 +355,20 @@
     </div>
   {/if}
 </div>
+
+{#if showRestartModal}
+  <Modal title="Restart Required" onClose={() => (showRestartModal = false)}>
+    <p>The new GPU setting takes effect after usdbee restarts.</p>
+    <p>Restart now to apply it, or choose Restart Later to save any unsaved work first.</p>
+    {#if relaunchError !== null}
+      <p role="alert" style="color: var(--warning)">{relaunchError}</p>
+    {/if}
+    <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
+      <button class="reset-btn" onclick={() => (showRestartModal = false)}>Restart Later</button>
+      <button class="reset-btn" onclick={() => void restartNow()}>Restart Now</button>
+    </div>
+  </Modal>
+{/if}
 
 <style>
   .theme-hint {

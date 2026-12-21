@@ -1,14 +1,36 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, tick, unmount } from "svelte";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
+vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => {}) }));
 
+import { invoke } from "@tauri-apps/api/core";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { gpuState } from "#lib/state/gpuState.svelte.js";
 import SettingsTab from "./tabs/SettingsTab.svelte";
 import { DEFAULT_KEYBINDINGS, controlsState, resetKeybindings } from "#lib/state/controlsState.svelte.js";
 
 let instance: ReturnType<typeof mount> | null = null;
+
+const mockedInvoke = vi.mocked(invoke);
+
+const GPU_REPORT = {
+  supported: true,
+  switchable: true,
+  high_name: "NVIDIA GeForce RTX 4060 Laptop GPU",
+  low_name: "Intel(R) Iris(R) Xe Graphics",
+  running_mode: "high",
+  stored_mode: "high",
+};
+
+beforeEach(() => {
+  mockedInvoke.mockReset();
+  gpuState.report = null;
+  gpuState.storedMode = null;
+  gpuState.pendingRestart = false;
+});
 
 afterEach(() => {
   if (instance !== null) unmount(instance);
@@ -171,5 +193,137 @@ describe("SettingsTab speed sliders", () => {
     expect(sliders[1]!.value).toBe("1");
     expect(document.body.textContent).toContain("Rotation Speed: x1.0");
     expect(save).toHaveBeenCalledTimes(2);
+  });
+});
+
+async function settle(): Promise<void> {
+  await tick();
+  await tick();
+}
+
+function mockGpu(report: unknown, setError?: string): void {
+  mockedInvoke.mockImplementation(async (command: string) => {
+    if (command === "gpu_status") return report;
+    if (command === "set_gpu_pref") {
+      if (setError !== undefined) throw setError;
+      return null;
+    }
+    return undefined;
+  });
+}
+
+function gpuSelect(): HTMLSelectElement | null {
+  const selects = [...document.querySelectorAll<HTMLSelectElement>("select")];
+  return (
+    selects.find((select) =>
+      [...select.options].some((option) => option.textContent?.trim() === "Automatic (Windows default)"),
+    ) ?? null
+  );
+}
+
+async function changeGpu(value: string): Promise<void> {
+  const select = gpuSelect()!;
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await settle();
+}
+
+function buttonNamed(name: string): HTMLButtonElement {
+  return [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim() === name,
+  )!;
+}
+
+describe("SettingsTab GPU group", () => {
+  it("shows the active GPU and offers the three GPU modes", async () => {
+    mockGpu(GPU_REPORT);
+    mountTab(false, { usingGpu: "NVIDIA GeForce RTX 4060 Laptop GPU" });
+    await settle();
+
+    expect(document.body.textContent).toContain("Using GPU: NVIDIA GeForce RTX 4060 Laptop GPU");
+    const select = gpuSelect()!;
+    expect(select).not.toBeNull();
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "Automatic (Windows default)",
+      "High performance — NVIDIA GeForce RTX 4060 Laptop GPU",
+      "Power saving — Intel(R) Iris(R) Xe Graphics",
+    ]);
+  });
+
+  it("hides the GPU select on unsupported platforms", async () => {
+    mockGpu({ ...GPU_REPORT, supported: false });
+    mountTab();
+    await settle();
+
+    expect(gpuSelect()).toBeNull();
+    expect(document.body.textContent).toContain("GPU selection is available on Windows only.");
+  });
+
+  it("hides the GPU select on single-GPU systems", async () => {
+    mockGpu({ ...GPU_REPORT, switchable: false });
+    mountTab();
+    await settle();
+
+    expect(gpuSelect()).toBeNull();
+    expect(document.body.textContent).toContain("This system has a single GPU.");
+  });
+
+  it("opens the restart modal after saving and keeps the hint on Restart Later", async () => {
+    mockGpu(GPU_REPORT);
+    mountTab();
+    await settle();
+
+    await changeGpu("low");
+
+    expect(mockedInvoke).toHaveBeenCalledWith("set_gpu_pref", { mode: "low" });
+    expect(document.body.textContent).toContain("Restart Required");
+
+    buttonNamed("Restart Later").click();
+    await settle();
+
+    expect(document.body.textContent).not.toContain("Restart Required");
+    expect(document.body.textContent).toContain("Restart usdbee to apply.");
+  });
+
+  it("relaunches from the restart modal", async () => {
+    mockGpu(GPU_REPORT);
+    const mockedRelaunch = vi.mocked(relaunch);
+    mockedRelaunch.mockClear();
+    mountTab();
+    await settle();
+
+    await changeGpu("low");
+    buttonNamed("Restart Now").click();
+    await settle();
+
+    expect(mockedRelaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reverts the select and shows the error when saving fails", async () => {
+    mockGpu(GPU_REPORT, "disk full");
+    mountTab();
+    await settle();
+
+    await changeGpu("low");
+
+    expect(gpuSelect()!.value).toBe("high");
+    expect(document.querySelector("[role='alert']")?.textContent).toContain("disk full");
+    expect(document.body.textContent).not.toContain("Restart Required");
+  });
+
+  it("clears the pending hint when returning to the running mode", async () => {
+    mockGpu(GPU_REPORT);
+    mountTab();
+    await settle();
+
+    await changeGpu("low");
+    expect(document.body.textContent).toContain("Restart Required");
+    buttonNamed("Restart Later").click();
+    await settle();
+
+    await changeGpu("high");
+
+    expect(document.body.textContent).not.toContain("Restart Required");
+    expect(document.body.textContent).not.toContain("Restart usdbee to apply.");
   });
 });

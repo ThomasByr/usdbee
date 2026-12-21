@@ -35,6 +35,7 @@
   import { initTheme } from "#lib/state/themeState.svelte.js";
   import { loadPlaybackState } from "#lib/state/playbackState.svelte.js";
   import { loadCompatReport } from "#lib/state/compatState.svelte.js";
+  import { loadGpuStatus } from "#lib/state/gpuState.svelte.js";
   import { windowCloseConfirmNeeded } from "#lib/state/closeGuard.js";
   import type { StageSummary } from "#lib/stage/types.js";
   import { layerTextState } from "#lib/state/layerTextState.svelte.js";
@@ -391,6 +392,8 @@
     // The startup compat decision drives the banner, so it cannot wait for the
     // Settings tab to be opened.
     void loadCompatReport();
+    // Status read on startup so the Settings tab is ready.
+    void loadGpuStatus();
     const stopThemeListener = initTheme();
     const savedWidth = localStorage.getItem("sidebarWidth");
     if (savedWidth) {
@@ -694,6 +697,7 @@
             {saveControlPreferences}
             keysPressed={viewer.keysPressed}
             {updateOmniverseUrl}
+            usingGpu={viewer.activeGpuName()}
           />
         {/if}
       </div>
