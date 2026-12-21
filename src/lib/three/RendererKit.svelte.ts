@@ -54,7 +54,7 @@ export class RendererKit {
   // Per-frame gizmo pose hook: the gizmo policy re-anchors the gizmo from
   // the live selected node, exactly like the selection box below.
   onFrameGizmoSync: (() => void) | null = null;
-  clock: THREE.Clock;
+  timer: THREE.Timer;
   usdCameras = $state<THREE.Camera[]>([]);
   activeCameraIndex = $state<number>(-1);
 
@@ -107,7 +107,7 @@ export class RendererKit {
   public showExportModal = $state(false);
 
   constructor() {
-    this.clock = new THREE.Clock();
+    this.timer = new THREE.Timer();
   }
 
   public init(canvas: HTMLCanvasElement) {
@@ -234,7 +234,7 @@ export class RendererKit {
       frameDiag.reset();
       this.lastFrameTime = now;
       this.lastNavTime = now;
-      this.clock.getDelta(); // Drain accumulated time so playback doesn't jump
+      this.timer.update(now); // Drain accumulated time so playback doesn't jump
       return;
     }
 
@@ -268,10 +268,11 @@ export class RendererKit {
     }
 
     if (this.onAdvanceTime && !this.isDraggingAnim) {
-      const delta = this.clock.getDelta();
+      this.timer.update(now);
+      const delta = this.timer.getDelta();
       if (this.isPlayingAnim) this.onAdvanceTime(delta);
     } else {
-      this.clock.getDelta();
+      this.timer.update(now);
     }
 
     if (this.keysPressed.size > 0 && this.camera && this.controls) {
