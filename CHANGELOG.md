@@ -10,6 +10,7 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 - MTLX translation layer [WIP]
 - Variant switching
+- GPU preference in some Windows cases
 
 ## [1.3.0] - 2026-12-09
 
