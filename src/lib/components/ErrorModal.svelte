@@ -4,7 +4,10 @@
   let { error, onClose } = $props<{ error?: string; onClose: () => void }>();
 </script>
 
-<Modal title="Resolution Error Details" {onClose}>
+{#snippet actions()}
+  <button class="reset-btn" onclick={onClose}>Close</button>
+{/snippet}
+
+<Modal title="Resolution Error Details" {onClose} {actions}>
   <div class="error-text">{error}</div>
-  <button class="close-btn" onclick={onClose}>Close</button>
 </Modal>

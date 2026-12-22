@@ -14,7 +14,7 @@
   import LayerTextTab from "#lib/components/tabs/LayerTextTab.svelte";
   import SettingsTab from "#lib/components/tabs/SettingsTab.svelte";
   import ExportModal from "#lib/components/ExportModal.svelte";
-  import Modal from "#lib/components/Modal.svelte";
+  import ConfirmModal from "#lib/components/ConfirmModal.svelte";
   import SaveDialog from "#lib/components/SaveDialog.svelte";
   import { runExport } from "#lib/three/VideoExporter.js";
   import {
@@ -759,31 +759,25 @@
 {/if}
 
 {#if showCloseConfirm}
-  <Modal
+  <ConfirmModal
     title="Unsaved changes"
-    contentClass="close-confirm-box"
-    closeOnBackdrop={false}
-    onClose={() => (showCloseConfirm = false)}
+    cancelLabel="Cancel"
+    confirmLabel="Close anyway"
+    danger
+    onCancel={() => (showCloseConfirm = false)}
+    onConfirm={() => {
+      showCloseConfirm = false;
+      void saveWindowState(StateFlags.ALL)
+        .catch(console.warn)
+        .finally(() => getCurrentWindow().destroy().catch(console.warn));
+    }}
   >
     <p>
       {closeConfirmDirty} layer(s) with unsaved edits across open stages{closeConfirmDraft
         ? " and an unapplied text draft"
         : ""}. Quit anyway and lose them?
     </p>
-    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px;">
-      <button class="tool-btn" onclick={() => (showCloseConfirm = false)}>Cancel</button>
-      <button
-        class="primary-btn"
-        style="background: var(--danger-solid);"
-        onclick={() => {
-          showCloseConfirm = false;
-          void saveWindowState(StateFlags.ALL)
-            .catch(console.warn)
-            .finally(() => getCurrentWindow().destroy().catch(console.warn));
-        }}>Close anyway</button
-      >
-    </div>
-  </Modal>
+  </ConfirmModal>
 {/if}
 
 <CommandPalette />

@@ -14,12 +14,14 @@
     contentClass = "",
     closeOnBackdrop = true,
     children,
+    actions,
   }: {
     title: string;
     onClose: () => void;
     contentClass?: string;
     closeOnBackdrop?: boolean;
     children?: Snippet;
+    actions?: Snippet;
   } = $props();
 
   let content = $state<HTMLDivElement>();
@@ -31,7 +33,9 @@
     stack.push(token);
     const prevFocus = document.activeElement as HTMLElement | null;
 
-    const first = content?.querySelector<HTMLElement>("a[href], button, input, select, textarea");
+    const first = content?.querySelector<HTMLElement>(
+      "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])",
+    );
     if (first) first.focus();
 
     return () => {
@@ -89,5 +93,17 @@
   <div class="modal-content {contentClass}" bind:this={content} role="dialog" aria-modal="true">
     <h3>{title}</h3>
     {@render children?.()}
+    {#if actions}
+      <div class="modal-actions">{@render actions()}</div>
+    {/if}
   </div>
 </div>
+
+<style>
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+  }
+</style>

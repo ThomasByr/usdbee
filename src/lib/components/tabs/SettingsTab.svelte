@@ -14,7 +14,7 @@
   import Icon from "#lib/components/icons/Icon.svelte";
   import KeyRecorder from "#lib/components/KeyRecorder.svelte";
   import SliderField from "#lib/components/SliderField.svelte";
-  import Modal from "#lib/components/Modal.svelte";
+  import ConfirmModal from "#lib/components/ConfirmModal.svelte";
   import Dropdown from "#lib/components/Dropdown.svelte";
   import { onMount } from "svelte";
   import { relaunch } from "@tauri-apps/plugin-process";
@@ -397,17 +397,19 @@
 </div>
 
 {#if showRestartModal}
-  <Modal title="Restart Required" onClose={() => (showRestartModal = false)}>
+  <ConfirmModal
+    title="Restart Required"
+    cancelLabel="Restart Later"
+    confirmLabel="Restart Now"
+    onCancel={() => (showRestartModal = false)}
+    onConfirm={() => void restartNow()}
+  >
     <p>The new GPU setting takes effect after usdbee restarts.</p>
     <p>Restart now to apply it, or choose Restart Later to save any unsaved work first.</p>
     {#if relaunchError !== null}
       <p role="alert" style="color: var(--warning)">{relaunchError}</p>
     {/if}
-    <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
-      <button class="reset-btn" onclick={() => (showRestartModal = false)}>Restart Later</button>
-      <button class="reset-btn" onclick={() => void restartNow()}>Restart Now</button>
-    </div>
-  </Modal>
+  </ConfirmModal>
 {/if}
 
 <style>

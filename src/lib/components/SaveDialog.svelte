@@ -127,12 +127,24 @@
 
 <svelte:window onkeydown={onKeydown} />
 
+{#snippet actions()}
+  <button class="reset-btn" onclick={onClose}>Cancel</button>
+  <button
+    class="primary-btn"
+    disabled={editState.saving || (isUsdzStage ? !isUsdz(usdzPath.trim()) : requests().length === 0)}
+    onclick={() => void onConfirm()}
+  >
+    {editState.saving ? "Saving…" : isUsdzStage ? "Save As usdz" : "Save"}
+  </button>
+{/snippet}
+
 <Modal
   bind:this={modal}
   title={isUsdzStage ? "Save As usdz" : "Save Layers"}
   contentClass="save-dialog"
   closeOnBackdrop={false}
   {onClose}
+  {actions}
 >
   <div class="save-row">
     <div class="save-layer-name">Edit target</div>
@@ -209,17 +221,6 @@
   {#if editState.saveError}
     <div class="error-text">{editState.saveError}</div>
   {/if}
-
-  <div class="save-actions">
-    <button class="close-btn" onclick={onClose}>Cancel</button>
-    <button
-      class="primary-btn"
-      disabled={editState.saving || (isUsdzStage ? !isUsdz(usdzPath.trim()) : requests().length === 0)}
-      onclick={() => void onConfirm()}
-    >
-      {editState.saving ? "Saving…" : isUsdzStage ? "Save As usdz" : "Save"}
-    </button>
-  </div>
 </Modal>
 
 <style>
@@ -268,12 +269,5 @@
     color: var(--warning-amber);
     font-size: 12px;
     white-space: nowrap;
-  }
-
-  .save-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 14px;
   }
 </style>

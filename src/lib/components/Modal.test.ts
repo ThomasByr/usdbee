@@ -2,6 +2,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { mount, unmount, tick } from "svelte";
 import Harness from "./__tests__/modal-harness.svelte";
+import ActionsHarness from "./__tests__/modal-actions-harness.svelte";
 
 let onCloseA: Mock<() => void>;
 let onCloseB: Mock<() => void>;
@@ -75,5 +76,31 @@ describe("Modal shell", () => {
     const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
     const topDialog = dialogs[dialogs.length - 1];
     expect(topDialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("renders an actions snippet inside the modal actions row", async () => {
+    const onAction = vi.fn<() => void>();
+    instance = mount(ActionsHarness, {
+      target: document.body,
+      props: { onClose: () => {}, onAction },
+    });
+    await tick();
+
+    const row = document.querySelector(".modal-actions");
+    expect(row).not.toBeNull();
+    const action = row!.querySelector<HTMLButtonElement>("button.reset-btn")!;
+    expect(action.textContent!.trim()).toBe("Action");
+    action.click();
+    expect(onAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a disabled leading control when setting initial focus", async () => {
+    instance = mount(ActionsHarness, {
+      target: document.body,
+      props: { onClose: () => {}, onAction: () => {} },
+    });
+    await tick();
+
+    expect(document.activeElement).toBe(document.querySelector('[data-testid="enabled-second"]'));
   });
 });

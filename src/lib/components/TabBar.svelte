@@ -4,7 +4,7 @@
   import { layerTextState } from "#lib/state/layerTextState.svelte.js";
   import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
   import Icon from "./icons/Icon.svelte";
-  import Modal from "./Modal.svelte";
+  import ConfirmModal from "./ConfirmModal.svelte";
   import NotificationBell from "./NotificationBell.svelte";
   import { displacedShift, dragTargetIndex, type TabRect } from "./tabDrag";
 
@@ -183,24 +183,18 @@
 {#if tabsState.pendingCloseId !== null}
   {@const closeId = tabsState.pendingCloseId}
   {@const closeName = tabDisplayName(tabsState.find(closeId!) ?? { root_identifier: "stage" })}
-  <Modal
+  <ConfirmModal
     title="Unsaved changes"
-    contentClass="close-confirm-box"
-    closeOnBackdrop={false}
-    onClose={() => tabsState.cancelClose()}
+    cancelLabel="Cancel"
+    confirmLabel="Close tab"
+    danger
+    onCancel={() => tabsState.cancelClose()}
+    onConfirm={() => void tabsState.closeConfirmed(closeId!)}
   >
     <p>
       {tabsState.pendingCloseDirty} unsaved change(s) in {closeName}. Close the tab anyway and lose them?
     </p>
-    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px;">
-      <button class="tool-btn" onclick={() => tabsState.cancelClose()}>Cancel</button>
-      <button
-        class="primary-btn"
-        style="background: var(--danger-solid);"
-        onclick={() => void tabsState.closeConfirmed(closeId!)}>Close tab</button
-      >
-    </div>
-  </Modal>
+  </ConfirmModal>
 {/if}
 
 <style>
