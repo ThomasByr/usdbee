@@ -9,6 +9,7 @@ pub mod gpu_prefs;
 pub use commands::{open_usd_file_path, LoadGate, OPEN_IN_FLIGHT_MESSAGE};
 pub use fetcher::get_usdbee_cache_dir;
 pub mod lights;
+mod logging;
 pub mod materials;
 mod models;
 pub mod mtlx;
@@ -141,53 +142,6 @@ fn build_system_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<
         .build()
 }
 
-fn level_label(level: log::Level) -> &'static str {
-    match level {
-        log::Level::Error => "ERROR",
-        log::Level::Warn => "WARNING",
-        log::Level::Info => "INFO",
-        log::Level::Debug => "DEBUG",
-        log::Level::Trace => "TRACE",
-    }
-}
-
-fn level_color(level: log::Level) -> &'static str {
-    match level {
-        log::Level::Error => "\x1b[31m",
-        log::Level::Warn => "\x1b[33m",
-        log::Level::Info => "\x1b[32m",
-        log::Level::Debug => "\x1b[34m",
-        log::Level::Trace => "\x1b[90m",
-    }
-}
-
-fn format_log_line(
-    out: tauri_plugin_log::fern::FormatCallback<'_>,
-    message: &std::fmt::Arguments<'_>,
-    record: &log::Record<'_>,
-    colored: bool,
-) {
-    let now = tauri_plugin_log::TimezoneStrategy::UseLocal.get_now();
-    let timestamp = format_args!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        now.year(),
-        u8::from(now.month()),
-        now.day(),
-        now.hour(),
-        now.minute(),
-        now.second()
-    );
-    let label = level_label(record.level());
-    if colored {
-        out.finish(format_args!(
-            "\x1b[90m{timestamp}\x1b[0m {}{label:>7}\x1b[0m {message}",
-            level_color(record.level())
-        ));
-    } else {
-        out.finish(format_args!("{timestamp} {label:>7} {message}"));
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Must run before Tauri starts: the web process reads the variable at spawn.
@@ -207,31 +161,8 @@ pub fn run() {
         }
     };
 
-    let log_colored = std::env::var_os("NO_COLOR").is_none();
     let app = tauri::Builder::default()
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(if cfg!(debug_assertions) {
-                    log::LevelFilter::Debug
-                } else {
-                    log::LevelFilter::Info
-                })
-                .level_for("usdbee::perf", log::LevelFilter::Debug)
-                .max_file_size(5_000_000)
-                .clear_format()
-                .targets([
-                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout).format(
-                        move |out, message, record| {
-                            format_log_line(out, message, record, log_colored)
-                        },
-                    ),
-                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
-                        file_name: None,
-                    })
-                    .format(|out, message, record| format_log_line(out, message, record, false)),
-                ])
-                .build(),
-        )
+        .plugin(logging::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
