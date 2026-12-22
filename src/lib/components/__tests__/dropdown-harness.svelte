@@ -19,6 +19,7 @@
     compact?: boolean;
   } = $props();
 
+  // svelte-ignore state_referenced_locally
   let value = $state(initial);
 
   $effect(() => {

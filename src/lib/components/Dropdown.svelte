@@ -8,7 +8,8 @@
 </script>
 
 <script lang="ts">
-  import { tick, type HTMLAttributes } from "svelte";
+  import { tick } from "svelte";
+  import type { HTMLAttributes } from "svelte/elements";
   import Icon from "./icons/Icon.svelte";
   import { bindPopoverDismiss } from "#lib/utils/popoverDismiss.js";
 
