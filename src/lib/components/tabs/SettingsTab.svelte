@@ -15,7 +15,8 @@
   import KeyRecorder from "#lib/components/KeyRecorder.svelte";
   import SliderField from "#lib/components/SliderField.svelte";
   import Modal from "#lib/components/Modal.svelte";
-  import { onMount, tick } from "svelte";
+  import Dropdown from "#lib/components/Dropdown.svelte";
+  import { onMount } from "svelte";
   import { relaunch } from "@tauri-apps/plugin-process";
   import { gpuState, loadGpuStatus, setGpuMode, type GpuMode } from "#lib/state/gpuState.svelte.js";
 
@@ -48,6 +49,12 @@
   // has animation data, so the rows say so instead of looking broken.
   const ANIMATION_ONLY_ACTIONS = new Set(["playPause", "nextFrame", "previousFrame"]);
 
+  const MOUSE_ACTION_OPTIONS = [
+    { value: "rotate", label: "Rotate" },
+    { value: "pan", label: "Pan" },
+    { value: "zoom", label: "Zoom" },
+  ];
+
   let {
     hasAnimation = false,
     showWireframe = $bindable(),
@@ -78,33 +85,25 @@
   let gpuError = $state<string | null>(null);
   let showRestartModal = $state(false);
   let relaunchError = $state<string | null>(null);
-  let gpuMenuOpen = $state(false);
-  let gpuRoot = $state<HTMLElement | null>(null);
-  let gpuTriggerEl = $state<HTMLButtonElement | null>(null);
-  let gpuOptionEls = $state<HTMLButtonElement[]>([]);
-
-  const gpuOptions = $derived.by(() => {
+  const gpuOptions: { value: GpuMode; label: string; detail?: string }[] = $derived.by(() => {
     const report = gpuState.report;
     if (report === null) return [];
     return [
-      { value: "auto" as GpuMode, name: "Automatic (Windows default)", detail: null },
+      { value: "auto", label: "Automatic (Windows default)" },
       {
-        value: "high" as GpuMode,
-        name: "High performance",
+        value: "high",
+        label: "High performance",
         detail: report.high_name ?? "dedicated GPU",
       },
       {
-        value: "low" as GpuMode,
-        name: "Power saving",
+        value: "low",
+        label: "Power saving",
         detail: report.low_name ?? "integrated GPU",
       },
     ];
   });
 
-  const selectedGpu = $derived(gpuOptions.find((o) => o.value === gpuState.storedMode) ?? gpuOptions[0]);
-
   async function chooseGpuMode(mode: GpuMode) {
-    gpuMenuOpen = false;
     gpuError = null;
     const error = await setGpuMode(mode);
     if (error !== null) {
@@ -113,48 +112,6 @@
     }
     if (gpuState.pendingRestart) showRestartModal = true;
   }
-
-  async function onGpuTriggerKeydown(event: KeyboardEvent) {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    gpuMenuOpen = true;
-    await tick();
-    gpuOptionEls[event.key === "ArrowDown" ? 0 : gpuOptions.length - 1]?.focus();
-  }
-
-  function onGpuMenuKeydown(event: KeyboardEvent) {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const step = event.key === "ArrowDown" ? 1 : -1;
-    const current = gpuOptionEls.indexOf(document.activeElement as HTMLButtonElement);
-    const next =
-      current < 0
-        ? step > 0
-          ? 0
-          : gpuOptions.length - 1
-        : (current + step + gpuOptions.length) % gpuOptions.length;
-    gpuOptionEls[next]?.focus();
-  }
-
-  $effect(() => {
-    if (!gpuMenuOpen) return;
-    const onDown = (event: MouseEvent) => {
-      if (gpuRoot?.contains(event.target as Node)) return;
-      gpuMenuOpen = false;
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      gpuMenuOpen = false;
-      gpuTriggerEl?.focus();
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  });
 
   async function restartNow() {
     relaunchError = null;
@@ -169,19 +126,20 @@
 <div class="settings-panel">
   <div class="settings-group">
     <h3>Appearance</h3>
-    <label style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
+    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
       Theme
-      <select
-        class="dropdown"
-        style="width: auto"
+      <Dropdown
         value={themeState.preference}
-        onchange={(e) => setThemePreference(e.currentTarget.value as ThemePreference)}
-      >
-        <option value="system">System</option>
-        <option value="dark">Dark</option>
-        <option value="light">Light</option>
-      </select>
-    </label>
+        options={[
+          { value: "system", label: "System" },
+          { value: "dark", label: "Dark" },
+          { value: "light", label: "Light" },
+        ]}
+        onchange={(v) => setThemePreference(v as ThemePreference)}
+        ariaLabel="Theme"
+        style="width: auto"
+      />
+    </div>
     <div class="theme-hint">
       Currently {themeState.resolved === "light" ? "Light" : "Dark"}
       <Icon name={themeState.resolved === "light" ? "sun" : "moon"} />
@@ -198,53 +156,14 @@
     {:else if !gpuState.report.switchable}
       <div class="theme-hint">This system has a single GPU.</div>
     {:else}
-      <div class="gpu-picker" bind:this={gpuRoot}>
+      <div class="gpu-picker">
         <span id="gpu-picker-label" class="gpu-label">Use GPU</span>
-        <button
-          type="button"
-          class="dropdown gpu-trigger"
-          bind:this={gpuTriggerEl}
-          aria-haspopup="listbox"
-          aria-expanded={gpuMenuOpen}
-          aria-labelledby="gpu-picker-label"
-          onclick={() => (gpuMenuOpen = !gpuMenuOpen)}
-          onkeydown={onGpuTriggerKeydown}
-        >
-          <span class="gpu-text">
-            <span class="gpu-name">{selectedGpu.name}</span>
-            {#if selectedGpu.detail}
-              <span class="gpu-detail">{selectedGpu.detail}</span>
-            {/if}
-          </span>
-          <span class="gpu-caret" aria-hidden="true">▾</span>
-        </button>
-        {#if gpuMenuOpen}
-          <div
-            class="gpu-menu"
-            role="listbox"
-            tabindex="-1"
-            aria-labelledby="gpu-picker-label"
-            onkeydown={onGpuMenuKeydown}
-          >
-            {#each gpuOptions as option, i (option.value)}
-              <button
-                type="button"
-                role="option"
-                class="gpu-option"
-                class:selected={option.value === gpuState.storedMode}
-                aria-selected={option.value === gpuState.storedMode}
-                data-gpu-mode={option.value}
-                bind:this={gpuOptionEls[i]}
-                onclick={() => void chooseGpuMode(option.value)}
-              >
-                <span class="gpu-name">{option.name}</span>
-                {#if option.detail}
-                  <span class="gpu-detail">{option.detail}</span>
-                {/if}
-              </button>
-            {/each}
-          </div>
-        {/if}
+        <Dropdown
+          value={gpuState.storedMode ?? "auto"}
+          options={gpuOptions}
+          onchange={(v) => void chooseGpuMode(v as GpuMode)}
+          ariaLabel="Use GPU"
+        />
       </div>
     {/if}
     {#if gpuState.pendingRestart}
@@ -257,19 +176,20 @@
 
   <div class="settings-group">
     <h3>Playback</h3>
-    <label style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
+    <div style="display: flex; align-items: center; justify-content: space-between; font-size: 13px;">
       Timeline Units
-      <select
-        class="dropdown"
-        style="width: auto"
+      <Dropdown
         value={playbackState.timelineUnits}
-        onchange={(e) => setTimelineUnits(e.currentTarget.value as TimelineUnits)}
-      >
-        <option value="frames-seconds">Frames + Seconds</option>
-        <option value="frames">Frames</option>
-        <option value="seconds">Seconds</option>
-      </select>
-    </label>
+        options={[
+          { value: "frames-seconds", label: "Frames + Seconds" },
+          { value: "frames", label: "Frames" },
+          { value: "seconds", label: "Seconds" },
+        ]}
+        onchange={(v) => setTimelineUnits(v as TimelineUnits)}
+        ariaLabel="Timeline Units"
+        style="width: auto"
+      />
+    </div>
     <div class="theme-hint">How the viewport timeline labels the playhead.</div>
   </div>
 
@@ -317,45 +237,54 @@
     <div style="font-size: 11px; color: var(--text-dim); text-transform: uppercase; margin: 8px 0 4px 0;">
       Mouse Actions
     </div>
-    <label style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+    <div
+      style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 13px;"
+    >
       Left Button
-      <select
-        class="dropdown"
-        style="width: auto; padding: 2px"
-        bind:value={mouseButtonLeft}
-        onchange={saveControlPreferences}
-      >
-        <option value="rotate">Rotate</option>
-        <option value="pan">Pan</option>
-        <option value="zoom">Zoom</option>
-      </select>
-    </label>
-    <label style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+      <Dropdown
+        compact
+        value={mouseButtonLeft}
+        options={MOUSE_ACTION_OPTIONS}
+        onchange={(v) => {
+          mouseButtonLeft = v as typeof mouseButtonLeft;
+          saveControlPreferences();
+        }}
+        ariaLabel="Left Button"
+        style="width: auto"
+      />
+    </div>
+    <div
+      style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 13px;"
+    >
       Middle Button
-      <select
-        class="dropdown"
-        style="width: auto; padding: 2px"
-        bind:value={mouseButtonMiddle}
-        onchange={saveControlPreferences}
-      >
-        <option value="rotate">Rotate</option>
-        <option value="pan">Pan</option>
-        <option value="zoom">Zoom</option>
-      </select>
-    </label>
-    <label style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+      <Dropdown
+        compact
+        value={mouseButtonMiddle}
+        options={MOUSE_ACTION_OPTIONS}
+        onchange={(v) => {
+          mouseButtonMiddle = v as typeof mouseButtonMiddle;
+          saveControlPreferences();
+        }}
+        ariaLabel="Middle Button"
+        style="width: auto"
+      />
+    </div>
+    <div
+      style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 13px;"
+    >
       Right Button
-      <select
-        class="dropdown"
-        style="width: auto; padding: 2px"
-        bind:value={mouseButtonRight}
-        onchange={saveControlPreferences}
-      >
-        <option value="rotate">Rotate</option>
-        <option value="pan">Pan</option>
-        <option value="zoom">Zoom</option>
-      </select>
-    </label>
+      <Dropdown
+        compact
+        value={mouseButtonRight}
+        options={MOUSE_ACTION_OPTIONS}
+        onchange={(v) => {
+          mouseButtonRight = v as typeof mouseButtonRight;
+          saveControlPreferences();
+        }}
+        ariaLabel="Right Button"
+        style="width: auto"
+      />
+    </div>
 
     <div style="font-size: 11px; color: var(--text-dim); text-transform: uppercase; margin: 8px 0 4px 0;">
       Command Palette
@@ -448,15 +377,21 @@
   {#if usdCameras.length > 0}
     <div class="settings-group">
       <h3>Camera Controls</h3>
-      <label>
-        Active Camera
-        <select bind:value={activeCameraIndex} class="dropdown">
-          <option value={-1}>Orbit Controller (Free)</option>
-          {#each usdCameras as cam, i}
-            <option value={i}>Authored: {cam.name || `Camera ${i + 1}`}</option>
-          {/each}
-        </select>
-      </label>
+      <div style="display: flex; flex-direction: column; gap: 4px; font-size: 13px;">
+        <span>Active Camera</span>
+        <Dropdown
+          value={activeCameraIndex}
+          options={[
+            { value: -1, label: "Orbit Controller (Free)" },
+            ...usdCameras.map((cam: { name?: string | null }, i: number) => ({
+              value: i,
+              label: `Authored: ${cam.name || `Camera ${i + 1}`}`,
+            })),
+          ]}
+          onchange={(v) => (activeCameraIndex = v as number)}
+          ariaLabel="Active Camera"
+        />
+      </div>
     </div>
   {/if}
 </div>
@@ -531,88 +466,5 @@
 
   .gpu-label {
     font-size: 13px;
-  }
-
-  .gpu-trigger {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 8px;
-    width: 100%;
-    text-align: left;
-    font: inherit;
-    cursor: pointer;
-  }
-
-  .gpu-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .gpu-name,
-  .gpu-detail {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .gpu-name {
-    font-size: 13px;
-  }
-
-  .gpu-detail {
-    font-size: 11px;
-    color: var(--text-dim);
-  }
-
-  .gpu-caret {
-    flex: none;
-    font-size: 10px;
-    color: var(--text-dim);
-  }
-
-  .gpu-menu {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    right: 0;
-    z-index: 50;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 4px;
-    max-height: 240px;
-    overflow-y: auto;
-    background: var(--panel);
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    box-shadow: 0 4px 12px var(--shadow);
-  }
-
-  .gpu-option {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    width: 100%;
-    padding: 6px 8px;
-    border: none;
-    border-radius: 3px;
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-    text-align: left;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    cursor: pointer;
-  }
-
-  .gpu-option:hover,
-  .gpu-option:focus-visible {
-    background: var(--control-bg-active);
-  }
-
-  .gpu-option.selected {
-    background: var(--control-bg-hover);
   }
 </style>

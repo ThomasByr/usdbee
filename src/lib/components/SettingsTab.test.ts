@@ -213,7 +213,7 @@ function mockGpu(report: unknown, setError?: string): void {
 }
 
 function gpuTrigger(): HTMLButtonElement | null {
-  return document.querySelector<HTMLButtonElement>(".gpu-trigger");
+  return document.querySelector<HTMLButtonElement>(".gpu-picker .dropdown-trigger");
 }
 
 async function openGpuMenu(): Promise<void> {
@@ -223,7 +223,7 @@ async function openGpuMenu(): Promise<void> {
 
 async function changeGpu(mode: string): Promise<void> {
   await openGpuMenu();
-  document.querySelector<HTMLButtonElement>(`[data-gpu-mode="${mode}"]`)!.click();
+  document.querySelector<HTMLButtonElement>(`.gpu-picker [role="option"][data-value="${mode}"]`)!.click();
   await settle();
 }
 
