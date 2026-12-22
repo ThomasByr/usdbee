@@ -12,7 +12,7 @@
   import type { HTMLAttributes } from "svelte/elements";
   import Icon from "./icons/Icon.svelte";
   import { bindPopoverDismiss } from "#lib/utils/popoverDismiss.js";
-  import { contentBoxBounds, fitDropdownMenu } from "#lib/utils/dropdownMenuFit.js";
+  import { measureMenuPlacement, type MenuPlacement } from "#lib/utils/dropdownMenuPlacement.js";
 
   let {
     value,
@@ -36,8 +36,7 @@
   let triggerEl = $state<HTMLButtonElement | null>(null);
   let menuEl = $state<HTMLDivElement | null>(null);
   let optionEls = $state<HTMLButtonElement[]>([]);
-  let alignRight = $state(false);
-  let menuMaxWidth = $state<number | null>(null);
+  let menuPlacement = $state<MenuPlacement | null>(null);
 
   const selected = $derived(options.find((option) => option.value === value));
 
@@ -118,56 +117,12 @@
     });
   });
 
-  const CLIPPING_OVERFLOW = ["auto", "scroll", "hidden", "clip"];
-
-  function findClipBounds(anchor: HTMLElement): { left: number; right: number } {
-    let node = anchor.parentElement;
-    while (node) {
-      const style = getComputedStyle(node);
-      if (CLIPPING_OVERFLOW.includes(style.overflowX) || CLIPPING_OVERFLOW.includes(style.overflowY)) {
-        const rect = node.getBoundingClientRect();
-        const borderLeft = parseFloat(style.borderLeftWidth) || 0;
-        const borderRight = parseFloat(style.borderRightWidth) || 0;
-        const paddingLeft = parseFloat(style.paddingLeft) || 0;
-        const paddingRight = parseFloat(style.paddingRight) || 0;
-        const scrollbarWidth = Math.max(0, node.offsetWidth - node.clientWidth - borderLeft - borderRight);
-        return contentBoxBounds({
-          left: rect.left,
-          right: rect.right,
-          borderLeft,
-          borderRight,
-          paddingLeft,
-          paddingRight,
-          scrollbarWidth,
-        });
-      }
-      node = node.parentElement;
-    }
-    return { left: 0, right: window.innerWidth };
-  }
-
   $effect(() => {
-    if (!open) {
-      alignRight = false;
-      menuMaxWidth = null;
+    if (!open || !rootEl || !menuEl) {
+      menuPlacement = null;
       return;
     }
-    const root = rootEl;
-    const menu = menuEl;
-    if (!root || !menu) return;
-    const triggerRect = root.getBoundingClientRect();
-    const menuRect = menu.getBoundingClientRect();
-    if (triggerRect.width === 0 || menuRect.width === 0) return;
-    const bounds = findClipBounds(root);
-    const fit = fitDropdownMenu({
-      triggerLeft: triggerRect.left,
-      triggerRight: triggerRect.right,
-      boundsLeft: bounds.left,
-      boundsRight: bounds.right,
-      desiredWidth: menuRect.width,
-    });
-    alignRight = fit.alignRight;
-    menuMaxWidth = fit.maxWidth;
+    menuPlacement = measureMenuPlacement(rootEl, menuEl);
   });
 </script>
 
@@ -198,8 +153,8 @@
   {#if open}
     <div
       class="dropdown-menu"
-      class:align-right={alignRight}
-      style:max-width={menuMaxWidth !== null ? `${menuMaxWidth}px` : null}
+      class:align-right={menuPlacement?.alignRight ?? false}
+      style:max-width={menuPlacement !== null ? `${menuPlacement.maxWidth}px` : null}
       role="listbox"
       aria-label={ariaLabel}
       tabindex="-1"

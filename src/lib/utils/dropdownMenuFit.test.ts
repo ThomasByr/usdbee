@@ -15,6 +15,30 @@ describe("fitDropdownMenu", () => {
     expect(result).toEqual({ alignRight: false, maxWidth: 120 });
   });
 
+  it("expands left when the left side has more room even if the menu fits to the right", () => {
+    const result = fitDropdownMenu({
+      triggerLeft: 200,
+      triggerRight: 268,
+      boundsLeft: 0,
+      boundsRight: 380,
+      desiredWidth: 90,
+    });
+
+    expect(result).toEqual({ alignRight: true, maxWidth: 90 });
+  });
+
+  it("aligns right on equal side room when growing", () => {
+    const result = fitDropdownMenu({
+      triggerLeft: 20,
+      triggerRight: 360,
+      boundsLeft: 0,
+      boundsRight: 380,
+      desiredWidth: 350,
+    });
+
+    expect(result).toEqual({ alignRight: true, maxWidth: 350 });
+  });
+
   it("right-aligns when only the left side has room", () => {
     const result = fitDropdownMenu({
       triggerLeft: 330,

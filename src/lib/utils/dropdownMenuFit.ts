@@ -50,14 +50,18 @@ export function fitDropdownMenu({
   const innerRight = boundsRight - margin;
   const triggerWidth = triggerRight - triggerLeft;
   const desired = Math.max(triggerWidth, desiredWidth);
-  const spaceRight = innerRight - triggerLeft;
-  const spaceLeft = triggerRight - innerLeft;
 
-  if (desired <= spaceRight) return { alignRight: false, maxWidth: Math.ceil(desired) };
-  if (desired <= spaceLeft) return { alignRight: true, maxWidth: Math.ceil(desired) };
+  if (desired <= triggerWidth) {
+    return { alignRight: false, maxWidth: Math.ceil(desired) };
+  }
+
+  // Widen toward the side with more room, keeping the opposite edge aligned.
+  const spaceLeft = triggerRight - innerLeft;
+  const spaceRight = innerRight - triggerLeft;
+  const availableWidth = Math.max(spaceLeft, spaceRight);
 
   return {
-    alignRight: spaceLeft > spaceRight,
-    maxWidth: Math.ceil(Math.max(triggerWidth, Math.min(desired, Math.max(spaceLeft, spaceRight)))),
+    alignRight: spaceLeft >= spaceRight,
+    maxWidth: Math.ceil(Math.max(triggerWidth, Math.min(desired, availableWidth))),
   };
 }
