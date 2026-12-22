@@ -3,6 +3,7 @@
   import * as THREE from "three";
   import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
   import Modal from "#lib/components/Modal.svelte";
+  import Dropdown from "#lib/components/Dropdown.svelte";
 
   let {
     renderer = null,
@@ -195,12 +196,16 @@
 
       <!-- Resolution -->
       <div class="setting-group">
-        <label for="resolution_select">Resolution & Aspect Ratio</label>
-        <select id="resolution_select" bind:value={resolution} class="export-select">
-          {#each resolutions as res}
-            <option value={res.value}>{res.label} ({res.width}x{res.height})</option>
-          {/each}
-        </select>
+        <div style="font-size: 0.9rem; font-weight: 500;">Resolution & Aspect Ratio</div>
+        <Dropdown
+          value={resolution}
+          options={resolutions.map((res) => ({
+            value: res.value,
+            label: `${res.label} (${res.width}x${res.height})`,
+          }))}
+          onchange={(v) => (resolution = v as string)}
+          ariaLabel="Resolution & Aspect Ratio"
+        />
       </div>
 
       <!-- Format-specific options -->
@@ -449,19 +454,6 @@
   .setting-group label {
     font-size: 0.9rem;
     font-weight: 500;
-  }
-
-  .export-select {
-    background: var(--bg-sunken);
-    color: var(--text-bright);
-    border: 1px solid var(--border-strong);
-    padding: 8px;
-    border-radius: 4px;
-  }
-
-  .export-select:focus {
-    outline: none;
-    border-color: var(--accent);
   }
 
   .format-options {

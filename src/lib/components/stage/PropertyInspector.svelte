@@ -3,6 +3,7 @@
   import { formatValue } from "#lib/stage/valueFormat.js";
   import AttributeEditor from "./AttributeEditor.svelte";
   import TransformEditor from "./TransformEditor.svelte";
+  import Dropdown from "#lib/components/Dropdown.svelte";
 
   let open = $state(true);
   // Backend errors per variant-set name (cleared when a new selection is
@@ -166,30 +167,24 @@
                 <div class="variant-set">
                   <span class="attr-name">{set.name}</span>
                   <span class="variant-options">
-                    <select
-                      class="variant-select"
-                      title="authored selection: {set.authored_selection ?? 'none'}"
+                    <Dropdown
                       value={set.authored_selection ?? ""}
-                      onchange={async (event) => {
-                        const select = event.currentTarget;
-                        const selection = select.value || null;
+                      options={[
+                        { value: "", label: "(none)" },
+                        ...set.options.map((o) => ({ value: o, label: o })),
+                      ]}
+                      onchange={async (v) => {
                         variantErrors[set.name] = null;
-                        variantErrors[set.name] = await stageState.setVariantSelection(set.name, selection);
-                        // Review fix: a failed commit must not leave the
-                        // uncommitted selection shown — reset the DOM value
-                        // to what the stage still authors.
-                        if (variantErrors[set.name] !== null) {
-                          select.value = set.authored_selection ?? "";
-                        }
+                        variantErrors[set.name] = await stageState.setVariantSelection(
+                          set.name,
+                          v === "" ? null : String(v),
+                        );
                       }}
-                    >
-                      <!-- The empty option clears the local selection; weaker
-                        layer opinions compose again. -->
-                      <option value="">(none)</option>
-                      {#each set.options as option (option)}
-                        <option value={option}>{option}</option>
-                      {/each}
-                    </select>
+                      ariaLabel={`${set.name} variant`}
+                      title={`authored selection: ${set.authored_selection ?? "none"}`}
+                      compact
+                      style="width: auto"
+                    />
                     {#if variantErrors[set.name]}
                       <span class="variant-error" title={variantErrors[set.name]}>
                         {variantErrors[set.name]}

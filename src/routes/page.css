@@ -816,21 +816,6 @@ input[type="color"]::-webkit-color-swatch {
   margin-left: 6px;
 }
 
-.variant-select {
-  font: inherit;
-  font-size: 0.8rem;
-  padding: 0.05rem 0.2rem;
-  border: 1px solid var(--input-border-soft);
-  border-radius: 3px;
-  background: var(--input-bg-soft);
-  color: inherit;
-}
-
-.variant-select:focus {
-  outline: none;
-  border-color: var(--focus-border);
-}
-
 .variant-error {
   font-size: 0.72rem;
   color: var(--danger-muted);
@@ -899,16 +884,6 @@ input[type="color"]::-webkit-color-swatch {
 
 .keybtn:hover {
   background: var(--control-bg-active);
-}
-
-.dropdown {
-  background: var(--control-bg);
-  color: var(--text);
-  border: 1px solid var(--border-strong);
-  padding: 4px;
-  border-radius: 4px;
-  outline: none;
-  width: 100%;
 }
 
 .slider {

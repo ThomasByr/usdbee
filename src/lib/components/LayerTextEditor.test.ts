@@ -7,6 +7,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn().mockResolvedValue(() =
 
 import { invoke } from "@tauri-apps/api/core";
 import LayerTextEditor from "./LayerTextEditor.svelte";
+import { layerDisplayName } from "#lib/stage/layerText.js";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import type { LayerInfo } from "#lib/stage/types.js";
 
@@ -57,7 +58,9 @@ describe("LayerTextEditor stage switch", () => {
     staleLayers.resolve([{ ...sharedLayer, identifier: "/scene/stale.usda" }]);
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(document.querySelector<HTMLSelectElement>("select")!.value).toBe(sharedLayer.identifier);
+    expect(document.querySelector(".dropdown-trigger .dropdown-name")!.textContent).toBe(
+      layerDisplayName(sharedLayer),
+    );
     expect(textarea().value).toBe("stage two text");
   });
 

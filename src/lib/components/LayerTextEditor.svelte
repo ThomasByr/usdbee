@@ -5,6 +5,7 @@
   import { layerDisplayName, layerTextStageChangedAction } from "#lib/stage/layerText.js";
   import { layerTextState } from "#lib/state/layerTextState.svelte.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
+  import Dropdown from "#lib/components/Dropdown.svelte";
 
   // The Task 6 text layer editor: pick a stage layer, edit its usda text in
   // a plain textarea, save it back into the stage's in-memory layer. The
@@ -181,24 +182,19 @@
 
 <div class="layer-editor">
   <div class="editor-header">
-    <select
-      class="layer-select"
-      aria-label="Layer to edit"
+    <Dropdown
       value={selectedId ?? ""}
-      disabled={layers.length === 0}
-      onchange={(e) => {
-        selectedId = e.currentTarget.value || null;
+      options={layers.length === 0
+        ? [{ value: "", label: "no stage open" }]
+        : layers.map((l) => ({ value: l.identifier, label: layerDisplayName(l) }))}
+      onchange={(v) => {
+        selectedId = v === "" ? null : String(v);
         void loadText();
       }}
-    >
-      {#if layers.length === 0}
-        <option value="">no stage open</option>
-      {:else}
-        {#each layers as layer (layer.identifier)}
-          <option value={layer.identifier}>{layerDisplayName(layer)}</option>
-        {/each}
-      {/if}
-    </select>
+      disabled={layers.length === 0}
+      ariaLabel="Layer to edit"
+      style="flex: 1 1 auto"
+    />
     <button
       class="save-btn"
       disabled={saving || loading || selectedId === null}
@@ -240,16 +236,6 @@
     display: flex;
     gap: 8px;
     align-items: center;
-  }
-
-  .layer-select {
-    flex: 1 1 auto;
-    padding: 4px 8px;
-    font-size: 12px;
-    background: var(--bg);
-    color: inherit;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
   }
 
   .save-btn {

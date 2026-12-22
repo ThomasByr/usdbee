@@ -2,6 +2,7 @@
   import { save } from "@tauri-apps/plugin-dialog";
   import { invoke } from "@tauri-apps/api/core";
   import Modal from "#lib/components/Modal.svelte";
+  import Dropdown from "#lib/components/Dropdown.svelte";
   import { editState } from "#lib/state/editState.svelte.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import type { LayerSaveRequest, LayerInfo } from "#lib/stage/types.js";
@@ -28,12 +29,8 @@
     }
   }
 
-  async function changeEditTarget(event: Event): Promise<void> {
-    const select = event.currentTarget as HTMLSelectElement;
-    editTargetError = await editState.setEditTarget(select.value || null);
-    if (editTargetError !== null) {
-      select.value = editState.editTarget?.layer_identifier ?? "";
-    }
+  async function changeEditTarget(layerId: string): Promise<void> {
+    editTargetError = await editState.setEditTarget(layerId || null);
   }
 
   $effect(() => {
@@ -138,18 +135,15 @@
   {onClose}
 >
   <div class="save-row">
-    <label class="save-layer-name" for="edit-target">Edit target</label>
-    <select
-      id="edit-target"
-      class="save-path-input"
+    <div class="save-layer-name">Edit target</div>
+    <Dropdown
       value={editState.editTarget?.layer_identifier ?? ""}
+      options={targetLayers.map((l) => ({ value: l.identifier, label: layerDisplayName(l) }))}
+      onchange={(v) => void changeEditTarget(v as string)}
       disabled={targetLayers.length === 0}
-      onchange={(event) => void changeEditTarget(event)}
-    >
-      {#each targetLayers as layer (layer.identifier)}
-        <option value={layer.identifier}>{layerDisplayName(layer)}</option>
-      {/each}
-    </select>
+      ariaLabel="Edit target"
+      style="flex: 1 1 auto"
+    />
   </div>
   {#if editTargetError}
     <div class="error-text">{editTargetError}</div>
