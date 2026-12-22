@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Dropdown from "#lib/components/Dropdown.svelte";
   import SliderField from "#lib/components/SliderField.svelte";
   import {
     compatState,
@@ -45,9 +46,16 @@
     pickCamera = async (_path: string | null) => {},
   } = $props<any>();
 
-  // The select shows what the viewer is framed from, never what was clicked:
+  // The dropdown shows what the viewer is framed from, never what was clicked:
   // an orbit clears the pin, so the value falls back to the free camera.
   let cameraSelection = $derived<string>(activeCameraPath ?? "free");
+  let cameraOptions = $derived([
+    { value: "free", label: "Free camera" },
+    ...cameras.map((camera: { path: string; name?: string }) => ({
+      value: camera.path,
+      label: camera.name || camera.path,
+    })),
+  ]);
   let cameraError = $state<string | null>(null);
 
   // App-level state, not a viewer setting: load it here too, so the row is
@@ -57,7 +65,7 @@
   });
 
   let compatError = $state<string | null>(null);
-  // The select follows the file, not the running process: the stored mode is
+  // The dropdown follows the file, not the running process: the stored mode is
   // what the next launch applies. Empty while there is no mode to show.
   let compatMode = $derived<CompatMode | "">(compatState.storedMode ?? "");
   const COMPAT_MODES: { value: CompatMode; label: string }[] = [
@@ -65,6 +73,9 @@
     { value: "on", label: "Force on" },
     { value: "off", label: "Force off" },
   ];
+  let compatOptions = $derived(
+    compatState.report === null ? [{ value: "", label: "Compatibility status unavailable" }] : COMPAT_MODES,
+  );
   // One label list, so the restart hint can never disagree with the options.
   let storedModeLabel = $derived(
     COMPAT_MODES.find((entry) => entry.value === compatState.storedMode)?.label ?? "",
@@ -86,28 +97,19 @@
           .join(" · "),
   );
 
-  async function onCompatChange(event: Event) {
-    const select = event.currentTarget as HTMLSelectElement;
+  async function onCompatChange(value: string) {
     compatError = null;
-    const error = await setCompatMode(select.value as CompatMode);
-    // A rejected write stored nothing: put the stored mode back.
-    if (error !== null) {
-      compatError = error;
-      select.value = compatMode;
-    }
+    const error = await setCompatMode(value as CompatMode);
+    if (error !== null) compatError = error;
   }
 
-  async function onCameraChange(event: Event) {
-    const select = event.currentTarget as HTMLSelectElement;
-    const value = select.value;
+  async function onCameraChange(value: string) {
     cameraError = null;
     try {
       await pickCamera(value === "free" ? null : value);
     } catch (e) {
       cameraError = e instanceof Error ? e.message : String(e);
     }
-    // A failed pick leaves the viewer on its camera: put the select back.
-    select.value = cameraSelection;
   }
 
   // The preference hides the banner for good, with no restart: the bar reads
@@ -120,15 +122,15 @@
 <div class="settings-panel">
   <div class="settings-group">
     <h3>View</h3>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Camera
-      <select class="dropdown" value={cameraSelection} onchange={onCameraChange}>
-        <option value="free">Free camera</option>
-        {#each cameras as camera (camera.path)}
-          <option value={camera.path}>{camera.name || camera.path}</option>
-        {/each}
-      </select>
-    </label>
+      <Dropdown
+        ariaLabel="Camera"
+        value={cameraSelection}
+        options={cameraOptions}
+        onchange={(v) => void onCameraChange(v as string)}
+      />
+    </div>
     {#if cameraError}
       <p style="margin:0; font-size:11px; color:var(--danger);">{cameraError}</p>
     {/if}
@@ -150,35 +152,68 @@
 
   <div class="settings-group">
     <h3>Performance</h3>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px;">
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px;">
       Max FPS: {maxFps === 0 ? "Uncapped" : maxFps}
-      <select bind:value={maxFps} class="dropdown">
-        <option value={0}>Uncapped</option>
-        <option value={120}>120 FPS</option>
-        <option value={60}>60 FPS</option>
-        <option value={30}>30 FPS</option>
-        <option value={15}>15 FPS</option>
-      </select>
-    </label>
+      <Dropdown
+        ariaLabel="Max FPS"
+        value={maxFps}
+        options={[
+          { value: 0, label: "Uncapped" },
+          { value: 120, label: "120 FPS" },
+          { value: 60, label: "60 FPS" },
+          { value: 30, label: "30 FPS" },
+          { value: 15, label: "15 FPS" },
+        ]}
+        onchange={(v) => (maxFps = v as number)}
+      />
+    </div>
   </div>
 
   <div class="settings-group">
     <h3>Lighting Source</h3>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Source
-      <select bind:value={lightingSource} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value="auto">Auto (stage lights + studio reflections)</option>
-        <option value="scene">Stage Lights Only</option>
-        <option value="studio">Studio Rig Only</option>
-      </select>
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      <Dropdown
+        ariaLabel="Lighting Source"
+        value={lightingSource}
+        options={[
+          {
+            value: "auto",
+            label: "Auto",
+            detail: "Stage lights when authored, else the studio rig",
+          },
+          {
+            value: "scene",
+            label: "Stage Lights Only",
+            detail: "Ignore the studio rig; scene lights only",
+          },
+          {
+            value: "studio",
+            label: "Studio Rig Only",
+            detail: "Ignore scene lights; built-in studio rig",
+          },
+        ]}
+        onchange={(v) => {
+          lightingSource = v as string;
+          saveGraphicsPreferences();
+        }}
+      />
+    </div>
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Light Units
-      <select bind:value={lightUnits} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value="usd">USD (physical)</option>
-        <option value="raw">Raw (legacy)</option>
-      </select>
-    </label>
+      <Dropdown
+        ariaLabel="Light Units"
+        value={lightUnits}
+        options={[
+          { value: "usd", label: "USD", detail: "Physical units (nits and exposure stops)" },
+          { value: "raw", label: "Raw", detail: "Legacy unnormalized intensities" },
+        ]}
+        onchange={(v) => {
+          lightUnits = v as string;
+          saveGraphicsPreferences();
+        }}
+      />
+    </div>
     <SliderField
       caption="Scene Light Scale"
       bind:value={sceneLightScale}
@@ -267,23 +302,39 @@
         <input type="checkbox" bind:checked={shadowsEnabled} onchange={saveGraphicsPreferences} /> Enable Shadows
       </span>
     </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Shadow Map Resolution
-      <select bind:value={shadowMapSize} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value={512}>512x512</option>
-        <option value={1024}>1024x1024</option>
-        <option value={2048}>2048x2048 (Default)</option>
-        <option value={4096}>4096x4096</option>
-      </select>
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      <Dropdown
+        ariaLabel="Shadow Map Resolution"
+        value={shadowMapSize}
+        options={[
+          { value: 512, label: "512x512" },
+          { value: 1024, label: "1024x1024" },
+          { value: 2048, label: "2048x2048 (Default)" },
+          { value: 4096, label: "4096x4096" },
+        ]}
+        onchange={(v) => {
+          shadowMapSize = v as number;
+          saveGraphicsPreferences();
+        }}
+      />
+    </div>
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Shadow Type
-      <select bind:value={shadowMapType} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value="Basic">Basic (Fastest)</option>
-        <option value="PCF">PCF (Good Default)</option>
-        <option value="VSM">VSM (Variance Soft)</option>
-      </select>
-    </label>
+      <Dropdown
+        ariaLabel="Shadow Type"
+        value={shadowMapType}
+        options={[
+          { value: "Basic", label: "Basic", detail: "Hard edges, lowest cost" },
+          { value: "PCF", label: "PCF", detail: "Soft edges, balanced default" },
+          { value: "VSM", label: "VSM", detail: "Softest, may show light bleeding" },
+        ]}
+        onchange={(v) => {
+          shadowMapType = v as string;
+          saveGraphicsPreferences();
+        }}
+      />
+    </div>
   </div>
 
   <div class="settings-group">
@@ -298,32 +349,56 @@
       valueText={`${Math.round(renderScale * 100)}%`}
       oncommit={saveGraphicsPreferences}
     />
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Anisotropic Filtering: {anisotropy}x
-      <select bind:value={anisotropy} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value={1}>1x (Off)</option>
-        <option value={2}>2x</option>
-        <option value={4}>4x</option>
-        <option value={8}>8x</option>
-        <option value={16}>16x (Max Quality)</option>
-      </select>
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      <Dropdown
+        ariaLabel="Anisotropic Filtering"
+        value={anisotropy}
+        options={[
+          { value: 1, label: "1x (Off)" },
+          { value: 2, label: "2x" },
+          { value: 4, label: "4x" },
+          { value: 8, label: "8x" },
+          { value: 16, label: "16x (Max Quality)" },
+        ]}
+        onchange={(v) => {
+          anisotropy = v as number;
+          saveGraphicsPreferences();
+        }}
+      />
+    </div>
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       EXR Max Resolution
-      <select bind:value={maxExrSize} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value={2048}>2048 px (Default)</option>
-        <option value={4096}>4096 px</option>
-      </select>
-    </label>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+      <Dropdown
+        ariaLabel="EXR Max Resolution"
+        value={maxExrSize}
+        options={[
+          { value: 2048, label: "2048 px (Default)" },
+          { value: 4096, label: "4096 px" },
+        ]}
+        onchange={(v) => {
+          maxExrSize = v as number;
+          saveGraphicsPreferences();
+        }}
+      />
+    </div>
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Tone Mapping Algorithm
-      <select bind:value={toneMapping} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value="ACESFilmic">ACES Filmic (Cinematic)</option>
-        <option value="AgX">AgX (Filmic V2)</option>
-        <option value="Reinhard">Reinhard (Flatter HDR)</option>
-        <option value="Linear">Linear (Raw)</option>
-      </select>
-    </label>
+      <Dropdown
+        ariaLabel="Tone Mapping Algorithm"
+        value={toneMapping}
+        options={[
+          { value: "ACESFilmic", label: "ACES Filmic", detail: "Cinematic filmic curve" },
+          { value: "AgX", label: "AgX", detail: "Filmic v2, softer highlights" },
+          { value: "Reinhard", label: "Reinhard", detail: "Flatter HDR response" },
+          { value: "Linear", label: "Linear", detail: "Raw linear output" },
+        ]}
+        onchange={(v) => {
+          toneMapping = v as string;
+          saveGraphicsPreferences();
+        }}
+      />
+    </div>
     <SliderField
       caption="Global Environment Reflection Intensity"
       bind:value={envMapIntensity}
@@ -342,13 +417,25 @@
 
   <div class="settings-group">
     <h3>Materials</h3>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Glass Materials
-      <select bind:value={transmissionMode} onchange={saveGraphicsPreferences} class="dropdown">
-        <option value="screen-space">Screen-space (default)</option>
-        <option value="opaque">Opaque</option>
-      </select>
-    </label>
+      <Dropdown
+        ariaLabel="Glass Materials"
+        value={transmissionMode}
+        options={[
+          {
+            value: "screen-space",
+            label: "Screen-space",
+            detail: "Refraction and transparency (default)",
+          },
+          { value: "opaque", label: "Opaque", detail: "Render glass as opaque; faster" },
+        ]}
+        onchange={(v) => {
+          transmissionMode = v as string;
+          saveGraphicsPreferences();
+        }}
+      />
+    </div>
     <SliderField
       caption="Glass Thickness"
       bind:value={transmissionThickness}
@@ -427,23 +514,16 @@
 
   <div class="settings-group" id="compat-group">
     <h3>Compatibility</h3>
-    <label style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
+    <div style="display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%;">
       Hardware compositing
-      <select
-        class="dropdown"
+      <Dropdown
+        ariaLabel="Hardware compositing"
         value={compatMode}
+        options={compatOptions}
         disabled={compatState.report === null || !compatApplies}
-        onchange={onCompatChange}
-      >
-        {#if compatState.report === null}
-          <option value="">Compatibility status unavailable</option>
-        {:else}
-          {#each COMPAT_MODES as mode (mode.value)}
-            <option value={mode.value}>{mode.label}</option>
-          {/each}
-        {/if}
-      </select>
-    </label>
+        onchange={(v) => void onCompatChange(v as string)}
+      />
+    </div>
     <label class="compat-banner-toggle">
       <input
         type="checkbox"

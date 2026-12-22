@@ -81,16 +81,67 @@ const BASE = {
   saveGraphicsPreferences: () => {},
 };
 
-function render(props: Record<string, unknown>) {
+function render(props: Record<string, unknown>): void {
   instance = mount(RenderingTab, { target: document.body, props: { ...BASE, ...props } });
-  return document.querySelector("select") as HTMLSelectElement;
 }
 
-async function choose(select: HTMLSelectElement, value: string) {
-  select.value = value;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+function trigger(ariaLabel: string): HTMLButtonElement {
+  const found = document.querySelector<HTMLButtonElement>(`.dropdown-trigger[aria-label="${ariaLabel}"]`);
+  if (found === null) throw new Error(`no ${ariaLabel} dropdown rendered`);
+  return found;
+}
+
+function triggerLabel(ariaLabel: string): string {
+  return trigger(ariaLabel).querySelector(".dropdown-name")?.textContent ?? "";
+}
+
+function triggerDetail(ariaLabel: string): string {
+  return trigger(ariaLabel).querySelector(".dropdown-detail")?.textContent ?? "";
+}
+
+async function settle(): Promise<void> {
   await tick();
   await tick();
+}
+
+async function openMenu(ariaLabel: string): Promise<void> {
+  const button = trigger(ariaLabel);
+  if (button.getAttribute("aria-expanded") !== "true") {
+    button.click();
+    await settle();
+  }
+}
+
+type OptionView = { value: string | undefined; label: string; detail: string | null };
+
+function menuOptions(ariaLabel: string): OptionView[] {
+  return [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      `.dropdown-menu[aria-label="${ariaLabel}"] .dropdown-option`,
+    ),
+  ].map((option) => ({
+    value: option.dataset.value,
+    label: option.querySelector(".dropdown-name")?.textContent ?? "",
+    detail: option.querySelector(".dropdown-detail")?.textContent ?? null,
+  }));
+}
+
+async function optionsOf(ariaLabel: string): Promise<OptionView[]> {
+  await openMenu(ariaLabel);
+  const options = menuOptions(ariaLabel);
+  trigger(ariaLabel).click();
+  await tick();
+  return options;
+}
+
+async function choose(ariaLabel: string, value: string | number): Promise<void> {
+  await openMenu(ariaLabel);
+  const option = document.querySelector<HTMLButtonElement>(
+    `.dropdown-menu[aria-label="${ariaLabel}"] [role="option"][data-value="${value}"]`,
+  );
+  if (option === null) throw new Error(`no ${value} option in ${ariaLabel}`);
+  option.click();
+  await settle();
 }
 
 // The compat group is app-level state: reset it so a previous test cannot
@@ -114,55 +165,57 @@ afterEach(() => {
 });
 
 describe("RenderingTab camera picker", () => {
-  it("offers the free camera plus one option per stage camera", () => {
-    const select = render({ cameras: CAMERAS, activeCameraPath: null, pickCamera: vi.fn() });
+  it("offers the free camera plus one option per stage camera", async () => {
+    render({ cameras: CAMERAS, activeCameraPath: null, pickCamera: vi.fn() });
+    await settle();
 
-    expect([...select.options].map((option) => option.value)).toEqual([
-      "free",
-      "/World/Cam_wide",
-      "/World/Cam_unnamed",
-    ]);
+    const options = await optionsOf("Camera");
+    expect(options.map((option) => option.value)).toEqual(["free", "/World/Cam_wide", "/World/Cam_unnamed"]);
     // An unnamed prim falls back to its path.
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      "Free camera",
-      "Cam_wide",
-      "/World/Cam_unnamed",
-    ]);
+    expect(options.map((option) => option.label)).toEqual(["Free camera", "Cam_wide", "/World/Cam_unnamed"]);
   });
 
-  it("shows the pinned camera, and the free camera when nothing is pinned", () => {
-    expect(render({ cameras: CAMERAS, activeCameraPath: "/World/Cam_wide" }).value).toBe("/World/Cam_wide");
+  it("shows the pinned camera, and the free camera when nothing is pinned", async () => {
+    render({ cameras: CAMERAS, activeCameraPath: "/World/Cam_wide" });
+    await settle();
+    expect(triggerLabel("Camera")).toBe("Cam_wide");
+
     unmount(instance!);
-    expect(render({ cameras: CAMERAS, activeCameraPath: null }).value).toBe("free");
+    render({ cameras: CAMERAS, activeCameraPath: null });
+    await settle();
+    expect(triggerLabel("Camera")).toBe("Free camera");
   });
 
   it("picks a camera by path and releases with the free entry", async () => {
     const pickCamera = vi.fn(async () => {});
-    const select = render({ cameras: CAMERAS, activeCameraPath: null, pickCamera });
+    render({ cameras: CAMERAS, activeCameraPath: null, pickCamera });
+    await settle();
 
-    await choose(select, "/World/Cam_wide");
+    await choose("Camera", "/World/Cam_wide");
     expect(pickCamera).toHaveBeenLastCalledWith("/World/Cam_wide");
 
-    await choose(select, "free");
+    await choose("Camera", "free");
     expect(pickCamera).toHaveBeenLastCalledWith(null);
   });
 
-  it("shows a failed pick under the select and puts the old value back", async () => {
+  it("shows a failed pick under the dropdown and keeps the old camera label", async () => {
     const pickCamera = vi.fn(async () => {
       throw new Error("no stage camera at /World/Nope");
     });
-    const select = render({ cameras: CAMERAS, activeCameraPath: "/World/Cam_wide", pickCamera });
+    render({ cameras: CAMERAS, activeCameraPath: "/World/Cam_wide", pickCamera });
+    await settle();
 
-    await choose(select, "/World/Cam_unnamed");
+    await choose("Camera", "/World/Cam_unnamed");
 
     expect(document.body.textContent).toContain("no stage camera at /World/Nope");
-    expect(select.value).toBe("/World/Cam_wide");
+    expect(triggerLabel("Camera")).toBe("Cam_wide");
   });
 
-  it("says so when the stage has no cameras", () => {
-    const select = render({ cameras: [], activeCameraPath: null, pickCamera: vi.fn() });
+  it("says so when the stage has no cameras", async () => {
+    render({ cameras: [], activeCameraPath: null, pickCamera: vi.fn() });
+    await settle();
 
-    expect([...select.options].map((option) => option.value)).toEqual(["free"]);
+    expect((await optionsOf("Camera")).map((option) => option.value)).toEqual(["free"]);
     expect(document.body.textContent).toContain("This stage has no cameras.");
   });
 });
@@ -174,46 +227,40 @@ function groupNamed(name: string): HTMLElement {
   return found;
 }
 
-function lightUnitsSelect(): HTMLSelectElement {
-  const group = groupNamed("Lighting Source");
-  const label = [...group.querySelectorAll("label")].find((entry) =>
-    entry.textContent?.includes("Light Units"),
-  );
-  const select = label?.querySelector("select") as HTMLSelectElement | null;
-  if (select === null) throw new Error("no Light Units select rendered");
-  return select;
+function lightUnitsGroup(): HTMLElement {
+  return groupNamed("Lighting Source");
 }
 
 describe("RenderingTab light units setting", () => {
   it("offers USD physical and raw legacy options from the bound prop", async () => {
     render({ lightUnits: "raw" });
     await tick();
-    const select = lightUnitsSelect();
+    expect(lightUnitsGroup().contains(trigger("Light Units"))).toBe(true);
 
-    expect([...select.options].map((option) => option.value)).toEqual(["usd", "raw"]);
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      "USD (physical)",
-      "Raw (legacy)",
+    expect(await optionsOf("Light Units")).toEqual([
+      { value: "usd", label: "USD", detail: "Physical units (nits and exposure stops)" },
+      { value: "raw", label: "Raw", detail: "Legacy unnormalized intensities" },
     ]);
-    expect(select.value).toBe("raw");
+    expect(triggerLabel("Light Units")).toBe("Raw");
+    expect(triggerDetail("Light Units")).toBe("Legacy unnormalized intensities");
   });
 
-  it("defaults to USD physical when no unit prop is supplied", () => {
+  it("defaults to USD physical when no unit prop is supplied", async () => {
     const { lightUnits: _lightUnits, ...withoutUnits } = BASE;
     instance = mount(RenderingTab, { target: document.body, props: withoutUnits });
+    await settle();
 
-    expect(lightUnitsSelect().value).toBe("usd");
+    expect(triggerLabel("Light Units")).toBe("USD");
   });
 
   it("saves the preferences when the light units change", async () => {
     const save = vi.fn();
     render({ saveGraphicsPreferences: save });
     await tick();
-    const select = lightUnitsSelect();
 
-    await choose(select, "raw");
+    await choose("Light Units", "raw");
 
-    expect(select.value).toBe("raw");
+    expect(triggerLabel("Light Units")).toBe("Raw");
     expect(save).toHaveBeenCalledTimes(1);
   });
 });
@@ -223,20 +270,29 @@ function materialGroup(): HTMLElement {
 }
 
 describe("RenderingTab material settings", () => {
-  it("offers screen-space and opaque transmission, defaulting to screen-space", () => {
+  it("offers screen-space and opaque transmission, defaulting to screen-space", async () => {
     render({});
-    const select = materialGroup().querySelector("select") as HTMLSelectElement;
+    await settle();
+    expect(materialGroup().contains(trigger("Glass Materials"))).toBe(true);
 
-    expect([...select.options].map((option) => option.value)).toEqual(["screen-space", "opaque"]);
-    expect(select.value).toBe("screen-space");
+    expect(await optionsOf("Glass Materials")).toEqual([
+      {
+        value: "screen-space",
+        label: "Screen-space",
+        detail: "Refraction and transparency (default)",
+      },
+      { value: "opaque", label: "Opaque", detail: "Render glass as opaque; faster" },
+    ]);
+    expect(triggerLabel("Glass Materials")).toBe("Screen-space");
+    expect(triggerDetail("Glass Materials")).toBe("Refraction and transparency (default)");
   });
 
   it("saves the preferences when the glass mode or a slider changes", async () => {
     const save = vi.fn();
     render({ saveGraphicsPreferences: save });
-    const select = materialGroup().querySelector("select") as HTMLSelectElement;
+    await settle();
 
-    await choose(select, "opaque");
+    await choose("Glass Materials", "opaque");
     expect(save).toHaveBeenCalledTimes(1);
 
     const sliders = [...materialGroup().querySelectorAll("input[type='range']")] as HTMLInputElement[];
@@ -361,64 +417,100 @@ describe("RenderingTab material settings", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it("renders the EXR max resolution select and saves changes", async () => {
+  it("renders the EXR max resolution dropdown and saves changes", async () => {
     const save = vi.fn();
     render({ saveGraphicsPreferences: save, maxExrSize: 4096 });
-    await tick();
-    const group = groupNamed("Quality & Textures");
-    const label = [...group.querySelectorAll("label")].find((entry) =>
-      entry.textContent?.includes("EXR Max Resolution"),
-    );
-    const select = label?.querySelector("select") as HTMLSelectElement | null;
-    if (select === null || select === undefined) throw new Error("no EXR Max Resolution select rendered");
+    await settle();
+    expect(groupNamed("Quality & Textures").contains(trigger("EXR Max Resolution"))).toBe(true);
 
-    expect([...select.options].map((option) => option.value)).toEqual(["2048", "4096"]);
-    expect(select.value).toBe("4096");
+    expect(await optionsOf("EXR Max Resolution")).toEqual([
+      { value: "2048", label: "2048 px (Default)", detail: null },
+      { value: "4096", label: "4096 px", detail: null },
+    ]);
+    expect(triggerLabel("EXR Max Resolution")).toBe("4096 px");
 
-    await choose(select, "2048");
+    await choose("EXR Max Resolution", "2048");
 
-    expect(select.value).toBe("2048");
+    expect(triggerLabel("EXR Max Resolution")).toBe("2048 px (Default)");
     expect(save).toHaveBeenCalledTimes(1);
   });
 
   it("shows the opaque mode when that is the bound value", async () => {
     render({ transmissionMode: "opaque" });
     await tick();
-    const select = materialGroup().querySelector("select") as HTMLSelectElement;
 
-    expect(select.value).toBe("opaque");
+    expect(triggerLabel("Glass Materials")).toBe("Opaque");
+    expect(triggerDetail("Glass Materials")).toBe("Render glass as opaque; faster");
   });
 
   it("offers only the live shadow map types, defaulting to PCF", async () => {
     render({});
-    await tick();
-    const label = [...groupNamed("Shadows").querySelectorAll("label")].find((entry) =>
-      entry.textContent?.includes("Shadow Type"),
-    );
-    const select = label?.querySelector("select") as HTMLSelectElement | null;
-    if (select === null) throw new Error("no Shadow Type select rendered");
+    await settle();
+    expect(groupNamed("Shadows").contains(trigger("Shadow Type"))).toBe(true);
 
-    expect([...select.options].map((option) => option.value)).toEqual(["Basic", "PCF", "VSM"]);
-    expect(select.value).toBe("PCF");
+    expect(await optionsOf("Shadow Type")).toEqual([
+      { value: "Basic", label: "Basic", detail: "Hard edges, lowest cost" },
+      { value: "PCF", label: "PCF", detail: "Soft edges, balanced default" },
+      { value: "VSM", label: "VSM", detail: "Softest, may show light bleeding" },
+    ]);
+    expect(triggerLabel("Shadow Type")).toBe("PCF");
+    expect(triggerDetail("Shadow Type")).toBe("Soft edges, balanced default");
   });
 });
 
-// The compositing select is the only one that offers "Force on".
-function compatSelect() {
-  const selects = [...document.querySelectorAll("select")] as HTMLSelectElement[];
-  const found = selects.find((select) =>
-    [...select.options].some((option) => option.textContent === "Force on"),
-  );
-  if (found === undefined) throw new Error("no compatibility select rendered");
-  return found;
+describe("RenderingTab option subtitles", () => {
+  it("offers lighting sources with details and saves the choice", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save });
+    await settle();
+    expect(groupNamed("Lighting Source").contains(trigger("Lighting Source"))).toBe(true);
+    expect(document.body.textContent?.replace(/\s+/g, " ")).toContain("Source");
+
+    expect(await optionsOf("Lighting Source")).toEqual([
+      { value: "auto", label: "Auto", detail: "Stage lights when authored, else the studio rig" },
+      { value: "scene", label: "Stage Lights Only", detail: "Ignore the studio rig; scene lights only" },
+      { value: "studio", label: "Studio Rig Only", detail: "Ignore scene lights; built-in studio rig" },
+    ]);
+    expect(triggerLabel("Lighting Source")).toBe("Auto");
+    expect(triggerDetail("Lighting Source")).toBe("Stage lights when authored, else the studio rig");
+
+    await choose("Lighting Source", "scene");
+    expect(triggerLabel("Lighting Source")).toBe("Stage Lights Only");
+    expect(triggerDetail("Lighting Source")).toBe("Ignore the studio rig; scene lights only");
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers tone mapping algorithms with details and saves the choice", async () => {
+    const save = vi.fn();
+    render({ saveGraphicsPreferences: save, toneMapping: "AgX" });
+    await settle();
+    expect(groupNamed("Quality & Textures").contains(trigger("Tone Mapping Algorithm"))).toBe(true);
+
+    expect(await optionsOf("Tone Mapping Algorithm")).toEqual([
+      { value: "ACESFilmic", label: "ACES Filmic", detail: "Cinematic filmic curve" },
+      { value: "AgX", label: "AgX", detail: "Filmic v2, softer highlights" },
+      { value: "Reinhard", label: "Reinhard", detail: "Flatter HDR response" },
+      { value: "Linear", label: "Linear", detail: "Raw linear output" },
+    ]);
+    expect(triggerLabel("Tone Mapping Algorithm")).toBe("AgX");
+    expect(triggerDetail("Tone Mapping Algorithm")).toBe("Filmic v2, softer highlights");
+
+    await choose("Tone Mapping Algorithm", "Linear");
+    expect(triggerLabel("Tone Mapping Algorithm")).toBe("Linear");
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The compositing dropdown carries the guard's aria label.
+function compatTrigger(): HTMLButtonElement {
+  return trigger("Hardware compositing");
 }
 
 // The report arrives from the IPC mock one microtask after mount.
-async function renderCompat(props: Record<string, unknown>) {
+async function renderCompat(props: Record<string, unknown>): Promise<HTMLButtonElement> {
   render(props);
-  await tick();
-  await tick();
-  return compatSelect();
+  await settle();
+  return compatTrigger();
 }
 
 // The banner preference sits under the compatibility select.
@@ -435,24 +527,23 @@ function compatRestartChip(): HTMLElement | null {
 
 describe("RenderingTab compatibility group", () => {
   it("carries the anchor the compat notice scrolls to", async () => {
-    await renderCompat({ cameras: CAMERAS });
+    const dropdown = await renderCompat({ cameras: CAMERAS });
 
     const group = document.getElementById("compat-group")!;
     expect(group).not.toBeNull();
     expect(group.querySelector("h3")!.textContent!.trim()).toBe("Compatibility");
-    expect(group.contains(compatSelect())).toBe(true);
+    expect(group.contains(dropdown)).toBe(true);
   });
 
   it("shows the three modes and the running one", async () => {
-    const select = await renderCompat({ cameras: CAMERAS });
+    await renderCompat({ cameras: CAMERAS });
 
-    expect([...select.options].map((option) => option.value)).toEqual(["auto", "on", "off"]);
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      "Auto (detect)",
-      "Force on",
-      "Force off",
+    expect(await optionsOf("Hardware compositing")).toEqual([
+      { value: "auto", label: "Auto (detect)", detail: null },
+      { value: "on", label: "Force on", detail: null },
+      { value: "off", label: "Force off", detail: null },
     ]);
-    expect(select.value).toBe("auto");
+    expect(triggerLabel("Hardware compositing")).toBe("Auto (detect)");
   });
 
   it("shows the reason string verbatim", async () => {
@@ -465,9 +556,9 @@ describe("RenderingTab compatibility group", () => {
     mockedInvoke.mockImplementation(async (command: string) =>
       command === "compat_status" ? { ...REPORT, mode: "off" } : undefined,
     );
-    const select = await renderCompat({ cameras: CAMERAS });
+    await renderCompat({ cameras: CAMERAS });
 
-    expect(select.value).toBe("off");
+    expect(triggerLabel("Hardware compositing")).toBe("Force off");
   });
 
   it("shows restart-to-apply only when pending, naming the stored mode", async () => {
@@ -481,18 +572,18 @@ describe("RenderingTab compatibility group", () => {
   });
 
   it("names the mode a save stored in the restart hint", async () => {
-    const select = await renderCompat({ cameras: CAMERAS });
+    await renderCompat({ cameras: CAMERAS });
 
-    await choose(select, "off");
+    await choose("Hardware compositing", "off");
 
-    expect(select.value).toBe("off");
+    expect(triggerLabel("Hardware compositing")).toBe("Force off");
     expect(document.body.textContent).toContain("Restart usdbee to apply: Force off");
   });
 
   it("selecting a mode forwards it to the backend", async () => {
-    const select = await renderCompat({ cameras: CAMERAS });
+    await renderCompat({ cameras: CAMERAS });
 
-    await choose(select, "off");
+    await choose("Hardware compositing", "off");
 
     expect(mockedInvoke).toHaveBeenCalledWith("set_compat_pref", { mode: "off" });
   });
@@ -502,44 +593,45 @@ describe("RenderingTab compatibility group", () => {
       if (command === "compat_status") return REPORT;
       throw "cannot resolve the config directory";
     });
-    const select = await renderCompat({ cameras: CAMERAS });
+    await renderCompat({ cameras: CAMERAS });
 
-    await choose(select, "off");
+    await choose("Hardware compositing", "off");
 
     expect(document.querySelector("[role='alert']")?.textContent).toBe("cannot resolve the config directory");
-    expect(select.value).toBe("auto");
+    expect(triggerLabel("Hardware compositing")).toBe("Auto (detect)");
+    expect(compatState.storedMode).toBe("auto");
   });
 
-  it("disables the select and says the guard does not apply off Linux", async () => {
+  it("disables the dropdown and says the guard does not apply off Linux", async () => {
     mockedInvoke.mockImplementation(async (command: string) =>
       command === "compat_status" ? { ...REPORT, webkit_version: "0.0.0" } : undefined,
     );
-    const select = await renderCompat({ cameras: CAMERAS });
+    const dropdown = await renderCompat({ cameras: CAMERAS });
 
-    expect(select.disabled).toBe(true);
+    expect(dropdown.disabled).toBe(true);
     expect(document.body.textContent).toContain("Not applicable on this platform");
   });
 
-  it("keeps the select usable and the note absent on WebKitGTK", async () => {
+  it("keeps the dropdown usable and the note absent on WebKitGTK", async () => {
     mockedInvoke.mockImplementation(async (command: string) =>
       command === "compat_status" ? { ...REPORT, webkit_version: "2.52.6" } : undefined,
     );
-    const select = await renderCompat({ cameras: CAMERAS });
+    const dropdown = await renderCompat({ cameras: CAMERAS });
 
-    expect(select.disabled).toBe(false);
+    expect(dropdown.disabled).toBe(false);
     expect(document.body.textContent).not.toContain("Not applicable on this platform");
   });
 
   it("says so when no report is available yet", async () => {
     mockedInvoke.mockRejectedValue("ipc unavailable");
     render({ cameras: CAMERAS });
-    await tick();
-    await tick();
+    await settle();
 
     expect(document.body.textContent).toContain("Compatibility status unavailable");
-    // No report means no mode: the select has nothing to show.
-    const select = document.querySelector("select[disabled]") as HTMLSelectElement;
-    expect(select.value).toBe("");
+    // No report means no mode: the dropdown has nothing to show and is disabled.
+    const dropdown = compatTrigger();
+    expect(dropdown.disabled).toBe(true);
+    expect(triggerLabel("Hardware compositing")).toBe("Compatibility status unavailable");
   });
 
   it("offers the banner checkbox, checked while the preference is on", async () => {
