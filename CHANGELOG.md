@@ -8,6 +8,8 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-22
+
 - MTLX translation layer [WIP]
 - Variant switching
 - GPU preference in some Windows cases
