@@ -18,7 +18,7 @@
   import Modal from "#lib/components/Modal.svelte";
   import Dropdown from "#lib/components/Dropdown.svelte";
   import { onMount } from "svelte";
-  import { DEV_RESTART_HINT, isDevRuntime, restartApp } from "#lib/utils/appRestart.js";
+  import { DEV_RESTART_COMMAND, isDevRuntime, restartApp } from "#lib/utils/appRestart.js";
   import { gpuState, loadGpuStatus, setGpuMode, type GpuMode } from "#lib/state/gpuState.svelte.js";
 
   // Display names for the binding keys; the keys themselves stay camelCase.
@@ -404,7 +404,12 @@
       >{/snippet}
     <Modal title="Restart Required" onClose={() => (showRestartModal = false)} actions={devActions}>
       <p>The new GPU setting takes effect after usdbee restarts.</p>
-      <p>{DEV_RESTART_HINT}</p>
+      <p>Development mode: self-restart stops the Vite dev server.</p>
+      <p>
+        <strong
+          >Close usdbee and rerun <code class="dev-command">{DEV_RESTART_COMMAND}</code> to apply the change.</strong
+        >
+      </p>
     </Modal>
   {:else}
     <ConfirmModal
@@ -424,6 +429,15 @@
 {/if}
 
 <style>
+  .dev-command {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 1px 4px;
+    border-radius: var(--radius-sm);
+    background: var(--control-bg);
+    color: var(--text-bright);
+  }
+
   .theme-hint {
     display: flex;
     align-items: center;

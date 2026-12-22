@@ -338,6 +338,9 @@ describe("SettingsTab GPU group", () => {
 
     expect(document.body.textContent).toContain("Development mode");
     expect(document.body.textContent).toContain("npm run tauri dev");
+    expect(document.querySelector("strong")?.textContent).toContain("Close usdbee and rerun");
+    expect(document.querySelector("strong")?.textContent).toContain("npm run tauri dev");
+    expect(document.querySelector("code")?.textContent).toBe("npm run tauri dev");
     expect(
       [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Restart Now"),
     ).toBe(false);
