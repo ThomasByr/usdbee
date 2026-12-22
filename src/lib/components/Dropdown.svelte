@@ -53,6 +53,11 @@
   }
 
   async function onTriggerKeydown(event: KeyboardEvent): Promise<void> {
+    if (event.key === "Tab" && open) {
+      event.preventDefault();
+      closeAndFocusTrigger();
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     open = true;
@@ -208,6 +213,10 @@
 
   .dropdown-name {
     font-size: 13px;
+  }
+
+  .dropdown-root.compact .dropdown-name {
+    font-size: 11px;
   }
 
   .dropdown-detail {

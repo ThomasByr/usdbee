@@ -211,6 +211,21 @@ describe("Dropdown", () => {
     expect(document.activeElement).toBe(trigger());
   });
 
+  it("closes on Tab when focus is still on the trigger", async () => {
+    mountDropdown();
+    await tick();
+    await openMenu();
+    trigger().focus();
+    const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+
+    trigger().dispatchEvent(event);
+    await settle();
+
+    expect(menu()).toBeNull();
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(trigger());
+  });
+
   it("closes on an outside mousedown but not on an inside mousedown", async () => {
     mountDropdown();
     await tick();
