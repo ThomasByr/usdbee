@@ -160,6 +160,7 @@ pub fn run() {
         }
     };
 
+    let log_colors = tauri_plugin_log::fern::colors::ColoredLevelConfig::new();
     let app = tauri::Builder::default()
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -170,6 +171,21 @@ pub fn run() {
                 })
                 .level_for("usdbee::perf", log::LevelFilter::Debug)
                 .max_file_size(5_000_000)
+                .targets([
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout).format(
+                        move |out, message, record| {
+                            out.finish(format_args!(
+                                "[{}][{}] {}",
+                                record.target(),
+                                log_colors.color(record.level()),
+                                message
+                            ))
+                        },
+                    ),
+                    tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                        file_name: None,
+                    }),
+                ])
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
