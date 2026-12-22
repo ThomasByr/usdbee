@@ -464,15 +464,21 @@ describe("RenderingTab option subtitles", () => {
     render({ saveGraphicsPreferences: save });
     await settle();
     expect(groupNamed("Lighting Source").contains(trigger("Lighting Source"))).toBe(true);
-    expect(document.body.textContent?.replace(/\s+/g, " ")).toContain("Source");
+    expect(groupNamed("Lighting Source").textContent?.replace(/\s+/g, " ")).toMatch(/Source Auto/);
 
     expect(await optionsOf("Lighting Source")).toEqual([
-      { value: "auto", label: "Auto", detail: "Stage lights when authored, else the studio rig" },
+      {
+        value: "auto",
+        label: "Auto",
+        detail: "Enabled stage lights, else studio rig; studio environment if no dome",
+      },
       { value: "scene", label: "Stage Lights Only", detail: "Ignore the studio rig; scene lights only" },
       { value: "studio", label: "Studio Rig Only", detail: "Ignore scene lights; built-in studio rig" },
     ]);
     expect(triggerLabel("Lighting Source")).toBe("Auto");
-    expect(triggerDetail("Lighting Source")).toBe("Stage lights when authored, else the studio rig");
+    expect(triggerDetail("Lighting Source")).toBe(
+      "Enabled stage lights, else studio rig; studio environment if no dome",
+    );
 
     await choose("Lighting Source", "scene");
     expect(triggerLabel("Lighting Source")).toBe("Stage Lights Only");

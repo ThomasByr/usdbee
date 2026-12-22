@@ -180,7 +180,7 @@
           {
             value: "auto",
             label: "Auto",
-            detail: "Stage lights when authored, else the studio rig",
+            detail: "Enabled stage lights, else studio rig; studio environment if no dome",
           },
           {
             value: "scene",
