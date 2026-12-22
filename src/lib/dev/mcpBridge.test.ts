@@ -7,10 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
-vi.mock("@tauri-apps/plugin-window-state", () => ({
-  saveWindowState: vi.fn(async () => {}),
-  StateFlags: { ALL: 0 },
-}));
 vi.mock("#lib/stage/stageState.svelte.js", () => {
   const stageState = {
     activeStageId: 1,
@@ -708,6 +704,7 @@ describe("close_app", () => {
   it("answers ok, then closes the window", async () => {
     const destroy = vi.fn(async () => {});
     vi.mocked(getCurrentWindow).mockReturnValue({ destroy } as never);
+    mockedInvoke.mockResolvedValue(undefined);
 
     expect(await call(viewer(), "close_app")).toEqual({ ok: true });
     expect(destroy).not.toHaveBeenCalled();

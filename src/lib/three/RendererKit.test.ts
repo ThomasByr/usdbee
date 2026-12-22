@@ -4,9 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ show: () => Promise.resolve() }),
-}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 
 import * as THREE from "three";
 import { RendererKit } from "./RendererKit.svelte";

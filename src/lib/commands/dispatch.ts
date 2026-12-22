@@ -5,7 +5,6 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { saveWindowState, StateFlags } from "@tauri-apps/plugin-window-state";
 import * as THREE from "three";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { renderState, stepFrameTime } from "#lib/render/renderState.svelte.js";
@@ -603,7 +602,7 @@ export async function dispatchCommand(
       // Answer before the window goes away: nothing can be sent after it.
       setTimeout(() => {
         void (async () => {
-          await saveWindowState(StateFlags.ALL).catch(() => {});
+          await invoke("save_window_state").catch(() => {});
           await getCurrentWindow().destroy();
         })();
       }, 0);

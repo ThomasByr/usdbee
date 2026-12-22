@@ -4,7 +4,6 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { saveWindowState, StateFlags } from "@tauri-apps/plugin-window-state";
   import { onMount, tick, untrack } from "svelte";
   import ErrorModal from "#lib/components/ErrorModal.svelte";
   import TabBar from "#lib/components/TabBar.svelte";
@@ -467,8 +466,8 @@
             closeConfirmDraft = layerTextState.draftDirty;
             showCloseConfirm = true;
           } else {
-            // destroy() bypasses the close-time window-state save.
-            await saveWindowState(StateFlags.ALL).catch(console.warn);
+            // destroy() bypasses the CloseRequested hook, so save here first.
+            await invoke("save_window_state").catch(console.warn);
             getCurrentWindow().destroy().catch(console.warn);
           }
         })();
@@ -767,7 +766,7 @@
     onCancel={() => (showCloseConfirm = false)}
     onConfirm={() => {
       showCloseConfirm = false;
-      void saveWindowState(StateFlags.ALL)
+      void invoke("save_window_state")
         .catch(console.warn)
         .finally(() => getCurrentWindow().destroy().catch(console.warn));
     }}

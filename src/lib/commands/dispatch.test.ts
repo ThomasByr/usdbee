@@ -4,12 +4,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
-vi.mock("@tauri-apps/plugin-window-state", () => ({
-  saveWindowState: vi.fn(async () => {}),
-  StateFlags: { ALL: 0 },
-}));
 vi.mock("#lib/stage/stageState.svelte.js", () => {
   const stageState = {
     activeStageId: 1,
@@ -57,8 +53,8 @@ vi.mock("#lib/state/cameraNotice.svelte.js", () => ({
   resetCameraNoticeTimer: vi.fn(),
 }));
 
+import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { saveWindowState } from "@tauri-apps/plugin-window-state";
 import * as THREE from "three";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { renderState } from "#lib/render/renderState.svelte.js";
@@ -103,6 +99,7 @@ function viewer(): BridgeViewer {
 }
 
 beforeEach(() => {
+  vi.mocked(invoke).mockClear();
   stage.activeStageId = 1;
   stage.stageInfo = { up_axis: "Y" };
   renderState.time = 5;
@@ -222,7 +219,7 @@ describe("close_app", () => {
     expect(await dispatchCommand(viewer(), "close_app", {}, { guarded: true })).toEqual({ ok: true });
     expect(close).toHaveBeenCalled();
     expect(destroy).not.toHaveBeenCalled();
-    expect(saveWindowState).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith("save_window_state");
   });
 
   it("saves the window state and destroys it when unguarded", async () => {
@@ -233,7 +230,7 @@ describe("close_app", () => {
     expect(await dispatchCommand(viewer(), "close_app", {})).toEqual({ ok: true });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(destroy).toHaveBeenCalled();
-    expect(saveWindowState).toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith("save_window_state");
     expect(close).not.toHaveBeenCalled();
   });
 });

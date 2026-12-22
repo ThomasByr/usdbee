@@ -22,6 +22,7 @@ pub mod tessellation;
 mod updater_prefs;
 pub mod values;
 pub mod webkit_compat;
+mod window_state;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Emitter;
@@ -63,6 +64,16 @@ fn is_self_update_supported() -> bool {
         std::env::consts::OS,
         std::env::var("APPIMAGE").ok().as_deref(),
     )
+}
+
+#[tauri::command]
+fn save_window_state(app: tauri::AppHandle) -> Result<(), String> {
+    window_state::save(&app)
+}
+
+#[tauri::command]
+fn show_main_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window_state::restore_and_show(&window)
 }
 
 #[tauri::command]
@@ -141,24 +152,16 @@ pub fn run() {
         }
     };
 
-    tauri::Builder::default()
-        // Exclude VISIBLE: restoring `visible: true` would show the window before
-        // the frontend paints its first frame, leaving a blank window on screen.
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
-                )
-                .build(),
-        )
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .on_window_event(|window, event| window_state::on_window_event(window, event))
         .setup(move |app| {
             app.manage(launch_options);
             app.manage(LoadGate::default());
+            app.manage(window_state::WindowStateStore::load(app.handle()));
             app.manage(FrontendReady {
                 ready: AtomicBool::new(false),
                 pending_about: std::sync::Mutex::new(None),
@@ -283,6 +286,8 @@ pub fn run() {
             omniverse::get_omniverse_url,
             cli::get_launch_options,
             is_self_update_supported,
+            save_window_state,
+            show_main_window,
             frontend_ready,
             app_info::app_build_info,
             updater_prefs::get_update_auto_check,
@@ -292,8 +297,15 @@ pub fn run() {
             gpu_prefs::gpu_status,
             gpu_prefs::set_gpu_pref
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running tauri application");
+    app.run(|app_handle, event| match event {
+        tauri::RunEvent::MainEventsCleared => window_state::commit_pending(app_handle),
+        tauri::RunEvent::Exit => {
+            let _ = window_state::save(app_handle);
+        }
+        _ => {}
+    });
 }
 
 #[cfg(test)]
