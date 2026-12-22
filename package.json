@@ -20,6 +20,8 @@
     "format:check": "prettier --check src && cargo fmt --check --manifest-path src-tauri/Cargo.toml",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "clippy": "cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings",
+    "dev:rust": "cargo build --manifest-path src-tauri/Cargo.toml",
+    "check:rust": "cargo check --manifest-path src-tauri/Cargo.toml",
     "validate": "npm run format:check && npm run test:rust && npm test && npm run check && npm run clippy",
     "probe": "cargo run --manifest-path src-tauri/Cargo.toml --example",
     "clean": "cargo clean --manifest-path src-tauri/Cargo.toml && rimraf dist node_modules"
