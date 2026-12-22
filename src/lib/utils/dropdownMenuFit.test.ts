@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fitDropdownMenu } from "./dropdownMenuFit";
+import { contentBoxBounds, fitDropdownMenu } from "./dropdownMenuFit";
 
 describe("fitDropdownMenu", () => {
   it("fits to the right when there is room", () => {
@@ -86,5 +86,91 @@ describe("fitDropdownMenu", () => {
     });
 
     expect(result).toEqual({ alignRight: false, maxWidth: 121 });
+  });
+});
+
+describe("contentBoxBounds", () => {
+  it("leaves a plain box unchanged", () => {
+    expect(
+      contentBoxBounds({
+        left: 10,
+        right: 410,
+        borderLeft: 0,
+        borderRight: 0,
+        paddingLeft: 0,
+        paddingRight: 0,
+        scrollbarWidth: 0,
+      }),
+    ).toEqual({ left: 10, right: 410 });
+  });
+
+  it("insets by padding", () => {
+    expect(
+      contentBoxBounds({
+        left: 10,
+        right: 410,
+        borderLeft: 0,
+        borderRight: 0,
+        paddingLeft: 12,
+        paddingRight: 12,
+        scrollbarWidth: 0,
+      }),
+    ).toEqual({ left: 22, right: 398 });
+  });
+
+  it("insets by border and padding", () => {
+    expect(
+      contentBoxBounds({
+        left: 10,
+        right: 410,
+        borderLeft: 2,
+        borderRight: 3,
+        paddingLeft: 4,
+        paddingRight: 5,
+        scrollbarWidth: 0,
+      }),
+    ).toEqual({ left: 16, right: 402 });
+  });
+
+  it("insets by scrollbar width", () => {
+    expect(
+      contentBoxBounds({
+        left: 10,
+        right: 410,
+        borderLeft: 0,
+        borderRight: 0,
+        paddingLeft: 12,
+        paddingRight: 12,
+        scrollbarWidth: 15,
+      }),
+    ).toEqual({ left: 22, right: 383 });
+  });
+
+  it("treats negative scrollbar width as 0", () => {
+    expect(
+      contentBoxBounds({
+        left: 10,
+        right: 410,
+        borderLeft: 1,
+        borderRight: 1,
+        paddingLeft: 5,
+        paddingRight: 5,
+        scrollbarWidth: -20,
+      }),
+    ).toEqual({ left: 16, right: 404 });
+  });
+
+  it("clamps right to left when the box collapses", () => {
+    expect(
+      contentBoxBounds({
+        left: 100,
+        right: 120,
+        borderLeft: 5,
+        borderRight: 5,
+        paddingLeft: 20,
+        paddingRight: 20,
+        scrollbarWidth: 15,
+      }),
+    ).toEqual({ left: 125, right: 125 });
   });
 });

@@ -1,3 +1,29 @@
+export interface ContentBoxBoundsInput {
+  left: number;
+  right: number;
+  borderLeft: number;
+  borderRight: number;
+  paddingLeft: number;
+  paddingRight: number;
+  scrollbarWidth: number;
+}
+
+export function contentBoxBounds({
+  left,
+  right,
+  borderLeft,
+  borderRight,
+  paddingLeft,
+  paddingRight,
+  scrollbarWidth,
+}: ContentBoxBoundsInput): { left: number; right: number } {
+  const contentLeft = left + borderLeft + paddingLeft;
+  return {
+    left: contentLeft,
+    right: Math.max(contentLeft, right - borderRight - Math.max(0, scrollbarWidth) - paddingRight),
+  };
+}
+
 export interface FitDropdownMenuInput {
   triggerLeft: number;
   triggerRight: number;

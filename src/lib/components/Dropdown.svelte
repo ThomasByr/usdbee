@@ -12,7 +12,7 @@
   import type { HTMLAttributes } from "svelte/elements";
   import Icon from "./icons/Icon.svelte";
   import { bindPopoverDismiss } from "#lib/utils/popoverDismiss.js";
-  import { fitDropdownMenu } from "#lib/utils/dropdownMenuFit.js";
+  import { contentBoxBounds, fitDropdownMenu } from "#lib/utils/dropdownMenuFit.js";
 
   let {
     value,
@@ -126,7 +126,20 @@
       const style = getComputedStyle(node);
       if (CLIPPING_OVERFLOW.includes(style.overflowX) || CLIPPING_OVERFLOW.includes(style.overflowY)) {
         const rect = node.getBoundingClientRect();
-        return { left: rect.left, right: rect.right };
+        const borderLeft = parseFloat(style.borderLeftWidth) || 0;
+        const borderRight = parseFloat(style.borderRightWidth) || 0;
+        const paddingLeft = parseFloat(style.paddingLeft) || 0;
+        const paddingRight = parseFloat(style.paddingRight) || 0;
+        const scrollbarWidth = Math.max(0, node.offsetWidth - node.clientWidth - borderLeft - borderRight);
+        return contentBoxBounds({
+          left: rect.left,
+          right: rect.right,
+          borderLeft,
+          borderRight,
+          paddingLeft,
+          paddingRight,
+          scrollbarWidth,
+        });
       }
       node = node.parentElement;
     }
