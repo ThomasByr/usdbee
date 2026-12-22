@@ -302,6 +302,7 @@
     top: calc(100% + 4px);
     left: 0;
     right: auto;
+    box-sizing: border-box;
     width: max-content;
     min-width: 100%;
     max-width: calc(100vw - 16px);
