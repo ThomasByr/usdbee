@@ -1,5 +1,6 @@
 <script lang="ts">
   import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
+  import { bindPopoverDismiss } from "#lib/utils/popoverDismiss.js";
 
   // The history behind the corner toasts: a badge with the session's notice
   // count and the full list, newest first. It is the only surface that keeps
@@ -13,21 +14,10 @@
 
   $effect(() => {
     if (!isOpen) return;
-    const onDown = (event: MouseEvent) => {
-      if (root?.contains(event.target as Node)) return;
-      open = false;
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      open = false;
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
+    return bindPopoverDismiss({
+      isInside: (target) => root?.contains(target) ?? false,
+      onDismiss: () => (open = false),
+    });
   });
 </script>
 

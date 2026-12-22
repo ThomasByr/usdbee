@@ -4,6 +4,7 @@
   import { applyToBranch, branchSummary } from "#lib/stage/appearance.js";
   import { collectSubtreeGprims, type SubtreeGprims } from "#lib/stage/treeUtils.js";
   import type { MaterialInfo, PrimDetails, ValuePayload } from "#lib/stage/types.js";
+  import { bindPopoverDismiss } from "#lib/utils/popoverDismiss.js";
   import Icon from "#lib/components/icons/Icon.svelte";
   import AttributeEditor from "./AttributeEditor.svelte";
 
@@ -76,24 +77,10 @@
   });
 
   $effect(() => {
-    const onDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      // Clicks on the anchor button toggle through its own handler.
-      if (popoverEl?.contains(target) || anchor.contains(target)) return;
-      onClose();
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
+    return bindPopoverDismiss({
+      isInside: (target) => Boolean(popoverEl?.contains(target) || anchor.contains(target)),
+      onDismiss: onClose,
+    });
   });
 
   // One commit per target prim: the row itself, or (branch checked) each

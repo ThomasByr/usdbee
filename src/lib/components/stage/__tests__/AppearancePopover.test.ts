@@ -100,15 +100,15 @@ afterEach(() => {
   Object.defineProperty(window, "innerHeight", { configurable: true, value: initialInnerHeight });
 });
 
-async function mountPopover(primPath = "/World/Ball") {
+async function mountPopover(primPath = "/World/Ball", onClose: () => void = () => {}) {
   const anchor = document.body.appendChild(document.createElement("div"));
   instance = mount(AppearancePopover, {
     target: document.body,
-    props: { primPath, anchor, onClose: () => {} },
+    props: { primPath, anchor, onClose },
   });
   await vi.waitFor(() => expect(mocks.fetchPrimDetails).toHaveBeenCalled());
   await tick();
-  return instance;
+  return anchor;
 }
 
 const hexInput = (): HTMLInputElement => document.querySelector<HTMLInputElement>("input.value-editor")!;
@@ -294,5 +294,36 @@ describe("AppearancePopover commit wiring", () => {
       "/World/Ball",
       1,
     );
+  });
+
+  it("closes on an outside click and ignores clicks inside or on its anchor", async () => {
+    const onClose = vi.fn();
+    const anchor = await mountPopover("/World/Ball", onClose);
+    const popover = document.querySelector<HTMLElement>(".appearance-popover")!;
+
+    popover.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    anchor.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(onClose).not.toHaveBeenCalled();
+
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on Escape without bubbling and removes listeners on unmount", async () => {
+    const onClose = vi.fn();
+    await mountPopover("/World/Ball", onClose);
+    const onWindowKey = vi.fn();
+    window.addEventListener("keydown", onWindowKey);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onWindowKey).not.toHaveBeenCalled();
+    window.removeEventListener("keydown", onWindowKey);
+
+    unmount(instance!);
+    instance = null;
+    document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
