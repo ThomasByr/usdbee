@@ -28,7 +28,7 @@
     ariaLabel: string;
     disabled?: boolean;
     compact?: boolean;
-  } & HTMLAttributes<HTMLDivElement> = $props();
+  } & Omit<HTMLAttributes<HTMLDivElement>, "onchange"> = $props();
 
   let open = $state(false);
   let rootEl = $state<HTMLDivElement | null>(null);
