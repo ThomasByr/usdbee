@@ -6,6 +6,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => {}) }));
 
+const devRuntime = vi.hoisted(() => ({ current: false }));
+vi.mock("#lib/utils/appRestart.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("#lib/utils/appRestart.js")>();
+  return { ...actual, isDevRuntime: () => devRuntime.current };
+});
+
 import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { gpuState } from "#lib/state/gpuState.svelte.js";
@@ -26,6 +32,7 @@ const GPU_REPORT = {
 };
 
 beforeEach(() => {
+  devRuntime.current = false;
   mockedInvoke.mockReset();
   gpuState.report = null;
   gpuState.storedMode = null;
@@ -317,6 +324,30 @@ describe("SettingsTab GPU group", () => {
     await settle();
 
     expect(mockedRelaunch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the dev hint instead of Restart Now in development mode", async () => {
+    devRuntime.current = true;
+    mockGpu(GPU_REPORT);
+    const mockedRelaunch = vi.mocked(relaunch);
+    mockedRelaunch.mockClear();
+    mountTab();
+    await settle();
+
+    await changeGpu("low");
+
+    expect(document.body.textContent).toContain("Development mode");
+    expect(document.body.textContent).toContain("npm run tauri dev");
+    expect(
+      [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Restart Now"),
+    ).toBe(false);
+    expect(mockedRelaunch).not.toHaveBeenCalled();
+
+    buttonNamed("OK").click();
+    await settle();
+
+    expect(document.body.textContent).not.toContain("Restart Required");
+    expect(document.body.textContent).toContain("Restart usdbee to apply.");
   });
 
   it("reverts the trigger and shows the error when saving fails", async () => {

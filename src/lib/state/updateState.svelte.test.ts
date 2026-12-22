@@ -5,6 +5,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn() }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn() }));
 
+const devRuntime = vi.hoisted(() => ({ current: false }));
+vi.mock("#lib/utils/appRestart.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("#lib/utils/appRestart.js")>();
+  return { ...actual, isDevRuntime: () => devRuntime.current };
+});
+
 // The support probe is cached per module instance, so each test gets a fresh
 // module graph instead of a reset hook the production code does not need.
 async function load() {
@@ -32,6 +38,7 @@ function fakeUpdate(overrides: Record<string, unknown> = {}) {
 
 describe("updateState", () => {
   beforeEach(() => {
+    devRuntime.current = false;
     vi.clearAllMocks();
   });
 
@@ -89,6 +96,18 @@ describe("updateState", () => {
 
     expect(updateState.status).toBe("unsupported");
     expect(check).not.toHaveBeenCalled();
+  });
+
+  it("disables updates in development mode", async () => {
+    devRuntime.current = true;
+    const { invoke, check, updateState, checkForUpdates } = await load();
+
+    await checkForUpdates();
+
+    expect(updateState.status).toBe("unsupported");
+    expect(updateState.message).toBe("Updates are disabled in development builds.");
+    expect(check).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("refuses to check while a download is in progress", async () => {

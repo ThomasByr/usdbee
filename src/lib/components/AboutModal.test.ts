@@ -10,11 +10,14 @@ vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn(async () => null) })
 
 import AboutModal from "./AboutModal.svelte";
 import { invoke } from "@tauri-apps/api/core";
+import { updateState } from "#lib/state/updateState.svelte.js";
 
 let instance: ReturnType<typeof mount> | null = null;
 
 beforeEach(() => {
   document.body.innerHTML = "";
+  updateState.status = "idle";
+  updateState.message = "";
 });
 
 afterEach(() => {
@@ -37,6 +40,16 @@ describe("AboutModal", () => {
     expect(text).toContain("Updates");
     expect(text).not.toContain("github.com/ThomasByr/usdbee");
     expect(text).not.toContain("MIT");
+  });
+
+  it("shows the unsupported message without an action button", async () => {
+    updateState.status = "unsupported";
+    updateState.message = "Updates are disabled in development builds.";
+    const text = await open(false);
+    expect(text).toContain("Updates are disabled in development builds.");
+    expect(
+      [...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Check for Updates"),
+    ).toBe(false);
   });
 
   it("full dialog shows the identity rows and the update section", async () => {

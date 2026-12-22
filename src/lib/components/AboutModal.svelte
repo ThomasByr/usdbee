@@ -68,7 +68,7 @@
       case "downloading":
         return `Downloading... ${Math.round(updateState.progress * 100)}%`;
       case "unsupported":
-        return "Updates are available for the AppImage build only.";
+        return updateState.message || "Updates are available for the AppImage build only.";
       case "error":
         return updateState.message;
       default:

@@ -3,8 +3,8 @@
 // startup auto-check both land in `checkForUpdates`.
 
 import { invoke } from "@tauri-apps/api/core";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
+import { isDevRuntime, restartApp } from "#lib/utils/appRestart.js";
 
 export type UpdateStatus =
   "idle" | "checking" | "up-to-date" | "available" | "downloading" | "unsupported" | "error";
@@ -37,6 +37,12 @@ export function selfUpdateSupported(): Promise<boolean> {
 }
 
 export function checkForUpdates(opts: { silent?: boolean } = {}): Promise<void> {
+  if (isDevRuntime()) {
+    updateState.status = "unsupported";
+    updateState.message = "Updates are disabled in development builds.";
+    return Promise.resolve();
+  }
+
   // A check during a download would close the update being installed.
   if (updateState.status === "downloading") return Promise.resolve();
 
@@ -127,7 +133,7 @@ export async function installUpdate(): Promise<void> {
   // Windows runs the installer and exits on its own; macOS and Linux need the
   // relaunch. A failed relaunch must not leave the dialog stuck on downloading.
   try {
-    await relaunch();
+    await restartApp();
   } catch (e) {
     updateState.status = "error";
     updateState.message = `Downloaded, but usdbee could not restart: ${errorMessage(e)}`;

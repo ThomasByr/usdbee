@@ -15,9 +15,10 @@
   import KeyRecorder from "#lib/components/KeyRecorder.svelte";
   import SliderField from "#lib/components/SliderField.svelte";
   import ConfirmModal from "#lib/components/ConfirmModal.svelte";
+  import Modal from "#lib/components/Modal.svelte";
   import Dropdown from "#lib/components/Dropdown.svelte";
   import { onMount } from "svelte";
-  import { relaunch } from "@tauri-apps/plugin-process";
+  import { DEV_RESTART_HINT, isDevRuntime, restartApp } from "#lib/utils/appRestart.js";
   import { gpuState, loadGpuStatus, setGpuMode, type GpuMode } from "#lib/state/gpuState.svelte.js";
 
   // Display names for the binding keys; the keys themselves stay camelCase.
@@ -83,6 +84,7 @@
   });
 
   let gpuError = $state<string | null>(null);
+  const devRuntime = isDevRuntime();
   let showRestartModal = $state(false);
   let relaunchError = $state<string | null>(null);
   const gpuOptions: { value: GpuMode; label: string; detail?: string }[] = $derived.by(() => {
@@ -116,7 +118,7 @@
   async function restartNow() {
     relaunchError = null;
     try {
-      await relaunch();
+      await restartApp();
     } catch (e) {
       relaunchError = e instanceof Error ? e.message : String(e);
     }
@@ -397,19 +399,28 @@
 </div>
 
 {#if showRestartModal}
-  <ConfirmModal
-    title="Restart Required"
-    cancelLabel="Restart Later"
-    confirmLabel="Restart Now"
-    onCancel={() => (showRestartModal = false)}
-    onConfirm={() => void restartNow()}
-  >
-    <p>The new GPU setting takes effect after usdbee restarts.</p>
-    <p>Restart now to apply it, or choose Restart Later to save any unsaved work first.</p>
-    {#if relaunchError !== null}
-      <p role="alert" style="color: var(--warning)">{relaunchError}</p>
-    {/if}
-  </ConfirmModal>
+  {#if devRuntime}
+    {#snippet devActions()}<button class="reset-btn" onclick={() => (showRestartModal = false)}>OK</button
+      >{/snippet}
+    <Modal title="Restart Required" onClose={() => (showRestartModal = false)} actions={devActions}>
+      <p>The new GPU setting takes effect after usdbee restarts.</p>
+      <p>{DEV_RESTART_HINT}</p>
+    </Modal>
+  {:else}
+    <ConfirmModal
+      title="Restart Required"
+      cancelLabel="Restart Later"
+      confirmLabel="Restart Now"
+      onCancel={() => (showRestartModal = false)}
+      onConfirm={() => void restartNow()}
+    >
+      <p>The new GPU setting takes effect after usdbee restarts.</p>
+      <p>Restart now to apply it, or choose Restart Later to save any unsaved work first.</p>
+      {#if relaunchError !== null}
+        <p role="alert" style="color: var(--warning)">{relaunchError}</p>
+      {/if}
+    </ConfirmModal>
+  {/if}
 {/if}
 
 <style>
