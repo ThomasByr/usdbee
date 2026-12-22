@@ -42,6 +42,16 @@ pub struct GpuReport {
 // browser arguments at spawn time, so a later change cannot reach it.
 static REPORT: OnceLock<GpuReport> = OnceLock::new();
 
+impl GpuMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            GpuMode::Auto => "auto",
+            GpuMode::High => "high",
+            GpuMode::Low => "low",
+        }
+    }
+}
+
 pub fn switch_for(mode: GpuMode) -> Option<&'static str> {
     match mode {
         GpuMode::Auto => None,
@@ -218,12 +228,6 @@ pub fn init() -> GpuReport {
     }
     let report = report_from(supported, high_name, low_name, stored_mode, stored_mode);
     let _ = REPORT.set(report.clone());
-    let label = match stored_mode {
-        GpuMode::Auto => "auto",
-        GpuMode::High => "high",
-        GpuMode::Low => "low",
-    };
-    println!("usdbee: GPU preference: {label}");
     report
 }
 

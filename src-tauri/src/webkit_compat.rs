@@ -288,9 +288,6 @@ pub fn init() -> CompatReport {
             store(report)
         }
     };
-    // The reason already reads as a sentence ("Hardware compositing is off: …"),
-    // so the log prints it rather than wrapping it in a second prefix.
-    println!("usdbee: {}", report.reason);
     report
 }
 

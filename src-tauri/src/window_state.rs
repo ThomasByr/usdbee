@@ -142,7 +142,7 @@ pub(crate) fn position_on_monitors(
 fn restore_step(action: &str, result: tauri::Result<()>) {
     if let Err(error) = result {
         // Window managers may not support every operation (e.g. positioning on Wayland).
-        eprintln!("usdbee: failed to {action}: {error}");
+        log::warn!("failed to {action}: {error}");
     }
 }
 
@@ -153,7 +153,7 @@ pub fn restore_and_show(window: &WebviewWindow) -> Result<(), String> {
         .map_err(|e| format!("Failed to show the main window: {e}"))?;
 
     let Some(store) = window.try_state::<WindowStateStore>() else {
-        eprintln!("usdbee: window state store is not initialized; skipping restore");
+        log::warn!("window state store is not initialized; skipping restore");
         return Ok(());
     };
     let mut saved = lock_store(&store).normal.clone();

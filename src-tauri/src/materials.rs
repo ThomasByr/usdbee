@@ -339,8 +339,8 @@ fn serialize_material(
         embedded_mtlx: match embedded_mtlx(material) {
             Ok(embedded) => embedded,
             Err(error) => {
-                eprintln!(
-                    "usdbee: failed to read embedded MaterialX for {}: {}",
+                log::warn!(
+                    "failed to read embedded MaterialX for {}: {}",
                     material.prim().path(),
                     error
                 );

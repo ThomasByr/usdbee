@@ -48,10 +48,18 @@ struct AboutRequest {
     full: bool,
 }
 
-fn emit_open_about(app: &tauri::AppHandle, request: AboutRequest) {
-    if let Err(e) = app.emit("open-about", request) {
-        eprintln!("Failed to emit open-about: {}", e);
+pub(crate) fn emit_or_warn<R: tauri::Runtime, S: serde::Serialize + Clone>(
+    app: &tauri::AppHandle<R>,
+    event: &str,
+    payload: S,
+) {
+    if let Err(e) = app.emit(event, payload) {
+        log::warn!("Failed to emit {event}: {e}");
     }
+}
+
+fn emit_open_about(app: &tauri::AppHandle, request: AboutRequest) {
+    emit_or_warn(app, "open-about", request);
 }
 
 fn self_update_supported(os: &str, appimage: Option<&str>) -> bool {
@@ -136,9 +144,9 @@ fn build_system_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Must run before Tauri starts: the web process reads the variable at spawn.
-    webkit_compat::init();
+    let webkit_report = webkit_compat::init();
     // Must run before Tauri creates the webview: WebView2 reads the arguments at spawn.
-    gpu_prefs::init();
+    let gpu_report = gpu_prefs::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if cli::wants_help(&args) {
         println!("{}", cli::USAGE);
@@ -153,12 +161,25 @@ pub fn run() {
     };
 
     let app = tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(if cfg!(debug_assertions) {
+                    log::LevelFilter::Debug
+                } else {
+                    log::LevelFilter::Info
+                })
+                .level_for("usdbee::perf", log::LevelFilter::Debug)
+                .max_file_size(5_000_000)
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .on_window_event(window_state::on_window_event)
         .setup(move |app| {
+            log::info!("{}", webkit_report.reason);
+            log::info!("GPU preference: {}", gpu_report.stored_mode.label());
             app.manage(launch_options);
             app.manage(LoadGate::default());
             app.manage(window_state::WindowStateStore::load(app.handle()));
@@ -169,12 +190,11 @@ pub fn run() {
             let handle = app.handle().clone();
             app.manage(stage::StageState::new(std::sync::Arc::new(
                 move |stage_id: u64, paths: &[String]| {
-                    if let Err(e) = handle.emit(
+                    emit_or_warn(
+                        &handle,
                         "usd-stage-changed",
                         serde_json::json!({ "stage_id": stage_id, "paths": paths }),
-                    ) {
-                        eprintln!("usdbee: failed to emit usd-stage-changed: {}", e);
-                    }
+                    );
                 },
             )));
             let initial_url = omniverse::load_omniverse_url_from_disk();
@@ -187,38 +207,34 @@ pub fn run() {
             app.set_menu(menu)?;
 
             app.on_menu_event(move |app_handle, event| {
-                println!("Menu event: {:?}", event.id());
+                log::debug!("Menu event: {:?}", event.id());
                 if event.id() == "file_open" {
                     let app_clone = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
                         let _ = commands::trigger_open_usd_dialog(app_clone).await;
                     });
                 } else if event.id() == "file_save" {
-                    if let Err(e) = app_handle.emit("open-save-dialog", "show") {
-                        eprintln!("Failed to emit open-save-dialog: {}", e);
-                    }
+                    emit_or_warn(app_handle, "open-save-dialog", "show");
                 } else if event.id() == "file_export" {
-                    println!("Emitting open-export-modal to frontend...");
-                    if let Err(e) = app_handle.emit("open-export-modal", "show") {
-                        println!("Failed to emit open-export-modal: {}", e);
-                    }
+                    log::debug!("Emitting open-export-modal to frontend...");
+                    emit_or_warn(app_handle, "open-export-modal", "show");
                 } else if event.id() == "about_auto_check" {
                     // The click already flipped the native tick; persist what it now shows.
                     // A failed read must not be written back as "off": that would drop the
                     // user's preference.
                     let Some(item) = updater_prefs::auto_check_tick(app_handle) else {
-                        eprintln!("Failed to read the startup check preference");
+                        log::warn!("Failed to read the startup check preference");
                         return;
                     };
                     let enabled = match item.is_checked() {
                         Ok(checked) => checked,
                         Err(e) => {
-                            eprintln!("Failed to read the startup check preference: {e}");
+                            log::warn!("Failed to read the startup check preference: {e}");
                             return;
                         }
                     };
                     if let Err(e) = updater_prefs::apply_auto_check(app_handle, enabled) {
-                        eprintln!("Failed to save the startup check preference: {e}");
+                        log::warn!("Failed to save the startup check preference: {e}");
                     }
                 } else if event.id() == "about_check_updates" || event.id() == "about_info" {
                     let request = AboutRequest {

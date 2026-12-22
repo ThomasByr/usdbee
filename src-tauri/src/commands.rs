@@ -1,3 +1,4 @@
+use crate::emit_or_warn;
 use crate::fetcher::get_usdbee_cache_dir;
 use crate::models::{ProgressEvent, UsdDependencyNode, UsdSceneData};
 use crate::parser::{resolve_remote_dependencies, DependencyScan};
@@ -79,7 +80,7 @@ pub async fn trigger_open_usd_dialog(app: tauri::AppHandle) -> Result<(), String
                 tauri::async_runtime::spawn(async move {
                     if let Err(e) = process_usd_file(app_clone.clone(), path_str).await {
                         if let Some(e) = dialog_load_error(&e) {
-                            eprintln!("Error loading USD: {}", e);
+                            log::error!("Error loading USD: {}", e);
                             let _ = app_clone.emit("usd-load-error", e);
                         }
                     }
@@ -266,17 +267,16 @@ async fn process_usd_file_inner<R: tauri::Runtime>(
     let file_path = std::path::absolute(&file_path).unwrap_or(file_path);
     let mut path = file_path.to_string_lossy().into_owned();
 
-    app.emit("usd-load-start", path.clone())
-        .unwrap_or_else(|e| eprintln!("Failed to emit usd-load-start: {}", e));
+    emit_or_warn(app, "usd-load-start", path.clone());
 
-    app.emit(
+    emit_or_warn(
+        app,
         "usd-load-progress",
         ProgressEvent {
             stage: "Opening File".into(),
             percent: 5,
         },
-    )
-    .unwrap_or_else(|e| eprintln!("Failed to emit usd-load-progress: {}", e));
+    );
 
     if !file_path.exists() {
         return Err("File does not exist".into());
@@ -293,28 +293,28 @@ async fn process_usd_file_inner<R: tauri::Runtime>(
         == "usdz"
     {
         is_usdz = true;
-        app.emit(
+        emit_or_warn(
+            app,
             "usd-load-progress",
             ProgressEvent {
                 stage: "Unpacking USDZ Archive...".into(),
                 percent: 10,
             },
-        )
-        .unwrap_or_else(|e| eprintln!("Failed to emit usd-load-progress: {}", e));
+        );
 
         let (new_path, out_d) = unpack_usdz(&file_path.to_string_lossy()).await?;
         path = new_path;
         extracted_dir = Some(out_d);
     }
 
-    app.emit(
+    emit_or_warn(
+        app,
         "usd-load-progress",
         ProgressEvent {
             stage: "Opening Stage".into(),
             percent: 15,
         },
-    )
-    .unwrap_or_else(|e| eprintln!("Failed to emit usd-load-progress: {}", e));
+    );
 
     let app_state = app.state::<crate::omniverse::AppState>();
     let server_url = app_state
@@ -416,14 +416,14 @@ async fn process_usd_file_inner<R: tauri::Runtime>(
         }
     }
 
-    app.emit(
+    emit_or_warn(
+        app,
         "usd-load-progress",
         ProgressEvent {
             stage: "Finalizing Metadata".into(),
             percent: 40,
         },
-    )
-    .unwrap_or_else(|e| eprintln!("Failed to emit usd-load-progress: {}", e));
+    );
 
     let scene = UsdSceneData {
         root_file: path,
@@ -431,18 +431,16 @@ async fn process_usd_file_inner<R: tauri::Runtime>(
         dependencies,
     };
 
-    app.emit(
+    emit_or_warn(
+        app,
         "usd-load-progress",
         ProgressEvent {
             stage: "Dispatching Frame".into(),
             percent: 45,
         },
-    )
-    .unwrap_or_else(|e| eprintln!("Failed to emit usd-load-progress: {}", e));
-    app.emit("usd-scene-loaded", scene)
-        .unwrap_or_else(|e| eprintln!("Failed to emit usd-scene-loaded: {}", e));
-    app.emit("usd-stage-opened", &stage_info)
-        .unwrap_or_else(|e| eprintln!("Failed to emit usd-stage-opened: {}", e));
+    );
+    emit_or_warn(app, "usd-scene-loaded", scene);
+    emit_or_warn(app, "usd-stage-opened", &stage_info);
     Ok(stage_info)
 }
 
@@ -467,7 +465,7 @@ where
         .unwrap_or_else(|_| Err(PARSER_PANICKED.to_string()));
     if result.is_err() {
         if let Err(e) = stage_state.close_stage(stage_id) {
-            eprintln!("usdbee: could not close the stage of a failed load: {}", e);
+            log::warn!("could not close the stage of a failed load: {}", e);
         }
     }
     result
@@ -505,9 +503,10 @@ pub async fn open_usd_file_path<R: tauri::Runtime>(
 
 #[tauri::command]
 pub async fn set_fallback_color(path: String, color: String) -> Result<String, String> {
-    println!(
+    log::info!(
         "Replacing missing texture '{}' with fallback color: {}",
-        path, color
+        path,
+        color
     );
     Ok(format!("Successfully applied color {} to {}", color, path))
 }

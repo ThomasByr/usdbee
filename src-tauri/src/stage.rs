@@ -603,7 +603,7 @@ impl StageState {
             if let Ok(Ok(summary)) = response.recv() {
                 summaries.push(summary);
             } else {
-                eprintln!("usdbee: stage {} did not report a summary", stage_id);
+                log::warn!("stage {} did not report a summary", stage_id);
             }
         }
         Ok(summaries)
@@ -1496,7 +1496,7 @@ fn spawn_stage_owner_for(
                                 // journal does not know (an asymmetric
                                 // commit); refresh coarsely rather than
                                 // leave stale caches.
-                                eprintln!("usdbee: undo journal desync — emitting a root refresh");
+                                log::warn!("undo journal desync — emitting a root refresh");
                                 after_mutation(
                                     &sink,
                                     &mut mesh_cache,
@@ -1673,8 +1673,8 @@ fn spawn_stage_owner_for(
                     // thread's state falls away with it.
                     if let Some(path) = session_path.take() {
                         if let Err(e) = fs::remove_file(&path) {
-                            eprintln!(
-                                "usdbee: could not remove the session layer {}: {}",
+                            log::warn!(
+                                "could not remove the session layer {}: {}",
                                 path.display(),
                                 e
                             );
@@ -1682,8 +1682,8 @@ fn spawn_stage_owner_for(
                     }
                     if let Some(dir) = extraction_dir.take() {
                         if let Err(e) = fs::remove_dir_all(&dir) {
-                            eprintln!(
-                                "usdbee: could not remove the extraction dir {}: {}",
+                            log::warn!(
+                                "could not remove the extraction dir {}: {}",
                                 dir.display(),
                                 e
                             );
@@ -1808,7 +1808,7 @@ fn normalized_up_axis(token: &str) -> String {
     if token == "Y" || token == "Z" {
         token.to_owned()
     } else {
-        eprintln!(
+        log::warn!(
             "unrecognized stage upAxis '{}' — treating as USD default \"Y\"",
             token
         );
@@ -1823,7 +1823,7 @@ fn stage_up_axis(stage: &Stage) -> String {
         Ok(Some(vt::Value::Token(token))) => normalized_up_axis(token.as_str()),
         Ok(Some(vt::Value::String(value))) => normalized_up_axis(&value),
         Ok(Some(other)) => {
-            eprintln!(
+            log::warn!(
                 "unexpected upAxis value type ({:?}) — treating as USD default \"Y\"",
                 other
             );
@@ -1831,7 +1831,7 @@ fn stage_up_axis(stage: &Stage) -> String {
         }
         Ok(None) => "Y".to_owned(),
         Err(e) => {
-            eprintln!(
+            log::warn!(
                 "failed to read stage upAxis ({}) — treating as USD default \"Y\"",
                 e
             );
@@ -1891,15 +1891,15 @@ pub fn open_stage(path: &Path) -> Result<(Stage, StageInfo), String> {
         .map_err(|e| format!("Failed to compose USD stage '{}': {}", path.display(), e))?;
     if let Some(target) = stage.edit_target_session() {
         if let Err(e) = stage.set_edit_target(target) {
-            eprintln!(
-                "usdbee: could not select the session edit target ({}); edits stay on {}",
+            log::warn!(
+                "could not select the session edit target ({}); edits stay on {}",
                 e,
                 stage.edit_target().layer_identifier()
             );
         }
     } else {
-        eprintln!(
-            "usdbee: {} opened without a session layer; edits are disabled",
+        log::warn!(
+            "{} opened without a session layer; edits are disabled",
             path.display()
         );
     }
@@ -2266,7 +2266,7 @@ fn warm_one_step(
         // A code that cannot be evaluated would fail the same way on playback;
         // stop burning idle gaps on it. Not silent: it is the only signal the
         // warmup hit something the walk cannot read.
-        eprintln!("usdbee: warmup stopped at time {}: {}", time, error);
+        log::warn!("warmup stopped at time {}: {}", time, error);
         *cursor = codes.len();
     }
     true
@@ -2771,7 +2771,7 @@ fn dirty_layers_info(stage: &Stage, dirty: &[String]) -> Result<Vec<LayerInfo>, 
         .filter_map(|id| {
             let layer = stage.layer(id).ok().flatten();
             if layer.is_none() {
-                eprintln!("usdbee: dirty layer {} is no longer in the stage", id);
+                log::warn!("dirty layer {} is no longer in the stage", id);
             }
             layer.map(|layer| LayerInfo {
                 identifier: display_path(id),
@@ -3025,10 +3025,7 @@ fn write_usdz_package(stage: &Stage, asset_path: &str, destination: &str) -> Res
     )
     .map_err(|e| format!("failed to save the stage as '{}': {}", destination, e))?;
     if !skipped.is_empty() {
-        eprintln!(
-            "usdbee: usdz export left unresolved layers out: {:?}",
-            skipped
-        );
+        log::warn!("usdz export left unresolved layers out: {:?}", skipped);
     }
     Ok(())
 }
@@ -3565,7 +3562,7 @@ fn gprim_double_sided(prim: &openusd::usd::Prim) -> bool {
     match Gprim::from_prim_unchecked(prim.clone()).double_sided() {
         Ok(value) => value.unwrap_or(false),
         Err(error) => {
-            eprintln!("usdbee: ignoring doubleSided at {}: {}", prim.path(), error);
+            log::warn!("ignoring doubleSided at {}: {}", prim.path(), error);
             false
         }
     }
@@ -3583,11 +3580,7 @@ fn resolved_material(
     match crate::materials::bound_material_target(stage, prim, bindings, mtlx_memo) {
         Ok(target) => target.map(|path| path.to_string()),
         Err(error) => {
-            eprintln!(
-                "usdbee: ignoring material binding at {}: {}",
-                prim.path(),
-                error
-            );
+            log::warn!("ignoring material binding at {}: {}", prim.path(), error);
             None
         }
     }
@@ -3725,11 +3718,7 @@ fn samples_scene_motion(
         // binding error when the geometry is actually fetched.
         match skel_joint_transforms_vary(prim, skel_memo) {
             Ok(varying) => geometry |= varying,
-            Err(error) => eprintln!(
-                "usdbee: ignoring skel binding at {}: {}",
-                prim.path(),
-                error
-            ),
+            Err(error) => log::warn!("ignoring skel binding at {}: {}", prim.path(), error),
         }
     }
     // A SkelAnimation's joint transform samples drive bound geometry through

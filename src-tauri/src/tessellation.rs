@@ -206,7 +206,7 @@ fn mesh_data(
     ) {
         Ok(skinned) => skinned,
         Err(e) => {
-            eprintln!("skinning {}: {}", path, e);
+            log::warn!("skinning {}: {}", path, e);
             false
         }
     };
@@ -917,7 +917,7 @@ fn evaluated_curves(
     let total_points = slices.iter().map(|slice| slice.len()).sum::<usize>();
     if let Some(values) = weights.as_ref() {
         if !values.is_empty() && values.len() != total_points {
-            eprintln!(
+            log::warn!(
                 "nurbs {}: {} pointWeights for {} points, using the control polygon",
                 path,
                 values.len(),
@@ -954,10 +954,11 @@ fn evaluated_curves(
             .map(|range| (range.x, range.y));
         curves.push(
             evaluate_nurbs(slice, order, curve_knots, curve_weights, range).unwrap_or_else(|| {
-                eprintln!(
+                log::warn!(
                     "nurbs {}: curve {} has inconsistent order/knots/weights, \
                      using the control polygon",
-                    path, index
+                    path,
+                    index
                 );
                 slice.to_vec()
             }),
@@ -972,16 +973,19 @@ fn logged<T>(value: openusd::Result<Option<T>>, path: &str, attribute: &str) -> 
     match value {
         Ok(Some(value)) => Some(value),
         Ok(None) => {
-            eprintln!(
+            log::warn!(
                 "nurbs {}: no authored {}, using the control polygon",
-                path, attribute
+                path,
+                attribute
             );
             None
         }
         Err(e) => {
-            eprintln!(
+            log::warn!(
                 "nurbs {}: reading {} failed: {}, using the control polygon",
-                path, attribute, e
+                path,
+                attribute,
+                e
             );
             None
         }

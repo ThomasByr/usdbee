@@ -36,7 +36,7 @@ pub fn fetch_and_cache_url(url: &str, cache_base_dir: &Path) -> Result<PathBuf, 
         return Ok(cached_path);
     }
 
-    println!("Downloading USD remote dependency into cache: {}", url);
+    log::info!("Downloading USD remote dependency into cache: {}", url);
     let agent = ureq::AgentBuilder::new()
         .timeout(DOWNLOAD_TIMEOUT)
         .timeout_read(DOWNLOAD_TIMEOUT)

@@ -575,13 +575,13 @@ const PRIM_METADATA_FIELDS: &[&str] = &[
     "apiSchemas",
 ];
 
-/// Prints `label` with the elapsed time when `USDBEE_PERF` is set: the read
+/// Logs `label` with the elapsed time when `USDBEE_PERF` is set: the read
 /// paths in this module are the ones that stall the UI, so measuring them
 /// should not need a rebuild.
 pub(crate) fn perf_mark(label: &str, start: std::time::Instant) {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ENABLED.get_or_init(|| std::env::var_os("USDBEE_PERF").is_some()) {
-        eprintln!(
+        log::debug!(target: "usdbee::perf",
             "[perf] {label} {:.2} ms",
             start.elapsed().as_secs_f64() * 1000.0
         );
@@ -841,13 +841,13 @@ impl XformQuery {
         let at = time.map(TimeCode::new);
         let stack = self.stack(time)?;
         if let Some(name) = &stack.dangling {
-            eprintln!("{}", xform_warning(name, &path, "names no attribute"));
+            log::warn!("{}", xform_warning(name, &path, "names no attribute"));
             return Ok(None);
         }
         let mut acc = gf::Mat4d::IDENTITY;
         for op in &stack.ops {
             let Some(kind) = op.kind() else {
-                eprintln!("{}", xform_warning(op.name(), &path, "is not supported"));
+                log::warn!("{}", xform_warning(op.name(), &path, "is not supported"));
                 return Ok(None);
             };
             // The crate answers a value of a type its kind does not take with
@@ -861,11 +861,11 @@ impl XformQuery {
                 _ => false,
             };
             if !holds {
-                eprintln!("{}", xform_warning(op.name(), &path, "is not supported"));
+                log::warn!("{}", xform_warning(op.name(), &path, "is not supported"));
                 return Ok(None);
             }
             let Some(value) = op.query().get_at::<Value>(at).map_err(err)? else {
-                eprintln!(
+                log::warn!(
                     "{}",
                     xform_warning(op.name(), &path, "has no value at the requested time")
                 );
@@ -874,7 +874,7 @@ impl XformQuery {
             // Row-vector convention: each op in xformOpOrder pre-multiplies the
             // accumulator, so the first listed op applies last.
             let Some(matrix) = kind.matrix(value, op.is_inverse()) else {
-                eprintln!(
+                log::warn!(
                     "{}",
                     xform_warning(op.name(), &path, "is singular and cannot be inverted")
                 );
