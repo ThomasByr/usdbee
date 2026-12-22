@@ -157,7 +157,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .on_window_event(|window, event| window_state::on_window_event(window, event))
+        .on_window_event(window_state::on_window_event)
         .setup(move |app| {
             app.manage(launch_options);
             app.manage(LoadGate::default());
