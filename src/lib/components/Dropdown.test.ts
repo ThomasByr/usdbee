@@ -267,3 +267,58 @@ describe("Dropdown", () => {
     expect(trigger().querySelector(".dropdown-caret svg")!.getAttribute("width")).toBe("12");
   });
 });
+
+describe("Dropdown menu fit", () => {
+  const originalInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (originalInnerWidth) Object.defineProperty(window, "innerWidth", originalInnerWidth);
+  });
+
+  function setViewportWidth(width: number): void {
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+  }
+
+  function mockRects(rootRect: { left: number; right: number; width: number }, menuWidth: number): void {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const rect = this.classList.contains("dropdown-root")
+        ? rootRect
+        : this.classList.contains("dropdown-menu")
+          ? { left: 0, right: menuWidth, width: menuWidth }
+          : { left: 0, right: 0, width: 0 };
+      return { ...rect, top: 0, bottom: 0, height: 0, x: rect.left, y: 0, toJSON: () => rect } as DOMRect;
+    });
+  }
+
+  it("right-aligns and clamps the menu when the trigger sits near the right edge", async () => {
+    setViewportWidth(380);
+    mountDropdown();
+    await tick();
+    mockRects({ left: 300, right: 368, width: 68 }, 90);
+
+    await openMenu();
+
+    expect(menu()!.classList.contains("align-right")).toBe(true);
+    expect(menu()!.style.maxWidth).toBe("90px");
+
+    trigger().click();
+    await settle();
+    mockRects({ left: 50, right: 118, width: 68 }, 90);
+    await openMenu();
+
+    expect(menu()!.classList.contains("align-right")).toBe(false);
+  });
+
+  it("keeps the menu left-aligned when it fits to the right", async () => {
+    setViewportWidth(380);
+    mountDropdown();
+    await tick();
+    mockRects({ left: 50, right: 118, width: 68 }, 90);
+
+    await openMenu();
+
+    expect(menu()!.classList.contains("align-right")).toBe(false);
+    expect(menu()!.style.maxWidth).toBe("90px");
+  });
+});

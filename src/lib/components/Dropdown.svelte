@@ -12,6 +12,7 @@
   import type { HTMLAttributes } from "svelte/elements";
   import Icon from "./icons/Icon.svelte";
   import { bindPopoverDismiss } from "#lib/utils/popoverDismiss.js";
+  import { fitDropdownMenu } from "#lib/utils/dropdownMenuFit.js";
 
   let {
     value,
@@ -33,7 +34,10 @@
   let open = $state(false);
   let rootEl = $state<HTMLDivElement | null>(null);
   let triggerEl = $state<HTMLButtonElement | null>(null);
+  let menuEl = $state<HTMLDivElement | null>(null);
   let optionEls = $state<HTMLButtonElement[]>([]);
+  let alignRight = $state(false);
+  let menuMaxWidth = $state<number | null>(null);
 
   const selected = $derived(options.find((option) => option.value === value));
 
@@ -113,6 +117,45 @@
       onEscape: () => closeAndFocusTrigger(),
     });
   });
+
+  const CLIPPING_OVERFLOW = ["auto", "scroll", "hidden", "clip"];
+
+  function findClipBounds(anchor: HTMLElement): { left: number; right: number } {
+    let node = anchor.parentElement;
+    while (node) {
+      const style = getComputedStyle(node);
+      if (CLIPPING_OVERFLOW.includes(style.overflowX) || CLIPPING_OVERFLOW.includes(style.overflowY)) {
+        const rect = node.getBoundingClientRect();
+        return { left: rect.left, right: rect.right };
+      }
+      node = node.parentElement;
+    }
+    return { left: 0, right: window.innerWidth };
+  }
+
+  $effect(() => {
+    if (!open) {
+      alignRight = false;
+      menuMaxWidth = null;
+      return;
+    }
+    const root = rootEl;
+    const menu = menuEl;
+    if (!root || !menu) return;
+    const triggerRect = root.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    if (triggerRect.width === 0 || menuRect.width === 0) return;
+    const bounds = findClipBounds(root);
+    const fit = fitDropdownMenu({
+      triggerLeft: triggerRect.left,
+      triggerRight: triggerRect.right,
+      boundsLeft: bounds.left,
+      boundsRight: bounds.right,
+      desiredWidth: menuRect.width,
+    });
+    alignRight = fit.alignRight;
+    menuMaxWidth = fit.maxWidth;
+  });
 </script>
 
 <div {...rest} class="dropdown-root" class:compact bind:this={rootEl}>
@@ -140,7 +183,16 @@
     </span>
   </button>
   {#if open}
-    <div class="dropdown-menu" role="listbox" aria-label={ariaLabel} tabindex="-1" onkeydown={onMenuKeydown}>
+    <div
+      class="dropdown-menu"
+      class:align-right={alignRight}
+      style:max-width={menuMaxWidth !== null ? `${menuMaxWidth}px` : null}
+      role="listbox"
+      aria-label={ariaLabel}
+      tabindex="-1"
+      bind:this={menuEl}
+      onkeydown={onMenuKeydown}
+    >
       {#each options as option, index (option.value)}
         <button
           type="button"
@@ -236,7 +288,10 @@
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
-    right: 0;
+    right: auto;
+    width: max-content;
+    min-width: 100%;
+    max-width: calc(100vw - 16px);
     z-index: 50;
     display: flex;
     flex-direction: column;
@@ -248,6 +303,11 @@
     border: 1px solid var(--border-strong);
     border-radius: 4px;
     box-shadow: 0 4px 12px var(--shadow);
+  }
+
+  .dropdown-menu.align-right {
+    left: auto;
+    right: 0;
   }
 
   .dropdown-option {
