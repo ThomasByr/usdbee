@@ -130,6 +130,7 @@ pub fn report_from(
 
 // Prefs can be polluted by per-app Windows graphics preferences, so the labels
 // are derived from the enumerated hardware adapters first.
+#[cfg(any(target_os = "windows", test))]
 fn choose_adapter_names(
     adapters: &[String],
     high_pref: Option<String>,
