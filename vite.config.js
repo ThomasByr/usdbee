@@ -67,9 +67,6 @@ export default defineConfig(async () => ({
       },
     },
   },
-  optimizeDeps: {
-    exclude: ["@ffmpeg/ffmpeg", "@ffmpeg/util"],
-  },
 
   // Only src and mcp hold real tests.
   test: {
