@@ -2653,15 +2653,16 @@ fn texture_material_path(path: &str) -> String {
                 if byte.is_ascii_alphanumeric() {
                     encoded.push(char::from(byte));
                 } else {
-                    // Underscores are escaped too, so joining segments with
-                    // '_' cannot make two distinct prim paths collide.
+                    // Underscores are escaped too, and hex escapes are
+                    // `_XX` with hex digits, so a segment never contains
+                    // `__`: joining segments with `__` cannot collide.
                     encoded.push_str(&format!("_{:02X}", byte));
                 }
             }
             encoded
         })
         .collect::<Vec<_>>()
-        .join("_");
+        .join("__");
     if name.starts_with(|c: char| c.is_ascii_digit()) {
         name.insert(0, '_');
     }
@@ -6273,6 +6274,41 @@ pub fn request_list_stage_layers(
     response
         .recv()
         .map_err(|_| "stage service unavailable".to_string())?
+}
+
+#[cfg(test)]
+mod texture_material_path_tests {
+    use super::texture_material_path;
+
+    // Adversarial prim paths from the audit: encoding each segment must keep
+    // distinct paths on distinct Material names, including digit-leading ones.
+    #[test]
+    fn material_names_cannot_collide() {
+        let pairs = [
+            ("/A_", "/A/5F"),
+            ("/A", "/A_/5F"),
+            ("/A_/5F", "/A/5F_"),
+            ("/1A", "/1A_"),
+            ("/1A", "/1A/2"),
+        ];
+        for (left, right) in pairs {
+            let left_name = texture_material_path(left);
+            let right_name = texture_material_path(right);
+            assert_ne!(left_name, right_name, "{left} and {right} collided");
+        }
+
+        assert_eq!(texture_material_path("/1A"), "/Looks/_1A_Mat");
+        let names: Vec<String> = [
+            "/A_", "/A/5F", "/A", "/A_/5F", "/A/5F_", "/1A", "/1A_", "/1A/2",
+        ]
+        .iter()
+        .map(|path| texture_material_path(path))
+        .collect();
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "names: {names:?}");
+    }
 }
 
 #[cfg(test)]

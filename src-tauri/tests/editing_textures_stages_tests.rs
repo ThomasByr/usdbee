@@ -45,7 +45,7 @@ fn set_prim_texture_binds_a_preview_surface_network() {
     // must be complete enough for the viewport material flow.
     let material = material_via_owner(&state, "/World/Ball");
     assert_eq!(
-        material.name, "World_Ball_Mat",
+        material.name, "World__Ball_Mat",
         "the full prim path names the bound material"
     );
     let surface = material
@@ -70,7 +70,7 @@ fn set_prim_texture_binds_a_preview_surface_network() {
     let tree = request_stage_tree(&state.sender()).expect("tree should serialize");
     let looks = child_node(&tree, "/Looks");
     assert_eq!(looks.type_name, "Scope");
-    let mat = child_node(&looks.children, "/Looks/World_Ball_Mat");
+    let mat = child_node(&looks.children, "/Looks/World__Ball_Mat");
     assert_eq!(mat.type_name, "Material");
     assert_eq!(
         mat.children.len(),
@@ -111,7 +111,7 @@ fn set_prim_texture_clear_removes_the_binding_but_keeps_the_material() {
     let tree = request_stage_tree(&state.sender()).expect("tree should serialize");
     let looks = child_node(&tree, "/Looks");
     assert_eq!(
-        child_node(&looks.children, "/Looks/World_Ball_Mat").type_name,
+        child_node(&looks.children, "/Looks/World__Ball_Mat").type_name,
         "Material"
     );
 
