@@ -38,6 +38,41 @@ fn missing_up_axis_defaults_to_y() {
 }
 
 #[test]
+fn failed_open_session_file_is_deleted() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let bad = dir.path().join("bad.usda");
+    fs::write(&bad, "not a USD stage").expect("bad stage should be written");
+
+    let sessions = usdbee_lib::get_usdbee_cache_dir().join("sessions");
+    let pid_tag = format!("session-{}-", std::process::id());
+    let list = || -> Vec<String> {
+        fs::read_dir(&sessions)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with(&pid_tag))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let before = list();
+    let error = open_stage(&bad).expect_err("garbage stage must fail to open");
+    assert!(
+        error.contains("Failed to open USD stage"),
+        "unexpected error: {error}"
+    );
+    let leaked: Vec<_> = list()
+        .into_iter()
+        .filter(|name| !before.contains(name))
+        .collect();
+    assert!(
+        leaked.is_empty(),
+        "failed open left session files behind: {leaked:?}"
+    );
+}
+
+#[test]
 fn kitchen_set_asset_reports_z_up_axis() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../assets/Kitchen_set/Kitchen_set_instanced.usd");

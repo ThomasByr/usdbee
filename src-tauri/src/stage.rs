@@ -1912,17 +1912,32 @@ pub fn open_stage(path: &Path) -> Result<(Stage, StageInfo), String> {
     // The stage must open WITH a session layer (the default edit target);
     // when creation fails the stage still opens read-only and mutations
     // return a readable error instead of silently authoring into the root.
-    if let Ok(session) = session_layer_file() {
-        if let Some(session) = session.to_str() {
-            builder = builder.session_layer(session);
-        }
+    let session = session_layer_file().ok();
+    if let Some(path) = session.as_deref().and_then(Path::to_str) {
+        builder = builder.session_layer(path);
     }
-    let stage = builder
-        .open(path_str)
-        .map_err(|e| format!("Failed to open USD stage '{}': {}", path.display(), e))?;
-    stage
-        .traverse(PrimPredicate::ALL, |_| {})
-        .map_err(|e| format!("Failed to compose USD stage '{}': {}", path.display(), e))?;
+    let discard_session = |message: String| {
+        if let Some(path) = &session {
+            if let Err(e) = fs::remove_file(path) {
+                log::warn!("could not delete session layer {}: {}", path.display(), e);
+            }
+        }
+        message
+    };
+    let stage = builder.open(path_str).map_err(|e| {
+        discard_session(format!(
+            "Failed to open USD stage '{}': {}",
+            path.display(),
+            e
+        ))
+    })?;
+    stage.traverse(PrimPredicate::ALL, |_| {}).map_err(|e| {
+        discard_session(format!(
+            "Failed to compose USD stage '{}': {}",
+            path.display(),
+            e
+        ))
+    })?;
     if let Some(target) = stage.edit_target_session() {
         if let Err(e) = stage.set_edit_target(target) {
             log::warn!(
