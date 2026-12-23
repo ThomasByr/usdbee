@@ -22,6 +22,7 @@ pub mod stage;
 pub mod tessellation;
 mod updater_prefs;
 pub mod values;
+pub mod video_encode;
 pub mod webkit_compat;
 mod window_state;
 
