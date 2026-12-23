@@ -148,6 +148,11 @@ pub fn run() {
     let webkit_report = webkit_compat::init();
     // Must run before Tauri creates the webview: WebView2 reads the arguments at spawn.
     let gpu_report = gpu_prefs::init();
+    const CACHE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+    let evicted = fetcher::evict_cache_older_than(std::time::SystemTime::now() - CACHE_MAX_AGE);
+    if evicted > 0 {
+        log::info!("Evicted {} stale cache files", evicted);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if cli::wants_help(&args) {
         println!("{}", cli::USAGE);

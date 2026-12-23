@@ -3,7 +3,7 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
@@ -13,6 +13,46 @@ pub fn get_usdbee_cache_dir() -> PathBuf {
     dir.push("usdbee");
     dir.push("cache");
     dir
+}
+
+pub(crate) fn evict_dir_older_than(dir: &Path, cutoff: SystemTime) -> usize {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(e) => {
+            log::warn!("Failed to read cache dir {}: {}", dir.display(), e);
+            return 0;
+        }
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(e) => {
+                log::warn!("Failed to inspect cache entry {}: {}", path.display(), e);
+                continue;
+            }
+        };
+        if meta.is_dir() {
+            removed += evict_dir_older_than(&path, cutoff);
+        } else if meta.modified().is_ok_and(|mtime| mtime < cutoff) {
+            match fs::remove_file(&path) {
+                Ok(()) => removed += 1,
+                Err(e) => log::warn!("Failed to remove cache file {}: {}", path.display(), e),
+            }
+        }
+    }
+    removed
+}
+
+pub fn evict_cache_older_than(cutoff: SystemTime) -> usize {
+    let cache_dir = get_usdbee_cache_dir();
+    let mut removed = evict_dir_older_than(&cache_dir, cutoff);
+    for sub in ["sessions", "extracted", "usdz-export"] {
+        removed += evict_dir_older_than(&cache_dir.join(sub), cutoff);
+    }
+    removed
 }
 
 /// The hashed cache file a URL maps to. `pub(crate)` so tests can evict
@@ -100,6 +140,7 @@ pub(crate) fn cache_stream(reader: impl Read, final_path: &Path) -> Result<PathB
 mod tests {
     use super::*;
     use std::io::{Cursor, Read};
+    use std::time::SystemTime;
 
     #[test]
     fn oversized_stream_aborts_and_leaves_no_cache_file() {
@@ -127,6 +168,51 @@ mod tests {
         assert_eq!(result, final_path);
         assert!(final_path.exists());
         assert!(!dir.path().join("ok.bin.part").exists());
+    }
+
+    #[test]
+    fn evict_dir_removes_files_older_than_now() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.bin"), b"a").unwrap();
+        let nested = dir.path().join("sessions");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("b.bin"), b"b").unwrap();
+
+        let removed = evict_dir_older_than(dir.path(), SystemTime::now());
+
+        assert_eq!(removed, 2);
+        assert!(!dir.path().join("a.bin").exists());
+        assert!(!nested.join("b.bin").exists());
+    }
+
+    #[test]
+    fn evict_dir_keeps_files_newer_than_cutoff() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("fresh.bin"), b"fresh").unwrap();
+
+        let cutoff = SystemTime::now() - Duration::from_secs(60 * 24 * 60 * 60);
+        let removed = evict_dir_older_than(dir.path(), cutoff);
+
+        assert_eq!(removed, 0);
+        assert!(dir.path().join("fresh.bin").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn evict_dir_skips_read_only_subdir_without_failing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::write(locked.join("stale.bin"), b"x").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let removed = evict_dir_older_than(dir.path(), SystemTime::now());
+
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(removed, 0);
+        assert!(locked.join("stale.bin").exists());
     }
 
     #[test]
