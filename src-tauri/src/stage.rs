@@ -1435,10 +1435,12 @@ fn spawn_stage_owner_for(
                         let response = match current_stage {
                             Some(ref stage) => catch_unwind(AssertUnwindSafe(|| {
                                 let requests = canonical_layer_requests(stage, requests);
-                                save_requested_layers(stage, stage_is_usdz, &requests)?;
-                                for request in &requests {
-                                    dirty_ledger.record_saved(&request.identifier);
-                                }
+                                save_requested_layers(
+                                    stage,
+                                    stage_is_usdz,
+                                    &requests,
+                                    &mut |identifier| dirty_ledger.record_saved(identifier),
+                                )?;
                                 Ok(())
                             }))
                             .unwrap_or_else(panic_reply),
@@ -3001,17 +3003,50 @@ fn file_identity(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// Export `layer` to a sibling temp file, then rename it onto `dest` so an
+/// existing destination either stays untouched or is replaced whole.
+fn export_via_temp(layer: &sdf::Layer, dest: &str) -> Result<(), String> {
+    let path = Path::new(dest);
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("layer");
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default();
+    // The extension stays last so Layer::export picks the same writer.
+    let temp = path
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .join(format!(".{}.tmp.{}", stem, extension));
+    let temp_text = temp.to_string_lossy();
+    if let Err(error) = layer.export(&temp_text) {
+        let _ = fs::remove_file(&temp);
+        return Err(error.to_string());
+    }
+    if let Err(error) = fs::rename(&temp, dest) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!(
+            "failed to move '{}' into place: {}",
+            temp_text, error
+        ));
+    }
+    Ok(())
+}
+
 /// Write the requested layers to disk via `Layer::export` — a copy: the
 /// layer's identifier is unchanged, so composition and caches are
 /// untouched. Rules: usdz-opened stages refuse entirely; extensions are
 /// whitelisted; session layers only ever save to a NEW `.usda` path, never
 /// over any file the stage composes from. Every request is validated
-/// before any file is written (all-or-nothing). The caller (the owner arm)
-/// marks the saved layers clean.
+/// before any file is written (all-or-nothing). `on_saved` fires for each
+/// layer whose file landed, so a later failure keeps earlier saves clean.
 fn save_requested_layers(
     stage: &Stage,
     is_usdz_stage: bool,
     requests: &[LayerSaveRequest],
+    on_saved: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
     if is_usdz_stage {
         return Err(
@@ -3089,12 +3124,15 @@ fn save_requested_layers(
         validated.push((layer, request));
     }
     for (layer, request) in validated {
-        layer.export(&request.path).map_err(|e| {
+        let fail = |e: String| {
             format!(
                 "failed to save {} to '{}': {}",
                 request.identifier, request.path, e
             )
-        })?;
+        };
+        let borrowed = layer.try_borrow().map_err(|e| fail(e.to_string()))?;
+        export_via_temp(&borrowed, &request.path).map_err(&fail)?;
+        on_saved(&request.identifier);
     }
     Ok(())
 }

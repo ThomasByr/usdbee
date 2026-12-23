@@ -1,7 +1,8 @@
 mod common;
 
 use usdbee_lib::stage::{
-    request_list_dirty_layers, request_save_layers, request_set_edit_target, LayerSaveRequest,
+    request_export_layer_text, request_list_dirty_layers, request_save_layers,
+    request_set_edit_target, LayerSaveRequest,
 };
 
 use common::{
@@ -604,6 +605,136 @@ fn save_layers_is_all_or_nothing_when_a_later_request_is_invalid() {
     assert!(first.exists() && second.exists(), "both files are written");
     let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers list");
     assert!(dirty.is_empty(), "both layers are clean: {:?}", dirty);
+}
+
+#[test]
+fn save_layers_reports_partial_failure_and_marks_landed_layers_clean() {
+    let (state, _events) = owner_with_events();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path().join("basic.usda");
+    std::fs::copy(fixture("basic.usda"), &root).expect("copy root fixture");
+    let info = open_path_via_owner(&state, &root);
+
+    request_set_value(
+        &state,
+        "/World/Ball",
+        "radius",
+        payload("float", serde_json::json!(1.5)),
+        None,
+    )
+    .expect("session edit should succeed");
+    let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers");
+    let session = dirty
+        .iter()
+        .find(|layer| layer.is_session)
+        .expect("session layer")
+        .identifier
+        .clone();
+    request_set_edit_target(&state.sender(), Some(&info.root_layer)).expect("switch to root");
+    request_set_value(
+        &state,
+        "/World/Ball",
+        "radius",
+        payload("float", serde_json::json!(2.5)),
+        None,
+    )
+    .expect("root edit should succeed");
+    let expected_root = request_export_layer_text(&state.sender(), &info.root_layer)
+        .expect("root layer text exports");
+
+    // The session's destination exists as an empty directory, so validation
+    // passes but the export cannot replace it.
+    let blocker = dir.path().join("blocker.usda");
+    std::fs::create_dir(&blocker).expect("blocker directory");
+
+    let error = request_save_layers(
+        &state.sender(),
+        &[
+            LayerSaveRequest {
+                identifier: info.root_layer.clone(),
+                path: info.root_layer.clone(),
+            },
+            LayerSaveRequest {
+                identifier: session.clone(),
+                path: blocker.to_string_lossy().to_string(),
+            },
+        ],
+    )
+    .expect_err("saving over a directory must fail");
+    assert!(error.contains("blocker.usda"), "got: {error}");
+    assert!(error.contains(&session), "got: {error}");
+
+    let root_text = std::fs::read_to_string(&info.root_layer).expect("root file reads");
+    assert_eq!(
+        root_text, expected_root,
+        "the root file on disk matches the layer content"
+    );
+    let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers");
+    assert!(
+        !dirty
+            .iter()
+            .any(|layer| layer.identifier == info.root_layer),
+        "the landed root layer is clean: {:?}",
+        dirty
+    );
+    assert!(
+        dirty.iter().any(|layer| layer.identifier == session),
+        "the failed session layer stays dirty: {:?}",
+        dirty
+    );
+}
+
+#[test]
+fn save_layers_marks_all_layers_clean_on_full_success() {
+    let (state, _events) = owner_with_events();
+    let info = open_path_via_owner(&state, &fixture("basic.usda"));
+
+    request_set_value(
+        &state,
+        "/World/Ball",
+        "radius",
+        payload("float", serde_json::json!(1.5)),
+        None,
+    )
+    .expect("session edit should succeed");
+    request_set_edit_target(&state.sender(), Some(&info.root_layer)).expect("switch to root");
+    request_set_value(
+        &state,
+        "/World/Ball",
+        "radius",
+        payload("float", serde_json::json!(2.5)),
+        None,
+    )
+    .expect("root edit should succeed");
+    let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers");
+    let session = dirty
+        .iter()
+        .find(|layer| layer.is_session)
+        .expect("session layer")
+        .identifier
+        .clone();
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    request_save_layers(
+        &state.sender(),
+        &[
+            LayerSaveRequest {
+                identifier: info.root_layer.clone(),
+                path: dir.path().join("root.usda").to_string_lossy().to_string(),
+            },
+            LayerSaveRequest {
+                identifier: session,
+                path: dir
+                    .path()
+                    .join("session.usda")
+                    .to_string_lossy()
+                    .to_string(),
+            },
+        ],
+    )
+    .expect("a valid batch saves every layer");
+    let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers");
+    assert!(dirty.is_empty(), "all layers are clean: {:?}", dirty);
 }
 
 /// Spike (openusd 0.9 upgrade, spec item 8): what the crate's own
