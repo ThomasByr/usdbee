@@ -39,6 +39,8 @@
 
   let format = $state<"jpg" | "png" | "mp4">("png");
   let quality = $state(0.9);
+  let mp4Quality = $state(0.5);
+  let loop = $state(false);
   let resolution = $state("1920x1080");
   let bgTransparent = $state(true);
   let previewUrl = $state<string | null>(null);
@@ -157,11 +159,12 @@
 
     const data = {
       format,
-      quality: format === "jpg" ? quality : undefined,
+      quality: format === "jpg" ? quality : format === "mp4" ? mp4Quality : undefined,
       resolution: { width: res.width, height: res.height },
       bgTransparent: format === "png" && bgTransparent,
       timestamp: (format === "jpg" || format === "png") && hasAnimation ? exportTime : undefined,
       mp4Crop: format === "mp4" && crop ? { start: exportStartTime, end: exportEndTime } : undefined,
+      loop: format === "mp4" ? loop : undefined,
     };
     onExport(data);
   }
@@ -172,6 +175,7 @@
     bgTransparent: boolean;
     timestamp: number | undefined;
     mp4Crop: { start: number; end: number } | undefined;
+    loop: boolean | undefined;
   };
 </script>
 
@@ -266,6 +270,28 @@
           {/if}
         {:else if format === "mp4"}
           <div class="setting-group">
+            <div class="setting-group">
+              <label class="range-label" for="mp4_quality_slider">
+                <span>Quality</span>
+                <span>{mp4Quality.toFixed(1)}</span>
+              </label>
+              <input
+                id="mp4_quality_slider"
+                type="range"
+                min="0.1"
+                max="1"
+                step="0.1"
+                bind:value={mp4Quality}
+                class="export-slider"
+              />
+            </div>
+            <label
+              class="checkbox-label"
+              title="Adds loop metadata that supported players use for auto-replay"
+            >
+              <input type="checkbox" bind:checked={loop} />
+              Auto-Replay Playback Metadata
+            </label>
             {#if hasAnimation}
               <label class="checkbox-label">
                 <input type="checkbox" bind:checked={crop} />

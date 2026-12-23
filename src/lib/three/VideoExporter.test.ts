@@ -12,6 +12,7 @@ const tauri = vi.hoisted(() => ({
   savePath: "/tmp/out.mp4",
   failOn: null as string | null,
   nextSession: 1,
+  onInvoke: null as ((cmd: string) => void) | null,
 }));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
@@ -20,6 +21,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (cmd: string, args?: unknown, options?: unknown) => {
     tauri.calls.push({ cmd, args, options });
+    tauri.onInvoke?.(cmd);
     if (tauri.failOn === cmd) throw new Error(`${cmd} failed`);
     if (cmd === "video_encode_start") return tauri.nextSession++;
     if (cmd === "video_encode_finish") return 1;
@@ -27,11 +29,13 @@ vi.mock("@tauri-apps/api/core", () => ({
   }),
 }));
 
+import { save } from "@tauri-apps/plugin-dialog";
 import { runExport, type ExportContext } from "./VideoExporter";
 
 // happy-dom has no 2D context and no asynchronous JPEG encode: stand in for the
 // copy (which is the canvas read) and hand back a tiny blob.
 let captureLog: string[] = [];
+const stillBlobReads: Array<{ type?: string; quality?: number }> = [];
 Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
   configurable: true,
   value: () => ({ drawImage: () => captureLog.push("read") }),
@@ -53,6 +57,11 @@ function makeContext(log: string[]): ExportContext {
       toDataURL: () => {
         log.push("read");
         return "data:image/png;base64,AA==";
+      },
+      toBlob: (callback: BlobCallback, type?: string, quality?: number) => {
+        log.push("read");
+        stillBlobReads.push({ type, quality });
+        callback(new Blob([new Uint8Array([1, 2, 3])]));
       },
     },
     shadowMap: { autoUpdate: false, needsUpdate: false },
@@ -98,6 +107,10 @@ beforeEach(() => {
   tauri.savePath = "/tmp/out.mp4";
   tauri.failOn = null;
   tauri.nextSession = 1;
+  tauri.onInvoke = null;
+  captureLog = [];
+  stillBlobReads.length = 0;
+  vi.mocked(save).mockClear();
 });
 
 describe("runExport canvas reads", () => {
@@ -185,7 +198,7 @@ describe("runExport canvas reads", () => {
     context.onBeforeFrame = (t: number) => {
       treads.push(t);
     };
-    (context.renderer.domElement as unknown as { toDataURL: () => string }).toDataURL = () => {
+    (context.renderer.domElement as unknown as { toBlob: () => void }).toBlob = () => {
       throw new Error("capture failed");
     };
     const errors: string[] = [];
@@ -214,10 +227,45 @@ describe("still export raw ipc", () => {
 
     expect(tauri.calls.map((call) => call.cmd)).toEqual(["save_export_file"]);
     expect(tauri.calls[0].args).toBeInstanceOf(Uint8Array);
+    expect(Array.from(tauri.calls[0].args as Uint8Array)).toEqual([1, 2, 3]);
     expect(Array.isArray(tauri.calls[0].args)).toBe(false);
+    expect(stillBlobReads).toEqual([{ type: "image/png", quality: undefined }]);
     expect(tauri.calls[0].options).toEqual({
       headers: { "x-usdbee-path": encodeURIComponent("/tmp/café 漢字.png") },
     });
+  });
+
+  it("sends raw jpg bytes with the configured quality", async () => {
+    tauri.savePath = "/tmp/out.jpg";
+
+    await runExport(
+      makeContext([]),
+      { format: "jpg", quality: 0.8, resolution: { width: 2, height: 2 }, timestamp: 0 },
+      callbacks,
+    );
+
+    expect(stillBlobReads).toEqual([{ type: "image/jpeg", quality: 0.8 }]);
+    expect(Array.from(tauri.calls[0].args as Uint8Array)).toEqual([1, 2, 3]);
+  });
+
+  it("reports an error when the still blob is null", async () => {
+    const context = makeContext([]);
+    (context.renderer.domElement as unknown as { toBlob: (cb: BlobCallback) => void }).toBlob = (
+      callback: BlobCallback,
+    ) => callback(null);
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      context,
+      { format: "png", resolution: { width: 2, height: 2 }, timestamp: 0 },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("encoding failed");
+    expect(completed).not.toHaveBeenCalled();
+    expect(tauri.calls).toEqual([]);
   });
 });
 
@@ -246,7 +294,7 @@ describe("rust mp4 encoder", () => {
       "video_encode_finish",
     ]);
 
-    expect(tauri.calls[0].args).toEqual({ width: 32, height: 16, fps: 30 });
+    expect(tauri.calls[0].args).toEqual({ width: 32, height: 16, fps: 30, quality: 0.5 });
     for (const call of tauri.calls.slice(1, 3)) {
       expect(call.args).toBeInstanceOf(Uint8Array);
       expect(Array.isArray(call.args)).toBe(false);
@@ -256,6 +304,7 @@ describe("rust mp4 encoder", () => {
       headers: {
         "x-usdbee-session": "1",
         "x-usdbee-path": encodeURIComponent("/tmp/out.mp4"),
+        "x-usdbee-loop": "0",
       },
     });
     expect(stages.map(([stage]) => stage)).toEqual(
@@ -290,13 +339,31 @@ describe("rust mp4 encoder", () => {
     );
     spy.mockRestore();
 
-    expect(tauri.calls[0].args).toEqual({ width: 1920, height: 1072, fps: 30 });
+    expect(tauri.calls[0].args).toEqual({ width: 1920, height: 1072, fps: 30, quality: 0.5 });
     expect(setSize).toHaveBeenCalledWith(1920, 1072, false);
     expect(canvases.some((canvas) => canvas.width === 1920 && canvas.height === 1072)).toBe(true);
     expect(aspectDuringExport[0]).toBeCloseTo(1920 / 1072, 5);
   });
 
-  it("percent_encoded_path_round_trips", async () => {
+  it("sends configured mp4 quality and loop metadata", async () => {
+    await runExport(
+      makeContext([]),
+      {
+        format: "mp4",
+        quality: 0.8,
+        loop: true,
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: 0.04 },
+      },
+      callbacks,
+    );
+
+    expect(tauri.calls[0].args).toEqual({ width: 16, height: 16, fps: 30, quality: 0.8 });
+    const finish = tauri.calls.find((call) => call.cmd === "video_encode_finish")!;
+    expect((finish.options as { headers: Record<string, string> }).headers["x-usdbee-loop"]).toBe("1");
+  });
+
+  it("percent encoded path round-trips", async () => {
     tauri.savePath = "/tmp/café 漢.mp4";
 
     await runExport(
@@ -335,6 +402,53 @@ describe("rust mp4 encoder", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("video_encode_frame failed");
     expect(completed).not.toHaveBeenCalled();
+  });
+
+  it("does not start an encoder session when aborted during the save dialog", async () => {
+    const abort = new AbortController();
+    vi.mocked(save).mockImplementationOnce(async () => {
+      abort.abort();
+      return tauri.savePath;
+    });
+    const context = makeContext([]);
+    context.signal = abort.signal;
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      context,
+      { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.04 } },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(tauri.calls).toEqual([]);
+    expect(completed).not.toHaveBeenCalled();
+  });
+
+  it("reports a frame failure that races an abort", async () => {
+    const abort = new AbortController();
+    tauri.failOn = "video_encode_frame";
+    tauri.onInvoke = (cmd) => {
+      if (cmd === "video_encode_frame") abort.abort();
+    };
+    const context = makeContext([]);
+    context.signal = abort.signal;
+    const errors: string[] = [];
+
+    await runExport(
+      context,
+      { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.04 } },
+      { onProgress: () => {}, onComplete: () => {}, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("video_encode_frame failed");
+    expect(tauri.calls.map((call) => call.cmd)).toEqual([
+      "video_encode_start",
+      "video_encode_frame",
+      "video_encode_abort",
+    ]);
   });
 
   it("aborts the session and stops the frame loop when the modal closes", async () => {

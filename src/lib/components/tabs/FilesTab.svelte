@@ -25,7 +25,7 @@
         if (child.isMesh && child.material) {
           const mats = Array.isArray(child.material) ? child.material : [child.material];
           for (const mat of mats) {
-            if (mat.name && mat.name.toLowerCase().includes(searchName)) {
+            if (searchName !== "" && mat.name && mat.name.toLowerCase().includes(searchName)) {
               mat.color = threeColor;
               mat.needsUpdate = true;
             }

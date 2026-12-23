@@ -112,7 +112,7 @@ describe("ExportModal shared keyboard ownership", () => {
     });
   });
 
-  it("does not send a loop metadata option from the mp4 export request", async () => {
+  it("sends default mp4 quality and loop metadata from the export request", async () => {
     let detail: Record<string, unknown> | null = null;
     const renderer = {
       domElement: { toDataURL: () => "data:image/png;base64,AA==" },
@@ -146,12 +146,65 @@ describe("ExportModal shared keyboard ownership", () => {
     mp4!.click();
     await tick();
 
-    expect(document.body.textContent).not.toContain("Infinite Loop");
+    document.querySelector<HTMLButtonElement>(".export-btn.confirm")!.click();
+    await tick();
+    expect(detail).not.toBeNull();
+    expect(detail!.quality).toBe(0.5);
+    expect(detail!.loop).toBe(false);
+  });
+
+  it("sends the mp4 quality slider and auto-replay checkbox values", async () => {
+    let detail: Record<string, unknown> | null = null;
+    const renderer = {
+      domElement: { toDataURL: () => "data:image/png;base64,AA==" },
+      shadowMap: { autoUpdate: false, needsUpdate: false },
+      render: () => {},
+      getSize: (target: { set: (x: number, y: number) => void }) => target.set(100, 100),
+      setSize: () => {},
+      getClearAlpha: () => 1,
+      getClearColor: (target: unknown) => target,
+      setClearAlpha: () => {},
+      setClearColor: () => {},
+    };
+
+    instance = mount(ExportModal, {
+      target: document.body,
+      props: {
+        ...exportProps(() => {}),
+        renderer: renderer as never,
+        scene: new THREE.Scene(),
+        camera: new THREE.PerspectiveCamera(),
+        hasAnimation: true,
+        onExport: (request: Record<string, unknown>) => (detail = request),
+      },
+    });
+    await tick();
+
+    const mp4 = Array.from(document.querySelectorAll<HTMLButtonElement>(".format-btn")).find(
+      (button) => button.textContent?.trim() === "mp4",
+    );
+    mp4!.click();
+    await tick();
+
+    const slider = document.querySelector<HTMLInputElement>("#mp4_quality_slider");
+    expect(slider).not.toBeNull();
+    slider!.value = "0.8";
+    slider!.dispatchEvent(new Event("input", { bubbles: true }));
+
+    const loopLabel = Array.from(document.querySelectorAll<HTMLLabelElement>("label")).find((label) =>
+      label.textContent?.includes("Auto-Replay Playback Metadata"),
+    );
+    expect(loopLabel).not.toBeUndefined();
+    const checkbox = loopLabel!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
 
     document.querySelector<HTMLButtonElement>(".export-btn.confirm")!.click();
     await tick();
     expect(detail).not.toBeNull();
-    expect(detail!.loop).toBeUndefined();
+    expect(detail!.quality).toBe(0.8);
+    expect(detail!.loop).toBe(true);
   });
 
   it("uses a solid theme-aware preview badge", async () => {

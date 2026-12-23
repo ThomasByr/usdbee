@@ -3,6 +3,12 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 
+class ExportCancelled extends Error {}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new ExportCancelled("Export cancelled");
+}
+
 const ENCODE_FPS = 30;
 const ENCODE_DIMENSION_STEP = 16;
 const MIN_ENCODE_DIMENSION = 16;
@@ -52,6 +58,7 @@ export interface ExportConfig {
   bgTransparent?: boolean;
   timestamp?: number;
   mp4Crop?: { start: number; end: number };
+  loop?: boolean;
 }
 
 export interface ExportCallbacks {
@@ -123,15 +130,11 @@ export async function runExport(
       drawFrame();
 
       const mimeType = format === "jpg" ? "image/jpeg" : "image/png";
-      const dataUrl = renderer.domElement.toDataURL(mimeType, format === "jpg" ? quality : undefined);
-      const base64Data = dataUrl.split(",")[1];
-
-      const raw = window.atob(base64Data);
-      const rawLength = raw.length;
-      const array = new Uint8Array(new ArrayBuffer(rawLength));
-      for (let i = 0; i < rawLength; i++) {
-        array[i] = raw.charCodeAt(i);
-      }
+      const blob = await new Promise<Blob | null>((resolve) =>
+        renderer.domElement.toBlob(resolve, mimeType, format === "jpg" ? quality : undefined),
+      );
+      if (!blob) throw new Error("Image encoding failed");
+      const array = new Uint8Array(await blob.arrayBuffer());
 
       const path = await save({
         filters: [
@@ -141,6 +144,7 @@ export async function runExport(
           },
         ],
       });
+      throwIfAborted(signal);
 
       if (path) {
         await invoke("save_export_file", array, {
@@ -161,6 +165,7 @@ export async function runExport(
       if (!path) {
         onComplete();
       } else {
+        throwIfAborted(signal);
         onProgress("Preparing Video Engine...", 0);
 
         const startTime = config.mp4Crop ? config.mp4Crop.start : 0;
@@ -174,7 +179,12 @@ export async function runExport(
         let sessionId: number | null = null;
         let finished = false;
         try {
-          sessionId = await invoke<number>("video_encode_start", { width, height, fps });
+          sessionId = await invoke<number>("video_encode_start", {
+            width,
+            height,
+            fps,
+            quality: config.quality ?? 0.5,
+          });
           onProgress("Rendering Frames...", 0);
 
           const scratch = document.createElement("canvas");
@@ -182,16 +192,16 @@ export async function runExport(
           scratch.height = height;
 
           for (let i = 0; i < totalFrames; i++) {
-            if (signal?.aborted) throw new Error("Export cancelled");
+            throwIfAborted(signal);
             const t = startTime + (i * rate) / fps;
             if (onBeforeFrame) await onBeforeFrame(t);
-            if (signal?.aborted) throw new Error("Export cancelled");
+            throwIfAborted(signal);
             drawFrame();
 
             // The awaited blob encode turns the event loop, so the Svelte UI
             // still updates without an extra per-frame timeout.
             const array = await captureJpeg(renderer.domElement, scratch);
-            if (signal?.aborted) throw new Error("Export cancelled");
+            throwIfAborted(signal);
 
             await invoke("video_encode_frame", array, {
               headers: { "x-usdbee-session": String(sessionId) },
@@ -209,6 +219,7 @@ export async function runExport(
               headers: {
                 "x-usdbee-session": String(sessionId),
                 "x-usdbee-path": encodeURIComponent(path),
+                "x-usdbee-loop": config.loop ? "1" : "0",
               },
             },
           );
@@ -233,7 +244,7 @@ export async function runExport(
       }
     }
   } catch (e: any) {
-    if (!signal?.aborted) onError(e.toString());
+    if (!(e instanceof ExportCancelled)) onError(e.toString());
   } finally {
     // Restore
     renderer.setPixelRatio(oldPixelRatio);

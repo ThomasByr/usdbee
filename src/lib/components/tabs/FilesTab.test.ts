@@ -70,4 +70,33 @@ describe("FilesTab fallback color", () => {
     expect(mockedInvoke).not.toHaveBeenCalled();
     expect(loadOrchestrator.dependencies?.["textures/wood.png"].fallback_color).toBe("#ff0000");
   });
+
+  it("ignores a missing texture path with an empty stem", async () => {
+    loadOrchestrator.dependencies = {
+      "textures/.png": {
+        path: "textures/.png",
+        resolved: false,
+        size_bytes: null,
+        fallback_color: null,
+        error_msg: null,
+      },
+    };
+    const wood = materialMesh("wood_mat", "#112233");
+    const group = new THREE.Group();
+    group.add(wood.mesh);
+
+    instance = mount(FilesTab, {
+      target: document.body,
+      props: { viewer: { loadedGroup: group } as unknown as RendererKit },
+    });
+
+    const input = document.querySelector<HTMLInputElement>('.fallback-action input[type="color"]');
+    expect(input).not.toBeNull();
+    input!.value = "#ff0000";
+    input!.dispatchEvent(new Event("change", { bubbles: true }));
+    await flush();
+
+    expect(wood.material.color.getHexString()).toBe("112233");
+    expect(loadOrchestrator.dependencies?.["textures/.png"].fallback_color).toBe("#ff0000");
+  });
 });
