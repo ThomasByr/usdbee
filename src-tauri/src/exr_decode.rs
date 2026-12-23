@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 const ALPHA_ONE: u16 = 0x3C00;
+const MAX_EXR_PIXELS: usize = 64 * 1024 * 1024;
 // Old helper's f32 pixel counter stops advancing once it reaches 2^24.
 const F32_EXACT_INTEGER_LIMIT: usize = 1 << 24;
 
@@ -37,6 +38,7 @@ pub(crate) struct RgbaHalf {
 }
 
 fn decode_planar_strict(path: &Path) -> Result<Option<Planar>, String> {
+    precheck_exr_dimensions(path)?;
     let image = read_first_flat_layer_from_file(path)
         .map_err(|error| format!("failed to decode EXR {}: {error}", path.display()))?;
     let layer = image.layer_data;
@@ -360,6 +362,7 @@ fn decode_rgba_frame(path: &Path, max_size: u32) -> Result<Vec<u8>, String> {
 }
 
 fn decode_rgba16f(path: &Path) -> Result<RgbaHalf, String> {
+    precheck_exr_dimensions(path)?;
     let image = read_first_rgba_layer_from_file(
         path,
         |size, _channels| {
@@ -401,6 +404,31 @@ fn decode_rgba16f(path: &Path) -> Result<RgbaHalf, String> {
         ));
     }
     Ok(rgba)
+}
+
+fn capped_pixel_count(width: usize, height: usize) -> Result<usize, String> {
+    let pixels = validate_dimensions(width, height)?;
+    if pixels > MAX_EXR_PIXELS {
+        return Err(format!(
+            "EXR dimensions {width}x{height} exceed the {} Mi pixel cap",
+            MAX_EXR_PIXELS / (1024 * 1024)
+        ));
+    }
+    Ok(pixels)
+}
+
+fn precheck_exr_dimensions(path: &Path) -> Result<(), String> {
+    let meta = exr::meta::MetaData::read_from_file(path, false)
+        .map_err(|error| format!("failed to decode EXR {}: {error}", path.display()))?;
+    let header = meta.headers.first().ok_or_else(|| {
+        format!(
+            "failed to decode EXR {}: file contains no layers",
+            path.display()
+        )
+    })?;
+    capped_pixel_count(header.layer_size.width(), header.layer_size.height())
+        .map_err(|error| format!("failed to decode EXR {}: {error}", path.display()))?;
+    Ok(())
 }
 
 fn validate_dimensions(width: usize, height: usize) -> Result<usize, String> {
@@ -1028,6 +1056,49 @@ mod tests {
             samples[1],
             [half_bits(3.5), half_bits(1.5), half_bits(5.0), 0x3C00]
         );
+    }
+
+    #[test]
+    fn cap_rejects_oversized_dimensions() {
+        let error = capped_pixel_count(10_000, 10_000).unwrap_err();
+        assert!(error.contains("10000"), "unexpected error: {error}");
+        assert!(error.contains("64"), "unexpected error: {error}");
+        assert_eq!(capped_pixel_count(4, 2), Ok(8));
+    }
+
+    #[test]
+    fn precheck_gate_runs_before_allocation() {
+        let hostile = std::env::temp_dir().join(format!(
+            "usdbee_exr_decode_hostile_{}.exr",
+            std::process::id()
+        ));
+        let mut bytes = fs::read(fixture("tiny_4x2.exr")).expect("read fixture");
+        for prefix in [
+            b"dataWindow\x00box2i\x00\x10\x00\x00\x00".as_slice(),
+            b"displayWindow\x00box2i\x00\x10\x00\x00\x00".as_slice(),
+        ] {
+            let index = bytes
+                .windows(prefix.len())
+                .position(|window| window == prefix)
+                .expect("window attribute");
+            let payload = index + prefix.len();
+            bytes[payload + 8..payload + 12].copy_from_slice(&9999_i32.to_le_bytes());
+            bytes[payload + 12..payload + 16].copy_from_slice(&9999_i32.to_le_bytes());
+        }
+        fs::write(&hostile, &bytes).expect("write hostile fixture");
+        let meta = exr::meta::MetaData::read_from_file(&hostile, false).expect("meta read");
+        assert_eq!(meta.headers[0].layer_size.width(), 10_000);
+        assert_eq!(meta.headers[0].layer_size.height(), 10_000);
+
+        let planar = decode_planar_strict(&hostile).err().expect("cap error");
+        assert!(planar.contains("64"), "unexpected error: {planar}");
+        let rgba = decode_rgba16f(&hostile).unwrap_err();
+        assert!(rgba.contains("64"), "unexpected error: {rgba}");
+        let frame = decode_exr_frame(&hostile, 2048).unwrap_err();
+        assert!(frame.contains("64"), "unexpected error: {frame}");
+        let _ = fs::remove_file(&hostile);
+
+        decode_exr_frame(&fixture("tiny_4x2.exr"), 2048).expect("tiny fixture decodes");
     }
 
     #[test]
