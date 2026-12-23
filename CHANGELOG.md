@@ -8,7 +8,7 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 ## [Unreleased]
 
-- MP4 export uses a built-in encoder instead of downloading ffmpeg.wasm; the loop option for exported MP4 files is removed
+- MP4 export uses a built-in encoder instead of downloading ffmpeg.wasm, with a quality slider and auto-replay metadata option; PNG/JPG stills use raw `toBlob()` capture
 
 ## [1.4.0] - 2026-12-22
 
