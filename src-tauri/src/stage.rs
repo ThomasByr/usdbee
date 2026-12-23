@@ -1897,6 +1897,13 @@ fn session_layer_file() -> Result<PathBuf, String> {
 }
 
 pub fn open_stage(path: &Path) -> Result<(Stage, StageInfo), String> {
+    open_stage_with_session(path, || session_layer_file().ok())
+}
+
+fn open_stage_with_session(
+    path: &Path,
+    session_layer: impl FnOnce() -> Option<PathBuf>,
+) -> Result<(Stage, StageInfo), String> {
     let path_str = path
         .to_str()
         .ok_or_else(|| format!("USD stage path is not valid UTF-8: {}", path.display()))?;
@@ -1912,7 +1919,7 @@ pub fn open_stage(path: &Path) -> Result<(Stage, StageInfo), String> {
     // The stage must open WITH a session layer (the default edit target);
     // when creation fails the stage still opens read-only and mutations
     // return a readable error instead of silently authoring into the root.
-    let session = session_layer_file().ok();
+    let session = session_layer();
     if let Some(path) = session.as_deref().and_then(Path::to_str) {
         builder = builder.session_layer(path);
     }
@@ -6202,6 +6209,32 @@ pub fn request_list_stage_layers(
     response
         .recv()
         .map_err(|_| "stage service unavailable".to_string())?
+}
+
+#[cfg(test)]
+mod open_stage_session_tests {
+    use super::*;
+
+    #[test]
+    fn failed_open_session_file_is_deleted() {
+        let dir = tempfile::tempdir().expect("temp dir should be created");
+        let bad = dir.path().join("bad.usda");
+        fs::write(&bad, "not a USD stage").expect("bad stage should be written");
+        let session = dir.path().join("session.usda");
+        fs::write(&session, "#usda 1.0\n").expect("session layer should be written");
+
+        let error = open_stage_with_session(&bad, || Some(session.clone()))
+            .expect_err("garbage stage must fail to open");
+        assert!(
+            error.contains("Failed to open USD stage"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            !session.exists(),
+            "failed open left its session layer behind: {}",
+            session.display()
+        );
+    }
 }
 
 #[cfg(test)]
