@@ -126,6 +126,10 @@ pub(crate) fn sanitize_entry_name(entry: &str, out_dir: &Path) -> Option<std::pa
 
 const MAX_EXTRACTED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
+fn extraction_cap_message(cap: u64) -> String {
+    format!("Archive exceeds extraction cap of {} bytes", cap)
+}
+
 fn extract_archive<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     out_dir: &Path,
@@ -172,11 +176,14 @@ fn extract_into<R: std::io::Read + std::io::Seek>(
             fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
             continue;
         }
-        total_bytes = total_bytes
-            .checked_add(file.size())
-            .ok_or_else(|| format!("Archive exceeds extraction cap of {} bytes", cap))?;
+        total_bytes = total_bytes.checked_add(file.size()).ok_or_else(|| {
+            format!(
+                "{} (entry sizes overflow the 64-bit extraction limit)",
+                extraction_cap_message(cap)
+            )
+        })?;
         if total_bytes > cap {
-            return Err(format!("Archive exceeds extraction cap of {} bytes", cap));
+            return Err(extraction_cap_message(cap));
         }
         if let Some(parent) = outpath.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;

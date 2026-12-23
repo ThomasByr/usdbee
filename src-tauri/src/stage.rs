@@ -1921,7 +1921,7 @@ fn open_stage_with_session(
     // The stage must open WITH a session layer (the default edit target);
     // when creation fails the stage still opens read-only and mutations
     // return a readable error instead of silently authoring into the root.
-    let session = session_layer();
+    let session = session_layer().filter(|path| path.to_str().is_some());
     if let Some(path) = session.as_deref().and_then(Path::to_str) {
         builder = builder.session_layer(path);
     }
@@ -1940,13 +1940,14 @@ fn open_stage_with_session(
             e
         ))
     })?;
-    stage.traverse(PrimPredicate::ALL, |_| {}).map_err(|e| {
-        discard_session(format!(
+    if let Err(e) = stage.traverse(PrimPredicate::ALL, |_| {}) {
+        drop(stage);
+        return Err(discard_session(format!(
             "Failed to compose USD stage '{}': {}",
             path.display(),
             e
-        ))
-    })?;
+        )));
+    }
     if let Some(target) = stage.edit_target_session() {
         if let Err(e) = stage.set_edit_target(target) {
             log::warn!(
@@ -3004,23 +3005,37 @@ fn file_identity(path: &Path) -> Result<PathBuf, String> {
     }
 }
 
-/// Export `layer` to a sibling temp file, then rename it onto `dest` so an
-/// existing destination either stays untouched or is replaced whole.
-fn export_via_temp(layer: &sdf::Layer, dest: &str) -> Result<(), String> {
-    let path = Path::new(dest);
-    let stem = path
+/// Unique sibling temp path for an export: `.{stem}.tmp.{pid}.{seq}.{ext}`
+/// keeps the extension last so `Layer::export` picks the same writer.
+fn export_temp_path(dest: &Path) -> PathBuf {
+    static EXPORT_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let stem = dest
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("layer");
-    let extension = path
+    let extension = dest
         .extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or_default();
-    // The extension stays last so Layer::export picks the same writer.
-    let temp = path
-        .parent()
-        .unwrap_or_else(|| Path::new(""))
-        .join(format!(".{}.tmp.{}", stem, extension));
+    let sequence = EXPORT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = if extension.is_empty() {
+        format!(".{}.tmp.{}.{}", stem, std::process::id(), sequence)
+    } else {
+        format!(
+            ".{}.tmp.{}.{}.{}",
+            stem,
+            std::process::id(),
+            sequence,
+            extension
+        )
+    };
+    dest.parent().unwrap_or_else(|| Path::new("")).join(name)
+}
+
+/// Export `layer` to a unique sibling temp file, then rename it onto `dest`
+/// so an existing destination either stays untouched or is replaced whole.
+fn export_via_temp(layer: &sdf::Layer, dest: &str) -> Result<(), String> {
+    let temp = export_temp_path(Path::new(dest));
     let temp_text = temp.to_string_lossy();
     if let Err(error) = layer.export(&temp_text) {
         let _ = fs::remove_file(&temp);
@@ -6334,6 +6349,20 @@ mod open_stage_session_tests {
             "failed open left its session layer behind: {}",
             session.display()
         );
+    }
+
+    #[test]
+    fn export_temp_paths_are_unique() {
+        let dest = Path::new("/tmp/export/scene.usdc");
+        let first = export_temp_path(dest);
+        let second = export_temp_path(dest);
+
+        assert_ne!(first, second, "each export must use its own temp path");
+        assert_eq!(first.parent(), dest.parent());
+        let first_name = first.file_name().unwrap().to_str().unwrap();
+        assert!(first_name.starts_with(".scene.tmp."));
+        assert!(first_name.ends_with(".usdc"), "extension must stay last");
+        assert!(first_name.contains(&std::process::id().to_string()));
     }
 }
 

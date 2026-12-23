@@ -25,7 +25,14 @@ pub(crate) fn evict_dir_older_than(dir: &Path, cutoff: SystemTime) -> usize {
         }
     };
     let mut removed = 0;
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                log::warn!("Failed to read cache dir entry in {}: {}", dir.display(), e);
+                continue;
+            }
+        };
         let path = entry.path();
         let meta = match entry.metadata() {
             Ok(meta) => meta,
@@ -36,10 +43,19 @@ pub(crate) fn evict_dir_older_than(dir: &Path, cutoff: SystemTime) -> usize {
         };
         if meta.is_dir() {
             removed += evict_dir_older_than(&path, cutoff);
-        } else if meta.modified().is_ok_and(|mtime| mtime < cutoff) {
-            match fs::remove_file(&path) {
-                Ok(()) => removed += 1,
-                Err(e) => log::warn!("Failed to remove cache file {}: {}", path.display(), e),
+        } else {
+            let mtime = match meta.modified() {
+                Ok(mtime) => mtime,
+                Err(e) => {
+                    log::warn!("Failed to read cache entry mtime {}: {}", path.display(), e);
+                    continue;
+                }
+            };
+            if mtime < cutoff {
+                match fs::remove_file(&path) {
+                    Ok(()) => removed += 1,
+                    Err(e) => log::warn!("Failed to remove cache file {}: {}", path.display(), e),
+                }
             }
         }
     }
@@ -48,11 +64,7 @@ pub(crate) fn evict_dir_older_than(dir: &Path, cutoff: SystemTime) -> usize {
 
 pub fn evict_cache_older_than(cutoff: SystemTime) -> usize {
     let cache_dir = get_usdbee_cache_dir();
-    let mut removed = evict_dir_older_than(&cache_dir, cutoff);
-    for sub in ["sessions", "extracted", "usdz-export"] {
-        removed += evict_dir_older_than(&cache_dir.join(sub), cutoff);
-    }
-    removed
+    evict_dir_older_than(&cache_dir, cutoff)
 }
 
 /// The hashed cache file a URL maps to. `pub(crate)` so tests can evict

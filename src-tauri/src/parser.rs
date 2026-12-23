@@ -584,7 +584,8 @@ mod tests {
 
     #[test]
     fn remote_dependency_count_over_cap_is_rejected() {
-        let entries = (0..=MAX_REMOTE_DEPENDENCIES)
+        assert_eq!(MAX_REMOTE_DEPENDENCIES, 32);
+        let entries = (0..=32)
             .map(|i| {
                 let url = format!("http://127.0.0.1:1/dep{}.png", i);
                 DependencyEntry {
@@ -607,13 +608,9 @@ mod tests {
 
         let err = resolve_remote_dependencies(&mut deps, "")
             .expect_err("remote count above the cap must be refused before any fetch");
-        let count = (MAX_REMOTE_DEPENDENCIES + 1).to_string();
-        let cap = MAX_REMOTE_DEPENDENCIES.to_string();
         assert!(
-            err.contains(&count) && err.contains(&cap),
-            "error must list the count {} and the cap {}, got: {}",
-            count,
-            cap,
+            err.contains("33") && err.contains("32"),
+            "error must list the count 33 and the cap 32, got: {}",
             err
         );
     }
