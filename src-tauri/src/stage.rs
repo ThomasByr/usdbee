@@ -3035,6 +3035,32 @@ fn export_via_temp(layer: &sdf::Layer, dest: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The files the stage composes from, as `(layer identifier, normalized
+/// identity)` pairs, so a destination colliding with any of them can be
+/// refused before it is written.
+fn composed_file_identities(stage: &Stage) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut composed = Vec::new();
+    for identifier in stage.layer_identifiers() {
+        if let Some(path) = stage
+            .layer(&identifier)
+            .ok()
+            .flatten()
+            .and_then(|layer| layer.resolved_path().map(str::to_string))
+        {
+            let path = Path::new(&path);
+            let file = if path.exists() {
+                path.to_path_buf()
+            } else {
+                openusd::ar::split_package_relative_path_outer(&path.to_string_lossy())
+                    .map(|(package, _)| PathBuf::from(package))
+                    .unwrap_or_else(|| path.to_path_buf())
+            };
+            composed.push((identifier, file_identity(&file)?));
+        }
+    }
+    Ok(composed)
+}
+
 /// Write the requested layers to disk via `Layer::export` — a copy: the
 /// layer's identifier is unchanged, so composition and caches are
 /// untouched. Rules: usdz-opened stages refuse entirely; extensions are
@@ -3058,17 +3084,7 @@ fn save_requested_layers(
         return Err("no layers to save".to_string());
     }
     let session = session_identifier(stage);
-    let mut composed_files = Vec::new();
-    for identifier in stage.layer_identifiers() {
-        if let Some(path) = stage
-            .layer(&identifier)
-            .ok()
-            .flatten()
-            .and_then(|layer| layer.resolved_path().map(str::to_string))
-        {
-            composed_files.push((identifier, file_identity(Path::new(&path))?));
-        }
-    }
+    let composed_files = composed_file_identities(stage)?;
     // Validate every request before writing any file: a batch with one bad
     // request must leave every file and the dirty state untouched (the
     // caller clears dirty ids only on a fully successful save).
@@ -3170,13 +3186,23 @@ fn export_stage_as_usdz(
             path
         ));
     }
+    let destination = file_identity(Path::new(path))?;
     if let Some(source) = source_usdz {
-        if file_identity(source)? == file_identity(Path::new(path))? {
+        if file_identity(source)? == destination {
             return Err(format!(
                 "refusing to overwrite the original archive '{}'; choose a new .usdz path",
                 source.display()
             ));
         }
+    }
+    if let Some((colliding, _)) = composed_file_identities(stage)?
+        .into_iter()
+        .find(|(_, identity)| *identity == destination)
+    {
+        return Err(format!(
+            "refusing to save the stage over the composed file {}; choose a different destination",
+            colliding
+        ));
     }
 
     let original_root = stage.root_layer().identifier().to_string();

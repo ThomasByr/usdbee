@@ -460,3 +460,43 @@ fn save_stage_as_usdz_rejects_non_usdz_extensions() {
         "only the packed.usdz fixture exists — no partial writes"
     );
 }
+
+#[test]
+fn save_stage_as_usdz_rejects_composed_usdz_destination() {
+    let (state, _events) = owner_with_events();
+    let dir = tempfile::tempdir().expect("temp dir");
+
+    // A real zip-built usdz referenced by the stage sitting next to it.
+    let packaged = "#usda 1.0\n(\n    defaultPrim = \"Packed\"\n)\n\ndef \"Packed\"\n{\n    custom double depth = 7.5\n}\n";
+    let mut archive_bytes = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut archive_bytes);
+    let mut writer = openusd::usdz::ArchiveWriter::new(&mut cursor);
+    writer
+        .add_layer("packed.usda", packaged.as_bytes())
+        .expect("layer packages into the archive");
+    writer.finish().expect("archive finalizes");
+    let pack = dir.path().join("pack.usdz");
+    std::fs::write(&pack, &archive_bytes).expect("packed usdz writes");
+
+    let root = dir.path().join("root.usda");
+    std::fs::write(
+        &root,
+        "#usda 1.0\ndef \"R\" (references = @./pack.usdz[packed.usda]@)\n{\n}\n",
+    )
+    .expect("root layer writes");
+    let info = state.open(&root);
+    assert_eq!(info.composition_errors, Vec::<String>::new());
+
+    let before = std::fs::read(&pack).expect("packed usdz bytes");
+    let error = usdbee_lib::stage::request_save_stage_as_usdz(
+        &state.sender(),
+        pack.to_string_lossy().as_ref(),
+    )
+    .expect_err("save as usdz must refuse a destination the stage composes from");
+    assert!(error.contains("pack.usdz"), "got: {error}");
+    assert_eq!(
+        std::fs::read(&pack).expect("packed usdz re-read"),
+        before,
+        "the composed archive must stay untouched"
+    );
+}
