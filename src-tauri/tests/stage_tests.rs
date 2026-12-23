@@ -38,14 +38,8 @@ fn missing_up_axis_defaults_to_y() {
 }
 
 #[test]
-fn kitchen_set_asset_reports_z_up_axis() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../assets/Kitchen_set/Kitchen_set_instanced.usd");
-    if !path.exists() {
-        eprintln!("skipping kitchen_set_asset_reports_z_up_axis: asset not present");
-        return;
-    }
-    let (_stage, info) = open_stage(&path).expect("kitchen set should open");
+fn zup_fixture_reports_z_up_axis() {
+    let (_stage, info) = open_stage(&fixture("zup.usda")).expect("zup stage should open");
     assert_eq!(info.up_axis, "Z");
 }
 
