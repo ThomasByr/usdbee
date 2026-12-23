@@ -1,0 +1,148 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+)
+
+# A 16-level diamond: each shader feeds both inputs of the next shader, so an
+# unbounded walk visits S0..S15 about 2^16 times while staying under the depth
+# limit. Exists to pin the visit cap in embedded_from_material.
+def Xform "World"
+{
+    def Material "DeepMaterial"
+    {
+        token outputs:mtlx:surface.connect = </World/DeepMaterial/Surface.outputs:out>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            color3f inputs:base_color.connect = </World/DeepMaterial/S0.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S0"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S1.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S1.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S1"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S2.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S2.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S2"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S3.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S3.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S3"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S4.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S4.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S4"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S5.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S5.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S5"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S6.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S6.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S6"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S7.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S7.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S7"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S8.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S8.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S8"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S9.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S9.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S9"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S10.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S10.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S10"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S11.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S11.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S11"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S12.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S12.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S12"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S13.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S13.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S13"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S14.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S14.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S14"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:a.connect = </World/DeepMaterial/S15.outputs:out>
+            color3f inputs:b.connect = </World/DeepMaterial/S15.outputs:out>
+            token outputs:out
+        }
+
+        def Shader "S15"
+        {
+            uniform token info:id = "ND_mix_color3"
+            token outputs:out
+        }
+    }
+}

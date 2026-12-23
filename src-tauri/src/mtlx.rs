@@ -441,6 +441,7 @@ pub fn embedded_from_material(material: &Material) -> Result<Option<EmbeddedMtlx
 }
 
 const MAX_GRAPH_DEPTH: usize = 32;
+const MAX_GRAPH_VISITS: usize = 4096;
 
 struct GraphCollector {
     surface_type: String,
@@ -452,6 +453,7 @@ struct GraphCollector {
     authored_inputs: BTreeSet<String>,
     node_types: BTreeSet<String>,
     unresolved: Vec<String>,
+    visits: usize,
 }
 
 impl GraphCollector {
@@ -466,6 +468,7 @@ impl GraphCollector {
             authored_inputs: BTreeSet::new(),
             node_types: BTreeSet::from([surface_type.to_string()]),
             unresolved: Vec::new(),
+            visits: 0,
         }
     }
 
@@ -577,6 +580,10 @@ fn visit_shader(
     graph: &mut GraphCollector,
 ) -> Result<bool, String> {
     if depth > MAX_GRAPH_DEPTH {
+        return Ok(false);
+    }
+    graph.visits += 1;
+    if graph.visits > MAX_GRAPH_VISITS {
         return Ok(false);
     }
     let path = shader.path().as_str().to_string();
@@ -1116,6 +1123,15 @@ def Xform "World" (
             embedded.node_types,
             vec!["ND_mix_color3", "standard_surface"]
         );
+    }
+
+    #[test]
+    fn wide_diamond_walk_terminates() {
+        let (stage, _) = open_stage(&fixture("deep_chain.usda")).expect("stage opens");
+        let embedded = embedded_material(&stage, "/World/DeepMaterial");
+
+        assert_eq!(embedded.unresolved, vec!["base_color"]);
+        assert_eq!(embedded.authored_inputs, vec!["base_color"]);
     }
 
     #[test]
