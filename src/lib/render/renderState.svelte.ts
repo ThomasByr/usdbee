@@ -87,6 +87,9 @@ let queuedVerdict: ReturnType<typeof Promise.withResolvers<boolean>> | null = nu
 export function clearRenderCaches(): void {
   // Close/reset drops load-scoped replies and texture progress still in flight.
   sceneLoadId++;
+  // No closed stage's group may drive a pose fetch off the leftover paths.
+  currentGroup = null;
+  currentPaths = new Map();
   clearTextureCache();
   // Atlases are shared per tile set and are not disposed by material removal
   // (disposeScene only disposes top-level material textures), so they can

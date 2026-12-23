@@ -154,6 +154,13 @@ describe("without a stage", () => {
     await expect(dispatchCommand(viewer(), cmd, {})).rejects.toThrow("no stage loaded");
   });
 
+  it("rejects set_time with the stage message before writing the playhead", async () => {
+    stage.activeStageId = 0;
+    vi.mocked(renderState.setStageTime).mockClear();
+    await expect(dispatchCommand(viewer(), "set_time", { time: 5 })).rejects.toThrow("no stage loaded");
+    expect(renderState.setStageTime).not.toHaveBeenCalled();
+  });
+
   it("checks the viewport before the stage", async () => {
     stage.activeStageId = 0;
     await expect(dispatchCommand(null, "select_node", { path: "/World/Cube" })).rejects.toThrow(

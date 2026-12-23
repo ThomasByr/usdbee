@@ -91,6 +91,15 @@ describe("renderState", () => {
     });
   });
 
+  it("drops the staged group on cache clear so a later step performs no invoke", async () => {
+    await loadScene(() => []);
+    clearRenderCaches();
+
+    await renderState.setStageTime(5);
+
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
   it("caches the stage's authored time codes on load", async () => {
     mockedInvoke
       .mockResolvedValueOnce([]) // manifest

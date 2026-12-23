@@ -75,6 +75,7 @@ const NEEDS_STAGE = new Set([
   "open_variants",
   "list_variants",
   "set_variant",
+  "set_time",
 ]);
 
 export function numberArg(value: unknown): number | null {
