@@ -411,7 +411,6 @@
     />
     <label style="display:flex; align-items:center; gap:8px;">
       <input type="checkbox" bind:checked={udimMipmaps} onchange={saveGraphicsPreferences} /> UDIM Atlas Mipmaps
-      (Experimental)
     </label>
   </div>
 

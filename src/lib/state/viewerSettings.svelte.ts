@@ -27,7 +27,7 @@ export const viewerSettings = $state({
   clearcoatRoughnessScale: 1.0,
   roughnessScale: 1.0,
   metalnessScale: 1.0,
-  udimMipmaps: false,
+  udimMipmaps: true,
   shadowBiasScale: 1.0,
   maxExrSize: 2048 as 2048 | 4096,
 });

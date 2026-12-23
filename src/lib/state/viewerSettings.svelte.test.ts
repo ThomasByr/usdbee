@@ -19,7 +19,7 @@ beforeEach(() => {
   viewerSettings.clearcoatRoughnessScale = 1;
   viewerSettings.roughnessScale = 1;
   viewerSettings.metalnessScale = 1;
-  viewerSettings.udimMipmaps = false;
+  viewerSettings.udimMipmaps = true;
   viewerSettings.shadowBiasScale = 1;
   viewerSettings.toneExposure = 0.4;
   viewerSettings.shadowMapType = "PCF";
@@ -171,7 +171,7 @@ describe("graphics preferences", () => {
     expect(viewerSettings.clearcoatRoughnessScale).toBe(1);
     expect(viewerSettings.roughnessScale).toBe(1);
     expect(viewerSettings.metalnessScale).toBe(1);
-    expect(viewerSettings.udimMipmaps).toBe(false);
+    expect(viewerSettings.udimMipmaps).toBe(true);
     expect(viewerSettings.shadowBiasScale).toBe(1);
     expect(viewerSettings.toneExposure).toBe(0.4);
     viewerSettings.shadowsEnabled = true;
