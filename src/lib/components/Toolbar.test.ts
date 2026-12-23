@@ -244,6 +244,7 @@ describe("Toolbar camera tile", () => {
     expect(slider.min).toBe("10");
     expect(slider.max).toBe("120");
     expect(slider.value).toBe("75");
+    expect(dropdown!.querySelector(".fov-value")!.textContent).toBe("75°");
 
     slider.value = "90";
     slider.dispatchEvent(new Event("input", { bubbles: true }));
@@ -254,6 +255,14 @@ describe("Toolbar camera tile", () => {
 
     slider.dispatchEvent(new Event("change", { bubbles: true }));
     expect(localStorage.getItem("cameraFov")).toBe("90");
+
+    const reset = dropdown!.querySelector<HTMLButtonElement>(".slider-reset")!;
+    expect(reset).not.toBeNull();
+    reset.click();
+    await tick();
+    expect(viewer.fov).toBe(75);
+    expect(viewer.camera!.fov).toBe(75);
+    expect(localStorage.getItem("cameraFov")).toBe("75");
 
     fovButton.click();
     await tick();

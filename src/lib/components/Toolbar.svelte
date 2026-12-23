@@ -30,6 +30,25 @@
   let showFovSlider = $state<boolean>(false);
   let gizmoSegments = $state<HTMLDivElement | null>(null);
 
+  const DEFAULT_FOV = 75;
+
+  function applyFov(fov: number) {
+    viewer.fov = fov;
+    if (viewer.camera) {
+      viewer.camera.fov = fov;
+      viewer.camera.updateProjectionMatrix();
+    }
+  }
+
+  function saveFov() {
+    localStorage.setItem("cameraFov", viewer.fov.toString());
+  }
+
+  function resetFov() {
+    applyFov(DEFAULT_FOV);
+    saveFov();
+  }
+
   $effect(() => {
     if (disabled || stageState.variantInventory.length === 0) variantModalState.open = false;
   });
@@ -135,6 +154,7 @@
       </button>
       {#if showFovSlider}
         <div class="slider-dropdown">
+          <span class="fov-value">{Math.round(viewer.fov)}°</span>
           <input
             type="range"
             class="slider"
@@ -142,15 +162,19 @@
             min="10"
             max="120"
             step="1"
-            bind:value={viewer.fov}
-            oninput={() => {
-              if (viewer.camera) {
-                viewer.camera.fov = viewer.fov;
-                viewer.camera.updateProjectionMatrix();
-              }
-            }}
-            onchange={() => localStorage.setItem("cameraFov", viewer.fov.toString())}
+            value={viewer.fov}
+            oninput={(event) => applyFov(Number((event.currentTarget as HTMLInputElement).value))}
+            onchange={saveFov}
           />
+          <button
+            type="button"
+            class="slider-reset"
+            title="Reset Field of View"
+            aria-label="Reset Field of View"
+            onclick={resetFov}
+          >
+            <Icon name="reset" size={12} />
+          </button>
         </div>
       {/if}
     </div>
@@ -434,9 +458,38 @@
     box-shadow: 0 4px 12px var(--shadow);
     display: flex;
     align-items: center;
+    gap: 8px;
     z-index: 20;
-    width: 150px;
-    /* Ensures the slider has enough space to expand */
+    width: 200px;
+  }
+
+  .slider-dropdown .slider {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    margin-top: 0;
+  }
+
+  .fov-value {
+    min-width: 32px;
+    text-align: right;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-bright);
+  }
+
+  .slider-reset {
+    display: flex;
+    align-items: center;
+    background: none;
+    border: none;
+    padding: 2px;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+
+  .slider-reset:hover {
+    color: var(--text-bright);
   }
 
   .triangle-count {
