@@ -308,14 +308,16 @@
     box-sizing: border-box;
     width: auto;
     height: 22px;
-    padding: 0 7px;
+    padding: 0 6px 0 4px;
     gap: 5px;
-    font-size: 11px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     white-space: nowrap;
-    background: var(--tile-anchor-bg);
-    border: 1px solid var(--control-border);
-    border-radius: 5px;
-    color: var(--text-bright);
+    background: transparent;
+    border: none;
+    color: var(--text-mid);
     cursor: default;
     user-select: none;
     flex-shrink: 0;
@@ -361,7 +363,7 @@
     position: relative;
     display: grid;
     grid-template-columns: repeat(3, var(--gizmo-seg));
-    padding: 2px;
+    padding: 0;
     border-radius: 6px;
   }
 
@@ -392,8 +394,8 @@
 
   .gizmo-thumb {
     position: absolute;
-    top: 2px;
-    left: 2px;
+    top: 0;
+    left: 0;
     width: var(--gizmo-seg);
     height: 24px;
     border-radius: 4px;
