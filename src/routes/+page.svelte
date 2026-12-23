@@ -117,6 +117,7 @@
   let isExporting = $state<boolean>(false);
   let exportProgress = $state<number>(0);
   let exportStage = $state<string>("Exporting...");
+  let exportAbort: AbortController | null = null;
 
   // Keybindings State
 
@@ -149,6 +150,7 @@
   }
 
   async function closeExport() {
+    exportAbort?.abort();
     const view = exportView;
     // Clearing first makes a second call (export complete, then the modal's
     // own close) a no-op instead of a restore of a stale playhead.
@@ -168,6 +170,8 @@
     isExporting = true;
     exportProgress = 0;
     exportStage = "Exporting...";
+    const abort = new AbortController();
+    exportAbort = abort;
 
     try {
       await runExport(
@@ -182,6 +186,7 @@
           // through setStageTime.
           playbackRate: stageState.stageInfo?.time_codes_per_second ?? 24,
           onBeforeFrame: (t: number) => renderState.setStageTime(toAbsoluteTime(t, startTimeCode())),
+          signal: abort.signal,
         },
         detail,
         {
@@ -210,6 +215,7 @@
       );
     } finally {
       // Success, error and throw all leave through the same restore.
+      if (exportAbort === abort) exportAbort = null;
       isExporting = false;
       void closeExport();
     }
@@ -738,7 +744,7 @@
 
 {#if showExportModal}
   <ExportModal
-    onClose={() => !isExporting && void closeExport()}
+    onClose={() => void closeExport()}
     renderer={viewer.renderer}
     scene={viewer.scene}
     camera={viewer.camera}

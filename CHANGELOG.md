@@ -8,6 +8,8 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 ## [Unreleased]
 
+- MP4 export runs on the built-in encoder; the loop playback metadata option is removed
+
 ## [1.4.0] - 2026-12-22
 
 - MTLX translation layer [WIP]

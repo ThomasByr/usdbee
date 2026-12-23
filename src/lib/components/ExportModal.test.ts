@@ -112,6 +112,48 @@ describe("ExportModal shared keyboard ownership", () => {
     });
   });
 
+  it("does not send a loop metadata option from the mp4 export request", async () => {
+    let detail: Record<string, unknown> | null = null;
+    const renderer = {
+      domElement: { toDataURL: () => "data:image/png;base64,AA==" },
+      shadowMap: { autoUpdate: false, needsUpdate: false },
+      render: () => {},
+      getSize: (target: { set: (x: number, y: number) => void }) => target.set(100, 100),
+      setSize: () => {},
+      getClearAlpha: () => 1,
+      getClearColor: (target: unknown) => target,
+      setClearAlpha: () => {},
+      setClearColor: () => {},
+    };
+
+    instance = mount(ExportModal, {
+      target: document.body,
+      props: {
+        ...exportProps(() => {}),
+        renderer: renderer as never,
+        scene: new THREE.Scene(),
+        camera: new THREE.PerspectiveCamera(),
+        hasAnimation: true,
+        onExport: (request: Record<string, unknown>) => (detail = request),
+      },
+    });
+    await tick();
+
+    const mp4 = Array.from(document.querySelectorAll<HTMLButtonElement>(".format-btn")).find(
+      (button) => button.textContent?.trim() === "mp4",
+    );
+    expect(mp4).not.toBeUndefined();
+    mp4!.click();
+    await tick();
+
+    expect(document.body.textContent).not.toContain("Infinite Loop");
+
+    document.querySelector<HTMLButtonElement>(".export-btn.confirm")!.click();
+    await tick();
+    expect(detail).not.toBeNull();
+    expect(detail!.loop).toBeUndefined();
+  });
+
   it("uses a solid theme-aware preview badge", async () => {
     instance = mount(ExportModal, { target: document.body, props: exportProps(() => {}) });
     await tick();

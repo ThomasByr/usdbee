@@ -1,9 +1,18 @@
 import * as THREE from "three";
-import { FFmpeg } from "@ffmpeg/ffmpeg";
-import { toBlobURL } from "@ffmpeg/util";
 import { save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
+
+const ENCODE_FPS = 30;
+const ENCODE_DIMENSION_STEP = 16;
+const MIN_ENCODE_DIMENSION = 16;
+
+// The rust encoder takes 16-pixel multiples (openh264 macroblocks) and rejects
+// anything else; 1080 rounds down to 1072. Render, capture and encode all use
+// the same rounded size so every frame matches the session dimensions.
+function encodeDimension(value: number): number {
+  return Math.max(MIN_ENCODE_DIMENSION, Math.floor(value / ENCODE_DIMENSION_STEP) * ENCODE_DIMENSION_STEP);
+}
 
 // Video frames: the drawing buffer is not preserved, so the copy must land in
 // the render's task. A 2D canvas owns the copy, so the JPEG encode can be
@@ -31,6 +40,9 @@ export interface ExportContext {
   // each rendered frame; the viewport's setStageTime re-fetches animated
   // geometry. Absent = static export.
   onBeforeFrame?: (t: number) => void | Promise<void>;
+  // Aborts an in-flight export (modal closed); the video branch aborts the
+  // rust session and stops before the next frame.
+  signal?: AbortSignal;
 }
 
 export interface ExportConfig {
@@ -38,7 +50,6 @@ export interface ExportConfig {
   quality?: number;
   resolution: { width: number; height: number };
   bgTransparent?: boolean;
-  loop?: boolean;
   timestamp?: number;
   mp4Crop?: { start: number; end: number };
 }
@@ -54,10 +65,21 @@ export async function runExport(
   config: ExportConfig,
   callbacks: ExportCallbacks,
 ): Promise<void> {
-  const { renderer, scene, camera, animationDuration, animationProgress, playbackRate, onBeforeFrame } =
-    context;
-  const { format, quality, resolution, bgTransparent, loop } = config;
+  const {
+    renderer,
+    scene,
+    camera,
+    animationDuration,
+    animationProgress,
+    playbackRate,
+    onBeforeFrame,
+    signal,
+  } = context;
+  const { format, quality, resolution, bgTransparent } = config;
   const { onProgress, onComplete, onError } = callbacks;
+
+  const width = format === "mp4" ? encodeDimension(resolution.width) : resolution.width;
+  const height = format === "mp4" ? encodeDimension(resolution.height) : resolution.height;
 
   // Save current state
   const oldSize = renderer.getSize(new THREE.Vector2());
@@ -75,8 +97,8 @@ export async function runExport(
   // One exported pixel is one canvas pixel: the device ratio would otherwise
   // render (and encode) dpr² times the requested pixel count.
   renderer.setPixelRatio(1);
-  renderer.setSize(resolution.width, resolution.height, false);
-  camera.aspect = resolution.width / resolution.height;
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
   camera.updateProjectionMatrix();
 
   if (format === "png" && bgTransparent) {
@@ -137,99 +159,82 @@ export async function runExport(
         ],
       });
 
-      if (path) {
+      if (!path) {
+        onComplete();
+      } else {
         onProgress("Preparing Video Engine...", 0);
 
         const startTime = config.mp4Crop ? config.mp4Crop.start : 0;
         const endTime = config.mp4Crop ? config.mp4Crop.end : animationDuration || 2;
-        const fps = 30;
+        const fps = ENCODE_FPS;
         // With a playhead driver the crop range is playhead units and the
         // rate converts frames to real-time seconds.
         const rate = onBeforeFrame && playbackRate ? playbackRate : 1;
         const totalFrames = Math.max(1, Math.ceil(((endTime - startTime) * fps) / rate));
 
-        const ffmpeg = new FFmpeg();
-        ffmpeg.on("progress", ({ progress }) => {
-          const pct = 50 + Math.floor(progress * 50);
-          onProgress("Encoding MP4...", pct);
-        });
-
-        const baseURL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
-        await ffmpeg.load({
-          coreURL: await toBlobURL(`${baseURL}/ffmpeg-core.js`, "text/javascript"),
-          wasmURL: await toBlobURL(`${baseURL}/ffmpeg-core.wasm`, "application/wasm"),
-        });
-
-        onProgress("Rendering Frames...", 0);
-
-        const scratch = document.createElement("canvas");
-        scratch.width = resolution.width;
-        scratch.height = resolution.height;
-
-        for (let i = 0; i < totalFrames; i++) {
-          const t = startTime + (i * rate) / fps;
-          if (onBeforeFrame) await onBeforeFrame(t);
-          drawFrame();
-
-          // The awaited blob encode turns the event loop, so the Svelte UI
-          // still updates without an extra per-frame timeout.
-          const array = await captureJpeg(renderer.domElement, scratch);
-
-          const frameName = `frame_${i.toString().padStart(5, "0")}.jpg`;
-          await ffmpeg.writeFile(frameName, array);
-
-          const pct = Math.floor((i / totalFrames) * 50);
-          onProgress("Rendering Frames...", pct);
-        }
-
-        onProgress("Encoding MP4...", 50);
-
-        const ffmpegArgs = [
-          "-framerate",
-          `${fps}`,
-          "-i",
-          "frame_%05d.jpg",
-          "-c:v",
-          "libx264",
-          "-preset",
-          "veryfast",
-          "-pix_fmt",
-          "yuv420p",
-        ];
-
-        if (loop) {
-          ffmpegArgs.push("-movflags", "faststart+frag_keyframe+empty_moov");
-          ffmpegArgs.push("-f", "mp4");
-          ffmpegArgs.push("-metadata", "loop=1");
-        }
-
-        ffmpegArgs.push("output.mp4");
-
-        await ffmpeg.exec(ffmpegArgs);
-
-        const mp4Data = await ffmpeg.readFile("output.mp4");
-        const array = new Uint8Array(mp4Data as Uint8Array);
-
-        onProgress("Saving File...", 100);
-
-        await invoke("save_file_bytes", {
-          path,
-          bytes: Array.from(array),
-        });
-
+        let sessionId: number | null = null;
+        let finished = false;
         try {
-          for (let i = 0; i < totalFrames; i++)
-            await ffmpeg.deleteFile(`frame_${i.toString().padStart(5, "0")}.jpg`);
-          await ffmpeg.deleteFile("output.mp4");
-        } catch (e) {}
+          sessionId = await invoke<number>("video_encode_start", { width, height, fps });
+          onProgress("Rendering Frames...", 0);
 
-        onComplete();
-      } else {
-        onComplete();
+          const scratch = document.createElement("canvas");
+          scratch.width = width;
+          scratch.height = height;
+
+          for (let i = 0; i < totalFrames; i++) {
+            if (signal?.aborted) throw new Error("Export cancelled");
+            const t = startTime + (i * rate) / fps;
+            if (onBeforeFrame) await onBeforeFrame(t);
+            if (signal?.aborted) throw new Error("Export cancelled");
+            drawFrame();
+
+            // The awaited blob encode turns the event loop, so the Svelte UI
+            // still updates without an extra per-frame timeout.
+            const array = await captureJpeg(renderer.domElement, scratch);
+            if (signal?.aborted) throw new Error("Export cancelled");
+
+            await invoke("video_encode_frame", array, {
+              headers: { "x-usdbee-session": String(sessionId) },
+            });
+
+            const pct = Math.floor((i / totalFrames) * 50);
+            onProgress("Rendering Frames...", pct);
+          }
+
+          onProgress("Encoding MP4...", 50);
+          await invoke(
+            "video_encode_finish",
+            {},
+            {
+              headers: {
+                "x-usdbee-session": String(sessionId),
+                "x-usdbee-path": encodeURIComponent(path),
+              },
+            },
+          );
+          finished = true;
+
+          onProgress("Saving File...", 100);
+          onComplete();
+        } catch (e) {
+          if (sessionId !== null && !finished) {
+            try {
+              await invoke(
+                "video_encode_abort",
+                {},
+                {
+                  headers: { "x-usdbee-session": String(sessionId) },
+                },
+              );
+            } catch {}
+          }
+          throw e;
+        }
       }
     }
   } catch (e: any) {
-    onError(e.toString());
+    if (!signal?.aborted) onError(e.toString());
   } finally {
     // Restore
     renderer.setPixelRatio(oldPixelRatio);

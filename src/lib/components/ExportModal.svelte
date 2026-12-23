@@ -49,7 +49,6 @@
   let exportStartTime = $state(0);
   let exportEndTime = $state(0);
   let previewTarget = $state<"start" | "end">("start");
-  let loop = $state(false);
 
   $effect(() => {
     if (animationDuration > 0 && exportEndTime === 0) {
@@ -163,7 +162,6 @@
       bgTransparent: format === "png" && bgTransparent,
       timestamp: (format === "jpg" || format === "png") && hasAnimation ? exportTime : undefined,
       mp4Crop: format === "mp4" && crop ? { start: exportStartTime, end: exportEndTime } : undefined,
-      loop: format === "mp4" ? loop : undefined,
     };
     onExport(data);
   }
@@ -174,7 +172,6 @@
     bgTransparent: boolean;
     timestamp: number | undefined;
     mp4Crop: { start: number; end: number } | undefined;
-    loop: boolean | undefined;
   };
 </script>
 
@@ -269,13 +266,6 @@
           {/if}
         {:else if format === "mp4"}
           <div class="setting-group">
-            <label
-              class="checkbox-label"
-              title="Appends MP4 metadata to tell video players to loop the video endlessly"
-            >
-              <input type="checkbox" bind:checked={loop} />
-              Infinite Loop Playback Metadata
-            </label>
             {#if hasAnimation}
               <label class="checkbox-label">
                 <input type="checkbox" bind:checked={crop} />

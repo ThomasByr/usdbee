@@ -107,6 +107,18 @@ export class RendererKit {
   public keysPressed = new Set<string>();
   public showExportModal = $state(false);
 
+  // The exporter owns the renderer size while the modal is open; a viewport
+  // resize would fight its capture dimensions.
+  private onResize = () => {
+    if (!this.canvas || this.showExportModal) return;
+    const width = this.canvas?.parentElement?.clientWidth || this.canvas?.clientWidth || 800;
+    const height = this.canvas?.parentElement?.clientHeight || this.canvas?.clientHeight || 600;
+
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+  };
+
   constructor() {
     this.timer = new THREE.Timer();
   }
@@ -204,15 +216,7 @@ export class RendererKit {
     this.dirLight.shadow.bias = SHADOW_BASE_BIAS * viewerSettings.shadowBiasScale;
     this.scene.add(this.dirLight);
 
-    this.resizeObserver = new ResizeObserver(() => {
-      if (!this.canvas) return;
-      const width = this.canvas?.parentElement?.clientWidth || this.canvas?.clientWidth || 800;
-      const height = this.canvas?.parentElement?.clientHeight || this.canvas?.clientHeight || 600;
-
-      this.renderer.setSize(width, height, false);
-      this.camera.aspect = width / height;
-      this.camera.updateProjectionMatrix();
-    });
+    this.resizeObserver = new ResizeObserver(this.onResize);
 
     if (this.canvas?.parentElement) {
       this.resizeObserver.observe(this.canvas?.parentElement);

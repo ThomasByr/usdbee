@@ -29,6 +29,7 @@ function makeKit(playing: boolean) {
       shadowDraws.push(shadowMap.needsUpdate);
       shadowMap.needsUpdate = false;
     }),
+    setSize: vi.fn(),
     shadowMap,
   } as unknown as THREE.WebGLRenderer;
   kit.controls = { update: vi.fn() } as unknown as RendererKit["controls"];
@@ -240,6 +241,26 @@ describe("drawing buffer", () => {
     // render right before each read instead.
     const src = readFileSync(fileURLToPath(new URL("./RendererKit.svelte.ts", import.meta.url)), "utf8");
     expect(src).not.toMatch(/preserveDrawingBuffer/);
+  });
+});
+
+describe("resize observer", () => {
+  it("ignores viewport resizes while the export modal is open", () => {
+    const { kit } = makeKit(true);
+    kit.camera = new THREE.PerspectiveCamera();
+    kit.canvas = {
+      parentElement: { clientWidth: 800, clientHeight: 600 },
+    } as unknown as HTMLCanvasElement;
+    const setSize = kit.renderer.setSize as unknown as ReturnType<typeof vi.fn>;
+    const resize = (kit as unknown as { onResize: () => void }).onResize;
+
+    kit.showExportModal = true;
+    resize();
+    expect(setSize).not.toHaveBeenCalled();
+
+    kit.showExportModal = false;
+    resize();
+    expect(setSize).toHaveBeenCalledWith(800, 600, false);
   });
 });
 
