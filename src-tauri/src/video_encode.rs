@@ -6,8 +6,9 @@ use std::sync::Mutex;
 use mp4::{
     AvcConfig, FourCC, MediaConfig, Mp4Config, Mp4Sample, Mp4Writer, TrackConfig, TrackType,
 };
-use openh264::encoder::Encoder;
+use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate};
 use openh264::formats::{RgbSliceU8, YUVBuffer};
+use openh264::OpenH264API;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::State;
 use zune_jpeg::zune_core::bytestream::ZCursor;
@@ -19,6 +20,10 @@ const MAX_FPS: u32 = 1000;
 const TICKS_PER_FRAME: u32 = 1000;
 const SESSION_HEADER: &str = "x-usdbee-session";
 const PATH_HEADER: &str = "x-usdbee-path";
+// 0.1 bits per pixel per frame is a typical H.264 capture bitrate.
+const PIXELS_PER_BIT: u64 = 10;
+// Keep tiny sessions above the rate controller's useful range.
+const MIN_BITRATE_BPS: u32 = 100_000;
 
 pub struct VideoEncodeState {
     sessions: Mutex<HashMap<u32, VideoEncoder>>,
@@ -163,7 +168,8 @@ pub struct VideoEncoder {
 impl VideoEncoder {
     pub fn new(params: &EncodeParams) -> Result<Self, String> {
         validate_params(params)?;
-        let encoder = Encoder::new().map_err(|e| format!("failed to create h264 encoder: {e}"))?;
+        let encoder = Encoder::with_api_config(OpenH264API::from_source(), encoder_config(params))
+            .map_err(|e| format!("failed to create h264 encoder: {e}"))?;
         Ok(Self {
             params: EncodeParams {
                 width: params.width,
@@ -341,6 +347,18 @@ fn split_annex_b(data: &[u8]) -> Vec<&[u8]> {
         })
         .filter(|nal| !nal.is_empty())
         .collect()
+}
+
+fn encoder_config(params: &EncodeParams) -> EncoderConfig {
+    let pixels_per_second = u64::from(params.width)
+        .saturating_mul(u64::from(params.height))
+        .saturating_mul(u64::from(params.fps));
+    let bitrate = (pixels_per_second / PIXELS_PER_BIT)
+        .clamp(u64::from(MIN_BITRATE_BPS), u64::from(u32::MAX)) as u32;
+    EncoderConfig::new()
+        .skip_frames(false)
+        .max_frame_rate(FrameRate::from_hz(params.fps as f32))
+        .bitrate(BitRate::from_bps(bitrate))
 }
 
 fn mp4_err(e: mp4::Error) -> String {
@@ -645,5 +663,25 @@ mod tests {
         assert_eq!(track.height(), 16);
         let track_id = track.track_id();
         assert_eq!(reader.sample_count(track_id).expect("sample count"), 1);
+    }
+
+    #[test]
+    fn capture_resolution_emits_every_frame() {
+        let session = params(1920, 1072, 30);
+        let mut encoder =
+            Encoder::with_api_config(OpenH264API::from_source(), encoder_config(&session))
+                .expect("create encoder");
+        let (width, height) = (session.width as usize, session.height as usize);
+        for index in 0..5u32 {
+            let yuv: Vec<u8> = (0..3 * width * height / 2)
+                .map(|n| ((n + index as usize * width) % 256) as u8)
+                .collect();
+            let frame = YUVBuffer::from_vec(yuv, width, height);
+            let bitstream = encoder.encode(&frame).expect("encode frame");
+            assert!(
+                !split_annex_b(&bitstream.to_vec()).is_empty(),
+                "frame {index} produced no NAL units"
+            );
+        }
     }
 }
