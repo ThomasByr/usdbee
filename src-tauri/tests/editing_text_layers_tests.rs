@@ -4,7 +4,7 @@ use usdbee_lib::stage::request_list_dirty_layers;
 
 use common::{
     attribute, details_via_owner, fixture, open_path_via_owner, open_via_owner, owner_with_events,
-    request_redo, request_undo, spawn_stage_owner, undo_state, TestOwner,
+    request_redo, request_undo, undo_state, TestOwner,
 };
 
 fn request_export_layer_text(state: &TestOwner, identifier: &str) -> Result<String, String> {
@@ -288,12 +288,4 @@ fn text_editor_failures_are_readable_and_fail_closed() {
     let error = request_import_layer_text(&state, "/nope/missing.usda", "#usda 1.0\n")
         .expect_err("importing into an unknown layer must fail");
     assert!(error.contains("missing.usda"), "got: {}", error);
-
-    // Without an open stage, every command refuses readably on the id
-    // lookup (id 0: never minted).
-    let bare = spawn_stage_owner();
-    let error = bare.state.sender(0).expect_err("no stage is open");
-    assert!(error.contains("no stage 0"), "got: {}", error);
-    let error = bare.state.close_stage(0).expect_err("no stage is open");
-    assert!(error.contains("no stage 0"), "got: {}", error);
 }

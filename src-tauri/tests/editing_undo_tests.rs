@@ -7,8 +7,7 @@ use usdbee_lib::stage::{
 
 use common::{
     attribute, details_via_owner, open_via_owner, owner_with_events, payload, request_redo,
-    request_set_value, request_set_variant_selection, request_undo, spawn_stage_owner, undo_state,
-    variant_set,
+    request_set_value, request_set_variant_selection, request_undo, undo_state, variant_set,
 };
 
 // FIRST undo pin (the Task 1 review flagged undo capture as spike-only
@@ -421,15 +420,6 @@ fn undo_restores_dirty_state_across_saves() {
     let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers list");
     assert_eq!(dirty.len(), 1, "undoing past the save re-dirties the layer");
     assert!(dirty[0].is_session);
-}
-
-#[test]
-fn undo_redo_without_open_stage_fail() {
-    // undo/redo/get_undo_state resolve their stage by id first: the lookup
-    // is the refusal every shape shares.
-    let state = spawn_stage_owner();
-    let error = state.state.sender(0).expect_err("no stage is open");
-    assert!(error.contains("no stage 0"), "got: {}", error);
 }
 
 // One gizmo commit is ONE undo step. The commit writes the mode op, its

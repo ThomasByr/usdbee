@@ -510,14 +510,6 @@ fn binding_to_non_material_prim_answers_unbound() {
 }
 
 #[test]
-fn material_request_without_open_stage_fails() {
-    // No stage open means id 0 — the id lookup is the readable guard every
-    // command shape (including get_material_data) routes through.
-    let state = spawn_stage_owner();
-    assert_eq!(state.state.sender(0).unwrap_err(), "no stage 0");
-}
-
-#[test]
 fn material_memo_is_cleared_by_a_variant_selection_edit() {
     let state = spawn_stage_owner();
     open_via_owner(&state, "embedded_mtlx.usda");
@@ -923,14 +915,6 @@ fn empty_material_batch_frames_zero_slots() {
         0x5553_4247
     );
     assert_eq!(u32::from_le_bytes(bytes[8..12].try_into().unwrap()), 0);
-}
-
-#[test]
-fn material_batch_without_open_stage_fails() {
-    // No stage open means id 0 — the id lookup guards every command shape,
-    // the batch command included.
-    let state = spawn_stage_owner();
-    assert_eq!(state.state.sender(0).unwrap_err(), "no stage 0");
 }
 
 #[test]

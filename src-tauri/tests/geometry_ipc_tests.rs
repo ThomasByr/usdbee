@@ -175,14 +175,6 @@ fn geometry_for_non_mesh_prim_is_a_readable_error() {
 }
 
 #[test]
-fn geometry_without_open_stage_fails() {
-    // No stage open means id 0 — the lookup guards every command shape.
-    let state = spawn_stage_owner();
-    let error = state.state.sender(0).expect_err("no stage open must fail");
-    assert_eq!(error, "no stage 0");
-}
-
-#[test]
 fn batch_round_trip_frames_slots_fail_soft_per_path() {
     // One channel round trip: a good USDB frame, a missing prim and a
     // non-geometry prim each land as error slots without aborting the batch.
@@ -306,14 +298,6 @@ fn empty_batch_frames_zero_slots() {
     assert_eq!(u32_le(&bytes, 0), 0x5553_4247);
     assert_eq!(u32_le(&bytes, 8), 0, "no slots");
     assert_eq!(bytes.len(), 12);
-}
-
-#[test]
-fn batch_without_open_stage_fails() {
-    // No stage open means id 0 — the lookup guards every command shape.
-    let state = spawn_stage_owner();
-    let error = state.state.sender(0).expect_err("no stage open must fail");
-    assert_eq!(error, "no stage 0");
 }
 
 #[test]

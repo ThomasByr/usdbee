@@ -4,8 +4,7 @@ use usdbee_lib::stage::{request_list_dirty_layers, request_set_edit_target, requ
 
 use common::{
     details_via_owner, fixture, open_path_via_owner, open_via_owner, owner_with_events, payload,
-    request_redo, request_set_value, request_set_variant_selection, request_undo,
-    spawn_stage_owner, variant_set,
+    request_redo, request_set_value, request_set_variant_selection, request_undo, variant_set,
 };
 
 fn tree_node<'a>(
@@ -288,17 +287,6 @@ fn edits_fail_soft_with_readable_errors() {
     // The owner survives all failures.
     let details = details_via_owner(&state, "/World/Ball", None);
     assert_eq!(details.type_name, "Mesh");
-}
-
-#[test]
-fn edits_without_open_stage_fail() {
-    // No stage open means the tracked id is 0 — every command shape
-    // routes through the same readable id guard.
-    let state = spawn_stage_owner();
-    let error = state.state.sender(0).expect_err("no stage is open");
-    assert!(error.contains("no stage 0"), "got: {}", error);
-    let error = state.state.close_stage(0).expect_err("no stage is open");
-    assert!(error.contains("no stage 0"), "got: {}", error);
 }
 
 #[test]

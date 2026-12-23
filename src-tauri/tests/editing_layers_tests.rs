@@ -7,7 +7,7 @@ use usdbee_lib::stage::{
 
 use common::{
     attribute, details_via_owner, edit_target, fixture, open_path_via_owner, open_via_owner,
-    owner_with_events, payload, request_set_value, request_undo, spawn_stage_owner, undo_state,
+    owner_with_events, payload, request_set_value, request_undo, undo_state,
 };
 
 #[test]
@@ -76,15 +76,6 @@ fn set_edit_target_rejects_unknown_layers_and_missing_session() {
 
     // None means the session layer, which exists here: it must succeed.
     request_set_edit_target(&state.sender(), None).expect("None selects the session layer");
-}
-
-#[test]
-fn set_edit_target_without_open_stage_fails() {
-    let state = spawn_stage_owner();
-    // set_edit_target and list_dirty_layers both resolve their stage by id
-    // before anything else, so the lookup guard is their shared refusal.
-    let error = state.state.sender(0).expect_err("no stage is open");
-    assert!(error.contains("no stage 0"), "got: {}", error);
 }
 
 #[test]

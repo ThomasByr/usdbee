@@ -6,8 +6,15 @@ mod common;
 use common::spawn_stage_owner;
 use usdbee_lib::parser::{resolve_remote_dependencies, scan_dependencies};
 use usdbee_lib::stage::{
-    open_stage, request_set_variant_selection, request_stage_details, request_stage_tree,
-    serialize_tree, PrimNode, StageRequest,
+    open_stage, request_animated_pose, request_animated_pose_batch, request_edit_target,
+    request_export_layer_text, request_geometry_batch, request_geometry_data,
+    request_import_layer_text, request_list_dirty_layers, request_list_stage_layers,
+    request_list_variant_sets, request_material_batch, request_material_data, request_redo,
+    request_save_layers, request_save_stage_as_usdz, request_scene_manifest,
+    request_set_attribute_value, request_set_attribute_values, request_set_edit_target,
+    request_set_prim_metadata, request_set_prim_texture, request_set_variant_selection,
+    request_stage_cameras, request_stage_details, request_stage_lights, request_stage_tree,
+    request_time_codes, request_undo, request_undo_state, serialize_tree, PrimNode, StageRequest,
 };
 use usdbee_lib::values::PrimDetails;
 
@@ -416,12 +423,113 @@ fn reopening_the_owner_with_another_stage_replaces_the_cached_tree() {
 }
 
 #[test]
-fn tree_request_without_open_stage_fails() {
-    // Every stage-scoped command routes through the id lookup: with no
-    // stage open the tracked id is 0, and the lookup is the readable guard.
+fn missing_stage_id_is_a_readable_refusal() {
     let state = spawn_stage_owner();
     let error = state.state.sender(0).expect_err("no stage is open");
-    assert!(error.contains("no stage 0"), "got: {}", error);
+    assert_eq!(error, "no stage 0");
+    let error = state.state.close_stage(0).expect_err("no stage is open");
+    assert_eq!(error, "no stage 0");
+}
+
+// Every stage-scoped command resolves its stage id first: with no stage open
+// the id lookup is the readable refusal for every command shape.
+#[test]
+fn every_command_shape_refuses_without_a_stage() {
+    const NO_STAGE_ID: u64 = 0;
+    let state = spawn_stage_owner();
+    let payload = || usdbee_lib::values::ValuePayload {
+        r#type: "float".to_string(),
+        data: serde_json::json!(1.0),
+        truncated: None,
+        count: None,
+    };
+
+    macro_rules! refuses {
+        ($shape:literal, |$sender:ident| $call:expr) => {{
+            let refused: Result<(), String> = (|| {
+                let $sender = state.state.sender(NO_STAGE_ID)?;
+                $call.map(|_| ())
+            })();
+            let error = refused.expect_err(concat!($shape, " must refuse without a stage"));
+            assert_eq!(error, "no stage 0", "{}", $shape);
+        }};
+    }
+
+    refuses!("tree", |sender| request_stage_tree(&sender));
+    refuses!("details", |sender| request_stage_details(
+        &sender, "/World", None
+    ));
+    refuses!("variant sets", |sender| request_list_variant_sets(&sender));
+    refuses!("manifest", |sender| request_scene_manifest(&sender, None));
+    refuses!("time codes", |sender| request_time_codes(&sender));
+    refuses!("geometry", |sender| request_geometry_data(
+        &sender, "/World", None
+    ));
+    refuses!("geometry batch", |sender| request_geometry_batch(
+        &sender,
+        &[],
+        None
+    ));
+    refuses!("animated pose", |sender| request_animated_pose(
+        &sender, None
+    ));
+    refuses!("animated pose batch", |sender| request_animated_pose_batch(
+        &sender,
+        &[]
+    ));
+    refuses!("material", |sender| request_material_data(
+        &sender, "/World"
+    ));
+    refuses!("material batch", |sender| request_material_batch(
+        &sender,
+        &[]
+    ));
+    refuses!("lights", |sender| request_stage_lights(&sender));
+    refuses!("cameras", |sender| request_stage_cameras(&sender));
+    refuses!("set value", |sender| request_set_attribute_value(
+        &sender,
+        "/World",
+        "radius",
+        &payload(),
+        None
+    ));
+    refuses!("set values", |sender| request_set_attribute_values(
+        &sender,
+        "/World",
+        &[]
+    ));
+    refuses!("metadata", |sender| request_set_prim_metadata(
+        &sender,
+        "/World",
+        "active",
+        &payload()
+    ));
+    refuses!("variant", |sender| request_set_variant_selection(
+        &sender, "/World", "color", None
+    ));
+    refuses!("texture", |sender| request_set_prim_texture(
+        &sender, "/World", None
+    ));
+    refuses!("edit target", |sender| request_edit_target(&sender));
+    refuses!("set edit target", |sender| request_set_edit_target(
+        &sender, None
+    ));
+    refuses!("dirty layers", |sender| request_list_dirty_layers(&sender));
+    refuses!("save layers", |sender| request_save_layers(&sender, &[]));
+    refuses!("save usdz", |sender| request_save_stage_as_usdz(
+        &sender,
+        "/tmp/out.usdz"
+    ));
+    refuses!("undo", |sender| request_undo(&sender));
+    refuses!("redo", |sender| request_redo(&sender));
+    refuses!("undo state", |sender| request_undo_state(&sender));
+    refuses!("export text", |sender| request_export_layer_text(
+        &sender, "root"
+    ));
+    refuses!("import text", |sender| request_import_layer_text(
+        &sender, "root", ""
+    ));
+    refuses!("stage layers", |sender| request_list_stage_layers(&sender));
 }
 
 #[test]
@@ -833,13 +941,6 @@ fn details_reference_prim_lists_composition_arc() {
         "arcs: {:?}",
         details.composition_arcs
     );
-}
-
-#[test]
-fn details_request_without_open_stage_fails() {
-    let state = spawn_stage_owner();
-    let error = state.state.sender(0).expect_err("no stage is open");
-    assert!(error.contains("no stage 0"), "got: {}", error);
 }
 
 #[test]
