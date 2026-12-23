@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use mp4::{
     AvcConfig, FourCC, MediaConfig, Mp4Config, Mp4Sample, Mp4Writer, TrackConfig, TrackType,
 };
-use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate};
+use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
 use openh264::formats::{RgbSliceU8, YUVBuffer};
 use openh264::OpenH264API;
 use tauri::ipc::{InvokeBody, Request};
@@ -20,13 +21,24 @@ const MAX_FPS: u32 = 1000;
 const TICKS_PER_FRAME: u32 = 1000;
 const SESSION_HEADER: &str = "x-usdbee-session";
 const PATH_HEADER: &str = "x-usdbee-path";
-// 0.1 bits per pixel per frame is a typical H.264 capture bitrate.
-const PIXELS_PER_BIT: u64 = 10;
+const LOOP_HEADER: &str = "x-usdbee-loop";
+const DEFAULT_QUALITY: f32 = 0.5;
+const MIN_QUALITY: f32 = 0.1;
+const MAX_QUALITY: f32 = 1.0;
+// Quality 0.1..=1.0 maps to 0.02..=0.20 bits per pixel per frame.
+const MIN_BPPPF: f64 = 0.02;
+const BPPPF_SLOPE: f64 = 0.2;
 // Keep tiny sessions above the rate controller's useful range.
 const MIN_BITRATE_BPS: u32 = 100_000;
+const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+struct EncodeSession {
+    encoder: VideoEncoder,
+    last_used: Instant,
+}
 
 pub struct VideoEncodeState {
-    sessions: Mutex<HashMap<u32, VideoEncoder>>,
+    sessions: Mutex<HashMap<u32, EncodeSession>>,
     next_id: AtomicU32,
 }
 
@@ -81,20 +93,50 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
+fn parse_loop_playback(value: Option<&str>) -> Result<bool, String> {
+    match value {
+        None | Some("0") | Some("false") => Ok(false),
+        Some("1") | Some("true") => Ok(true),
+        Some(other) => Err(format!("invalid {LOOP_HEADER} header: {other}")),
+    }
+}
+
+fn loop_playback(request: &Request) -> Result<bool, String> {
+    let value = match request.headers().get(LOOP_HEADER) {
+        Some(raw) => Some(
+            raw.to_str()
+                .map_err(|_| format!("{LOOP_HEADER} header is not ASCII"))?,
+        ),
+        None => None,
+    };
+    parse_loop_playback(value)
+}
+
 #[tauri::command]
 pub fn video_encode_start(
     width: u32,
     height: u32,
     fps: u32,
+    quality: Option<f32>,
     state: State<'_, VideoEncodeState>,
 ) -> Result<u32, String> {
-    let encoder = VideoEncoder::new(&EncodeParams { width, height, fps })?;
+    let encoder = VideoEncoder::new(&EncodeParams {
+        width,
+        height,
+        fps,
+        quality: quality.unwrap_or(DEFAULT_QUALITY),
+    })?;
     let id = state.next_id.fetch_add(1, Ordering::Relaxed);
-    state
-        .sessions
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, encoder);
+    let now = Instant::now();
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    prune_idle_sessions(&mut sessions, now);
+    sessions.insert(
+        id,
+        EncodeSession {
+            encoder,
+            last_used: now,
+        },
+    );
     Ok(id)
 }
 
@@ -109,10 +151,11 @@ pub fn video_encode_frame(
     };
     let id = session_id(&request)?;
     let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
-    let encoder = sessions
+    let session = sessions
         .get_mut(&id)
         .ok_or_else(|| format!("no encode session with id {id}"))?;
-    encoder.push_jpeg(jpeg)
+    session.last_used = Instant::now();
+    session.encoder.push_jpeg(jpeg)
 }
 
 #[tauri::command]
@@ -121,14 +164,15 @@ pub fn video_encode_finish(
     state: State<'_, VideoEncodeState>,
 ) -> Result<u64, String> {
     let id = session_id(&request)?;
-    let encoder = state
+    let loop_enabled = loop_playback(&request)?;
+    let session = state
         .sessions
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&id)
         .ok_or_else(|| format!("no encode session with id {id}"))?;
     let path = percent_decode(header_str(&request, PATH_HEADER)?);
-    let bytes = encoder.finish()?;
+    let bytes = session.encoder.finish(loop_enabled)?;
     crate::commands::validate_export(&path, &bytes)?;
     std::fs::write(&path, &bytes).map_err(|e| format!("failed to write {path}: {e}"))?;
     Ok(bytes.len() as u64)
@@ -155,12 +199,18 @@ pub struct EncodeParams {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    pub quality: f32,
+}
+
+struct EncodedSample {
+    bytes: Vec<u8>,
+    is_sync: bool,
 }
 
 pub struct VideoEncoder {
     params: EncodeParams,
     encoder: Encoder,
-    samples: Vec<Vec<u8>>,
+    samples: Vec<EncodedSample>,
     sps: Option<Vec<u8>>,
     pps: Option<Vec<u8>>,
 }
@@ -175,6 +225,7 @@ impl VideoEncoder {
                 width: params.width,
                 height: params.height,
                 fps: params.fps,
+                quality: params.quality,
             },
             encoder,
             samples: Vec::new(),
@@ -198,6 +249,7 @@ impl VideoEncoder {
         }
 
         let mut sample = Vec::new();
+        let mut is_sync = false;
         for nal in nals {
             let nal_type = nal[0] & 0x1f;
             match nal_type {
@@ -212,6 +264,9 @@ impl VideoEncoder {
                     }
                 }
                 _ => {
+                    if nal_type == 5 {
+                        is_sync = true;
+                    }
                     sample.extend_from_slice(&(nal.len() as u32).to_be_bytes());
                     sample.extend_from_slice(nal);
                 }
@@ -223,7 +278,10 @@ impl VideoEncoder {
         if sample.is_empty() {
             return Err("h264 encoder produced no video slice".into());
         }
-        self.samples.push(sample);
+        self.samples.push(EncodedSample {
+            bytes: sample,
+            is_sync,
+        });
         Ok(())
     }
 
@@ -250,7 +308,7 @@ impl VideoEncoder {
         Ok((width, height, rgb))
     }
 
-    pub fn finish(self) -> Result<Vec<u8>, String> {
+    pub fn finish(self, loop_playback: bool) -> Result<Vec<u8>, String> {
         if self.samples.is_empty() {
             return Err("cannot finish video with no frames".into());
         }
@@ -287,23 +345,33 @@ impl VideoEncoder {
             }),
         };
         writer.add_track(&track_config).map_err(mp4_err)?;
-        for (index, bytes) in self.samples.into_iter().enumerate() {
+        for (index, sample_bytes) in self.samples.into_iter().enumerate() {
             let sample = Mp4Sample {
                 start_time: index as u64 * TICKS_PER_FRAME as u64,
                 duration: TICKS_PER_FRAME,
                 rendering_offset: 0,
-                is_sync: index == 0,
-                bytes: bytes.into(),
+                is_sync: sample_bytes.is_sync,
+                bytes: sample_bytes.bytes.into(),
             };
             writer.write_sample(1, &sample).map_err(mp4_err)?;
         }
         writer.write_end().map_err(mp4_err)?;
-        Ok(writer.into_writer().into_inner())
+        let bytes = writer.into_writer().into_inner();
+        if loop_playback {
+            inject_loop_metadata(bytes)
+        } else {
+            Ok(bytes)
+        }
     }
 }
 
 fn validate_params(params: &EncodeParams) -> Result<(), String> {
-    let EncodeParams { width, height, fps } = params;
+    let EncodeParams {
+        width,
+        height,
+        fps,
+        quality,
+    } = params;
     if *width == 0 || *height == 0 || width % 16 != 0 || height % 16 != 0 {
         return Err(format!(
             "video dimensions must be non-zero multiples of 16, got {width}x{height}"
@@ -316,6 +384,11 @@ fn validate_params(params: &EncodeParams) -> Result<(), String> {
     }
     if *fps == 0 || *fps > MAX_FPS {
         return Err(format!("fps must be in 1..={MAX_FPS}, got {fps}"));
+    }
+    if !quality.is_finite() || !(MIN_QUALITY..=MAX_QUALITY).contains(quality) {
+        return Err(format!(
+            "quality must be finite and in {MIN_QUALITY}..={MAX_QUALITY}, got {quality}"
+        ));
     }
     Ok(())
 }
@@ -349,16 +422,156 @@ fn split_annex_b(data: &[u8]) -> Vec<&[u8]> {
         .collect()
 }
 
+fn bitrate_for(width: u32, height: u32, fps: u32, quality: f32) -> u32 {
+    let pixels_per_second = u64::from(width)
+        .saturating_mul(u64::from(height))
+        .saturating_mul(u64::from(fps)) as f64;
+    let bits_per_pixel_per_frame =
+        MIN_BPPPF + BPPPF_SLOPE * (f64::from(quality) - f64::from(MIN_QUALITY));
+    let bitrate = pixels_per_second * bits_per_pixel_per_frame;
+    bitrate
+        .clamp(f64::from(MIN_BITRATE_BPS), f64::from(u32::MAX))
+        .round() as u32
+}
+
 fn encoder_config(params: &EncodeParams) -> EncoderConfig {
-    let pixels_per_second = u64::from(params.width)
-        .saturating_mul(u64::from(params.height))
-        .saturating_mul(u64::from(params.fps));
-    let bitrate = (pixels_per_second / PIXELS_PER_BIT)
-        .clamp(u64::from(MIN_BITRATE_BPS), u64::from(u32::MAX)) as u32;
+    let bitrate = bitrate_for(params.width, params.height, params.fps, params.quality);
     EncoderConfig::new()
         .skip_frames(false)
         .max_frame_rate(FrameRate::from_hz(params.fps as f32))
         .bitrate(BitRate::from_bps(bitrate))
+        .rate_control_mode(RateControlMode::Bitrate)
+}
+
+fn prune_idle_sessions(sessions: &mut HashMap<u32, EncodeSession>, now: Instant) {
+    sessions.retain(|_, session| {
+        now.saturating_duration_since(session.last_used) <= SESSION_IDLE_TIMEOUT
+    });
+}
+
+fn mp4_box(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+    let size = 8 + content.len();
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(&(size as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(content);
+    out
+}
+
+fn loop_udta_box() -> Vec<u8> {
+    let mut keys_content = Vec::new();
+    keys_content.extend_from_slice(&0u32.to_be_bytes()); // version and flags
+    keys_content.extend_from_slice(&1u32.to_be_bytes()); // entry count
+    keys_content.extend_from_slice(&((8 + b"loop".len()) as u32).to_be_bytes());
+    keys_content.extend_from_slice(b"mdta");
+    keys_content.extend_from_slice(b"loop");
+    let keys = mp4_box(b"keys", &keys_content);
+
+    let mut data_content = Vec::new();
+    data_content.extend_from_slice(&1u32.to_be_bytes()); // UTF-8 text
+    data_content.extend_from_slice(&0u32.to_be_bytes()); // locale
+    data_content.push(b'1');
+    let data = mp4_box(b"data", &data_content);
+
+    let mut item = Vec::new();
+    item.extend_from_slice(&((8 + data.len()) as u32).to_be_bytes());
+    item.extend_from_slice(&1u32.to_be_bytes()); // key index
+    item.extend_from_slice(&data);
+    let ilst = mp4_box(b"ilst", &item);
+
+    let mut hdlr_content = Vec::new();
+    hdlr_content.extend_from_slice(&0u32.to_be_bytes()); // version and flags
+    hdlr_content.extend_from_slice(&0u32.to_be_bytes()); // pre-defined
+    hdlr_content.extend_from_slice(b"mdta");
+    hdlr_content.extend_from_slice(&[0u8; 12]); // reserved
+    hdlr_content.push(0); // empty name
+    let hdlr = mp4_box(b"hdlr", &hdlr_content);
+
+    let mut meta_content = Vec::new();
+    meta_content.extend_from_slice(&0u32.to_be_bytes()); // version and flags
+    meta_content.extend_from_slice(&hdlr);
+    meta_content.extend_from_slice(&keys);
+    meta_content.extend_from_slice(&ilst);
+    let meta = mp4_box(b"meta", &meta_content);
+
+    let mut udta_content = Vec::new();
+    udta_content.extend_from_slice(&12u32.to_be_bytes());
+    udta_content.extend_from_slice(b"LOOP");
+    udta_content.extend_from_slice(&0u32.to_be_bytes());
+    udta_content.extend_from_slice(&meta);
+    mp4_box(b"udta", &udta_content)
+}
+
+fn inject_loop_metadata(mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    let len = bytes.len();
+    let mut offset = 0usize;
+    let mut moov = None;
+    while offset < len {
+        let remaining = len - offset;
+        if remaining < 8 {
+            return Err("malformed MP4: truncated box header".into());
+        }
+        let size32 = u32::from_be_bytes([
+            bytes[offset],
+            bytes[offset + 1],
+            bytes[offset + 2],
+            bytes[offset + 3],
+        ]);
+        let (header_size, box_size) = if size32 == 1 {
+            if remaining < 16 {
+                return Err("malformed MP4: truncated extended box header".into());
+            }
+            let size64 = u64::from_be_bytes([
+                bytes[offset + 8],
+                bytes[offset + 9],
+                bytes[offset + 10],
+                bytes[offset + 11],
+                bytes[offset + 12],
+                bytes[offset + 13],
+                bytes[offset + 14],
+                bytes[offset + 15],
+            ]);
+            if size64 < 16 {
+                return Err("malformed MP4: extended box size is too small".into());
+            }
+            (16usize, size64)
+        } else if size32 == 0 {
+            (8usize, remaining as u64)
+        } else if size32 < 8 {
+            return Err("malformed MP4: box size is too small".into());
+        } else {
+            (8usize, u64::from(size32))
+        };
+        if box_size < header_size as u64 || box_size > remaining as u64 {
+            return Err("malformed MP4: box extends past end of file".into());
+        }
+        if &bytes[offset + 4..offset + 8] == b"moov" {
+            if moov.is_some() {
+                return Err("malformed MP4: multiple moov boxes".into());
+            }
+            moov = Some((offset, box_size as usize, header_size));
+        }
+        offset += box_size as usize;
+    }
+    let (start, size, header_size) = moov.ok_or("malformed MP4: missing moov box")?;
+    if start + size != len {
+        return Err("malformed MP4: moov box must be the last top-level box".into());
+    }
+    let udta = loop_udta_box();
+    let new_size = size
+        .checked_add(udta.len())
+        .ok_or("malformed MP4: moov box size overflows")?;
+    if header_size == 8 {
+        let size32 = u32::try_from(new_size)
+            .map_err(|_| "malformed MP4: moov box is too large".to_string())?;
+        bytes[start..start + 4].copy_from_slice(&size32.to_be_bytes());
+    } else {
+        let size64 = u64::try_from(new_size)
+            .map_err(|_| "malformed MP4: moov box is too large".to_string())?;
+        bytes[start + 8..start + 16].copy_from_slice(&size64.to_be_bytes());
+    }
+    bytes.extend_from_slice(&udta);
+    Ok(bytes)
 }
 
 fn mp4_err(e: mp4::Error) -> String {
@@ -373,7 +586,36 @@ mod tests {
     const FRAME_16X16: &[u8] = include_bytes!("../tests/fixtures/video/frame_16x16.jpg");
 
     fn params(width: u32, height: u32, fps: u32) -> EncodeParams {
-        EncodeParams { width, height, fps }
+        EncodeParams {
+            width,
+            height,
+            fps,
+            quality: DEFAULT_QUALITY,
+        }
+    }
+
+    #[test]
+    fn bitrate_for_defaults_to_legacy_rate_and_scales_with_quality() {
+        assert!((bitrate_for(1920, 1072, 30, 0.5) as i64 - 6_174_720).abs() <= 2);
+        assert!((bitrate_for(1920, 1072, 30, 0.1) as i64 - 1_234_944).abs() <= 2);
+        assert!((bitrate_for(1920, 1072, 30, 1.0) as i64 - 12_349_440).abs() <= 2);
+        assert_eq!(bitrate_for(16, 16, 30, 0.5), MIN_BITRATE_BPS);
+    }
+
+    #[test]
+    fn non_finite_quality_is_rejected() {
+        for quality in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let err = match VideoEncoder::new(&EncodeParams {
+                width: 16,
+                height: 16,
+                fps: 30,
+                quality,
+            }) {
+                Ok(_) => panic!("non-finite quality must fail"),
+                Err(err) => err,
+            };
+            assert!(err.contains("quality"), "names quality: {err}");
+        }
     }
 
     #[test]
@@ -382,7 +624,7 @@ mod tests {
         for _ in 0..3 {
             encoder.push_jpeg(FRAME_16X16).expect("push frame");
         }
-        let bytes = encoder.finish().expect("finish");
+        let bytes = encoder.finish(false).expect("finish");
         let size = bytes.len() as u64;
         let mut reader = mp4::Mp4Reader::read_header(Cursor::new(bytes), size).expect("parse mp4");
 
@@ -408,7 +650,13 @@ mod tests {
     #[test]
     fn finish_with_no_frames_refuses() {
         let encoder = VideoEncoder::new(&params(16, 16, 30)).expect("create encoder");
-        assert!(encoder.finish().is_err());
+        let err = encoder
+            .finish(false)
+            .expect_err("finish without frames must fail");
+        assert!(
+            err.contains("cannot finish video with no frames"),
+            "readable error: {err}"
+        );
     }
 
     #[test]
@@ -475,6 +723,7 @@ mod tests {
         body: tauri::ipc::InvokeBody,
         session: Option<u32>,
         path: Option<&str>,
+        loop_header: Option<&str>,
     ) -> Result<tauri::ipc::InvokeResponseBody, String> {
         let mut headers = tauri::http::HeaderMap::new();
         if let Some(id) = session {
@@ -488,6 +737,9 @@ mod tests {
                 PATH_HEADER,
                 encode_uri_component(path).parse().expect("header value"),
             );
+        }
+        if let Some(value) = loop_header {
+            headers.insert(LOOP_HEADER, value.parse().expect("loop header value"));
         }
         tauri::test::get_ipc_response(
             webview,
@@ -518,16 +770,27 @@ mod tests {
         width: u32,
         height: u32,
         fps: u32,
+        quality: Option<f32>,
     ) -> u32 {
-        let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
+        let mut body = serde_json::json!({
             "width": width,
             "height": height,
             "fps": fps,
-        }));
-        call(webview, "video_encode_start", body, None, None)
-            .expect("start should succeed")
-            .deserialize::<u32>()
-            .expect("start returns an id")
+        });
+        if let Some(quality) = quality {
+            body["quality"] = serde_json::json!(quality);
+        }
+        call(
+            webview,
+            "video_encode_start",
+            tauri::ipc::InvokeBody::Json(body),
+            None,
+            None,
+            None,
+        )
+        .expect("start should succeed")
+        .deserialize::<u32>()
+        .expect("start returns an id")
     }
 
     fn sessions_len(app: &tauri::App<tauri::test::MockRuntime>) -> usize {
@@ -549,7 +812,7 @@ mod tests {
         let app = mock_app();
         let webview = webview(&app);
         let baseline = sessions_len(&app);
-        let id = start_session(&webview, 16, 16, 30);
+        let id = start_session(&webview, 16, 16, 30, None);
         assert_eq!(sessions_len(&app), baseline + 1);
 
         call(
@@ -557,6 +820,7 @@ mod tests {
             "video_encode_abort",
             tauri::ipc::InvokeBody::Json(serde_json::json!({})),
             Some(id),
+            None,
             None,
         )
         .expect("abort should succeed");
@@ -570,6 +834,7 @@ mod tests {
             tauri::ipc::InvokeBody::Json(serde_json::json!({})),
             Some(id),
             Some(path.to_string_lossy().as_ref()),
+            Some("0"),
         )
         .expect_err("finish on aborted session must fail");
         assert!(err.contains("no encode session"), "readable error: {err}");
@@ -579,6 +844,7 @@ mod tests {
             &webview,
             "video_encode_abort",
             tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            None,
             None,
             None,
         )
@@ -596,12 +862,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let baseline = sessions_len(&app);
 
-        let id = start_session(&webview, 16, 16, 30);
+        let id = start_session(&webview, 16, 16, 30, None);
         let err = call(
             &webview,
             "video_encode_frame",
             tauri::ipc::InvokeBody::Json(serde_json::json!({})),
             Some(id),
+            None,
             None,
         )
         .expect_err("non-raw frame body must fail");
@@ -613,6 +880,7 @@ mod tests {
             tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
             Some(id),
             None,
+            None,
         )
         .expect("push fixture frame");
 
@@ -623,6 +891,7 @@ mod tests {
             tauri::ipc::InvokeBody::Json(serde_json::json!({})),
             Some(id),
             Some(exe_path.to_string_lossy().as_ref()),
+            Some("0"),
         )
         .expect_err("finish to .exe must fail");
         assert!(
@@ -632,12 +901,13 @@ mod tests {
         assert!(!exe_path.exists(), "invalid path must not be written");
         assert_eq!(sessions_len(&app), baseline, "finish must drop the session");
 
-        let id = start_session(&webview, 16, 16, 30);
+        let id = start_session(&webview, 16, 16, 30, None);
         call(
             &webview,
             "video_encode_frame",
             tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
             Some(id),
+            None,
             None,
         )
         .expect("push fixture frame");
@@ -648,6 +918,7 @@ mod tests {
             tauri::ipc::InvokeBody::Json(serde_json::json!({})),
             Some(id),
             Some(mp4_path.to_string_lossy().as_ref()),
+            Some("0"),
         )
         .expect("finish to .mp4 should succeed")
         .deserialize::<u64>()
@@ -663,6 +934,248 @@ mod tests {
         assert_eq!(track.height(), 16);
         let track_id = track.track_id();
         assert_eq!(reader.sample_count(track_id).expect("sample count"), 1);
+    }
+
+    fn encoded_video(loop_playback: bool) -> Vec<u8> {
+        let mut encoder = VideoEncoder::new(&params(16, 16, 30)).expect("create encoder");
+        for _ in 0..2 {
+            encoder.push_jpeg(FRAME_16X16).expect("push frame");
+        }
+        encoder.finish(loop_playback).expect("finish")
+    }
+
+    fn sample_bytes(mp4: Vec<u8>) -> Vec<Vec<u8>> {
+        let size = mp4.len() as u64;
+        let mut reader = mp4::Mp4Reader::read_header(Cursor::new(mp4), size).expect("parse mp4");
+        let track_id = reader
+            .tracks()
+            .values()
+            .next()
+            .expect("video track")
+            .track_id();
+        let count = reader.sample_count(track_id).expect("sample count");
+        (1..=count)
+            .map(|index| {
+                reader
+                    .read_sample(track_id, index)
+                    .expect("read sample")
+                    .expect("sample exists")
+                    .bytes
+                    .to_vec()
+            })
+            .collect()
+    }
+
+    const LOOP_ATOM: &[u8] = b"\x00\x00\x00\x0cLOOP\x00\x00\x00\x00";
+    const LOOP_KEYS_BOX: &[u8] =
+        b"\x00\x00\x00\x1ckeys\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x0cmdtaloop";
+    const LOOP_ILST_BOX: &[u8] = b"\x00\x00\x00\x21ilst\x00\x00\x00\x19\x00\x00\x00\x01\x00\x00\x00\x11data\x00\x00\x00\x01\x00\x00\x00\x001";
+
+    #[test]
+    fn finish_writes_loop_metadata_atom() {
+        let bytes = encoded_video(true);
+        for expected in [LOOP_ATOM, LOOP_KEYS_BOX, LOOP_ILST_BOX] {
+            assert!(
+                bytes
+                    .windows(expected.len())
+                    .any(|window| window == expected),
+                "missing expected metadata bytes: {expected:?}"
+            );
+        }
+        let samples = sample_bytes(bytes);
+        assert_eq!(samples.len(), 2);
+        assert!(samples.iter().all(|sample| !sample.is_empty()));
+    }
+
+    #[test]
+    fn finish_without_loop_writes_no_loop_metadata() {
+        let bytes = encoded_video(false);
+        for forbidden in [b"udta".as_slice(), b"LOOP", b"mdta"] {
+            assert!(
+                !bytes
+                    .windows(forbidden.len())
+                    .any(|window| window == forbidden),
+                "unexpected metadata bytes: {forbidden:?}"
+            );
+        }
+        assert_eq!(sample_bytes(bytes).len(), 2);
+    }
+
+    #[test]
+    fn loop_metadata_preserves_sample_bytes() {
+        assert_eq!(
+            sample_bytes(encoded_video(true)),
+            sample_bytes(encoded_video(false))
+        );
+    }
+
+    #[test]
+    fn marks_later_idr_samples_as_sync() {
+        let mut encoder = VideoEncoder::new(&params(16, 16, 30)).expect("create encoder");
+        encoder.push_jpeg(FRAME_16X16).expect("push first frame");
+        encoder.encoder.force_intra_frame();
+        encoder.push_jpeg(FRAME_16X16).expect("push second frame");
+        let bytes = encoder.finish(false).expect("finish");
+        let size = bytes.len() as u64;
+        let mut reader = mp4::Mp4Reader::read_header(Cursor::new(bytes), size).expect("parse mp4");
+        let track_id = reader
+            .tracks()
+            .values()
+            .next()
+            .expect("video track")
+            .track_id();
+        let first = reader
+            .read_sample(track_id, 1)
+            .expect("read first sample")
+            .expect("first sample");
+        let second = reader
+            .read_sample(track_id, 2)
+            .expect("read second sample")
+            .expect("second sample");
+        assert!(first.is_sync);
+        assert!(second.is_sync, "forced IDR sample must be marked sync");
+    }
+
+    #[test]
+    fn video_encode_start_rejects_invalid_quality() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let baseline = sessions_len(&app);
+
+        for quality in [0.05, 2.0] {
+            let err = call(
+                &webview,
+                "video_encode_start",
+                tauri::ipc::InvokeBody::Json(serde_json::json!({
+                    "width": 16,
+                    "height": 16,
+                    "fps": 30,
+                    "quality": quality,
+                })),
+                None,
+                None,
+                None,
+            )
+            .expect_err("invalid quality must fail");
+            assert!(err.contains("quality"), "names quality: {err}");
+            assert_eq!(sessions_len(&app), baseline, "failed start must not leak");
+        }
+
+        let default_id = start_session(&webview, 16, 16, 30, None);
+        let mid_id = start_session(&webview, 16, 16, 30, Some(0.5));
+        assert_eq!(sessions_len(&app), baseline + 2);
+        assert_ne!(default_id, mid_id);
+    }
+
+    #[test]
+    fn finish_header_enables_loop_metadata() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let id = start_session(&webview, 16, 16, 30, None);
+        call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(id),
+            None,
+            None,
+        )
+        .expect("push fixture frame");
+        let path = dir.path().join("loop.mp4");
+        call(
+            &webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(path.to_string_lossy().as_ref()),
+            Some("1"),
+        )
+        .expect("finish with loop header should succeed");
+        let bytes = std::fs::read(path).expect("read mp4");
+        assert!(bytes
+            .windows(LOOP_ATOM.len())
+            .any(|window| window == LOOP_ATOM));
+    }
+
+    #[test]
+    fn loop_header_parses_known_values() {
+        assert_eq!(parse_loop_playback(None), Ok(false));
+        assert_eq!(parse_loop_playback(Some("0")), Ok(false));
+        assert_eq!(parse_loop_playback(Some("false")), Ok(false));
+        assert_eq!(parse_loop_playback(Some("1")), Ok(true));
+        assert_eq!(parse_loop_playback(Some("true")), Ok(true));
+        let err = parse_loop_playback(Some("yes")).expect_err("unknown value must fail");
+        assert!(err.contains(LOOP_HEADER), "names header: {err}");
+    }
+
+    #[test]
+    fn finish_rejects_invalid_loop_header() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let id = start_session(&webview, 16, 16, 30, None);
+        call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(id),
+            None,
+            None,
+        )
+        .expect("push fixture frame");
+        let path = dir.path().join("invalid.mp4");
+        let err = call(
+            &webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(path.to_string_lossy().as_ref()),
+            Some("loop"),
+        )
+        .expect_err("invalid loop header must fail");
+        assert!(err.contains(LOOP_HEADER), "names header: {err}");
+        assert!(!path.exists(), "invalid finish must not write a file");
+    }
+
+    #[test]
+    fn unknown_session_frame_is_rejected() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let err = call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(999),
+            None,
+            None,
+        )
+        .expect_err("unknown session must fail");
+        assert!(err.contains("no encode session"), "readable error: {err}");
+        assert!(err.contains("999"), "names session id: {err}");
+    }
+
+    #[test]
+    fn prune_idle_sessions_drops_stale_entries() {
+        let now = Instant::now();
+        let mut sessions = HashMap::new();
+        sessions.insert(
+            1,
+            EncodeSession {
+                encoder: VideoEncoder::new(&params(16, 16, 30)).expect("create encoder"),
+                last_used: now - SESSION_IDLE_TIMEOUT - Duration::from_secs(1),
+            },
+        );
+        sessions.insert(
+            2,
+            EncodeSession {
+                encoder: VideoEncoder::new(&params(16, 16, 30)).expect("create encoder"),
+                last_used: now - Duration::from_secs(60),
+            },
+        );
+        prune_idle_sessions(&mut sessions, now);
+        assert!(!sessions.contains_key(&1), "stale session must be removed");
+        assert!(sessions.contains_key(&2), "fresh session must remain");
     }
 
     #[test]
