@@ -143,9 +143,8 @@ export async function runExport(
       });
 
       if (path) {
-        await invoke("save_file_bytes", {
-          path,
-          bytes: Array.from(array),
+        await invoke("save_export_file", array, {
+          headers: { "x-usdbee-path": encodeURIComponent(path) },
         });
       }
       onComplete();

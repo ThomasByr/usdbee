@@ -202,6 +202,25 @@ describe("runExport canvas reads", () => {
   });
 });
 
+describe("still export raw ipc", () => {
+  it("sends raw png bytes with the encoded path header", async () => {
+    tauri.savePath = "/tmp/café 漢字.png";
+
+    await runExport(
+      makeContext([]),
+      { format: "png", resolution: { width: 2, height: 2 }, timestamp: 0 },
+      callbacks,
+    );
+
+    expect(tauri.calls.map((call) => call.cmd)).toEqual(["save_export_file"]);
+    expect(tauri.calls[0].args).toBeInstanceOf(Uint8Array);
+    expect(Array.isArray(tauri.calls[0].args)).toBe(false);
+    expect(tauri.calls[0].options).toEqual({
+      headers: { "x-usdbee-path": encodeURIComponent("/tmp/café 漢字.png") },
+    });
+  });
+});
+
 describe("rust mp4 encoder", () => {
   it("streams raw jpeg frames and finishes on the save path", async () => {
     const errors: string[] = [];

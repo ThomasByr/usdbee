@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use tauri::ipc::{InvokeBody, Request};
 use tauri::{Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
@@ -560,9 +561,21 @@ pub(crate) fn validate_export(path: &str, bytes: &[u8]) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn save_file_bytes(path: String, bytes: Vec<u8>) -> Result<(), String> {
-    validate_export(&path, &bytes)?;
-    std::fs::write(&path, bytes).map_err(|e| e.to_string())
+pub fn save_export_file(request: Request<'_>) -> Result<u64, String> {
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes,
+        InvokeBody::Json(_) => return Err("save_export_file requires a raw body".into()),
+    };
+    let encoded = request
+        .headers()
+        .get("x-usdbee-path")
+        .ok_or_else(|| "missing x-usdbee-path header".to_string())?
+        .to_str()
+        .map_err(|_| "x-usdbee-path header is not ASCII".to_string())?;
+    let path = crate::video_encode::percent_decode(encoded);
+    validate_export(&path, bytes)?;
+    std::fs::write(&path, bytes).map_err(|e| format!("failed to write {path}: {e}"))?;
+    Ok(bytes.len() as u64)
 }
 
 #[derive(serde::Serialize, Debug)]
@@ -768,6 +781,129 @@ mod tests {
         let result = validate_export(path.to_string_lossy().as_ref(), b"png data".as_slice());
 
         assert!(result.is_ok(), "whitelisted export must pass validation");
+    }
+
+    fn export_mock_app() -> tauri::App<tauri::test::MockRuntime> {
+        tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![save_export_file])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app should build")
+    }
+
+    fn encode_uri_component(value: &str) -> String {
+        value
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z'
+                | b'a'..=b'z'
+                | b'0'..=b'9'
+                | b'-'
+                | b'_'
+                | b'.'
+                | b'!'
+                | b'~'
+                | b'*'
+                | b'\''
+                | b'('
+                | b')' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    }
+
+    fn export_call(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        body: tauri::ipc::InvokeBody,
+        path: Option<&str>,
+    ) -> Result<tauri::ipc::InvokeResponseBody, String> {
+        let webview = tauri::WebviewWindowBuilder::new(app, "main", Default::default())
+            .build()
+            .expect("mock webview should build");
+        let mut headers = tauri::http::HeaderMap::new();
+        if let Some(path) = path {
+            headers.insert(
+                "x-usdbee-path",
+                encode_uri_component(path).parse().expect("header value"),
+            );
+        }
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: "save_export_file".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(any(windows, target_os = "android")) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .expect("url"),
+                body,
+                headers,
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map_err(|value| match value {
+            serde_json::Value::String(message) => message,
+            other => other.to_string(),
+        })
+    }
+
+    #[test]
+    fn save_export_file_accepts_whitelisted_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Café 漢字.png");
+        let app = export_mock_app();
+
+        let written = export_call(
+            &app,
+            tauri::ipc::InvokeBody::Raw(b"png data".to_vec()),
+            Some(path.to_string_lossy().as_ref()),
+        )
+        .expect("whitelisted png export must succeed")
+        .deserialize::<u64>()
+        .expect("export returns bytes written");
+
+        assert_eq!(written, 8);
+        assert_eq!(std::fs::read(&path).unwrap(), b"png data");
+    }
+
+    #[test]
+    fn save_export_file_rejects_unlisted_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("payload.exe");
+        let app = export_mock_app();
+
+        let err = export_call(
+            &app,
+            tauri::ipc::InvokeBody::Raw(b"evil".to_vec()),
+            Some(path.to_string_lossy().as_ref()),
+        )
+        .expect_err(".exe export must fail");
+
+        assert!(
+            err.contains("Unsupported export format"),
+            "whitelist error: {err}"
+        );
+        assert!(!path.exists(), "rejected export must not be written");
+    }
+
+    #[test]
+    fn save_export_file_rejects_json_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.png");
+        let app = export_mock_app();
+
+        let err = export_call(
+            &app,
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(path.to_string_lossy().as_ref()),
+        )
+        .expect_err("json body must fail");
+
+        assert!(err.contains("raw"), "readable error: {err}");
+        assert!(!path.exists(), "rejected export must not be written");
     }
 
     #[test]
