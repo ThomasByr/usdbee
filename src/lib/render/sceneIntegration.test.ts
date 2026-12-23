@@ -1121,6 +1121,28 @@ describe("refreshSceneAfterEdit", () => {
     loadSpy.mockRestore();
   });
 
+  it("opens the error modal when a structural fallback rebuild fails to load", async () => {
+    const kit = integrateKit();
+    const oldGroup = new THREE.Group();
+    kit.loadedGroup = oldGroup;
+    kit.scene!.add(oldGroup);
+    const previousModal = loadOrchestrator.modalError;
+    loadOrchestrator.modalError = null;
+    mockedInvoke.mockRejectedValueOnce(new Error("manifest fetch failed"));
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(true);
+    try {
+      const rebuilt = await refreshSceneAfterEdit(kit, ["/"]);
+
+      expect(rebuilt).toBe(false);
+      expect(renderState.status).toBe("error");
+      expect(loadOrchestrator.modalError).toContain("Error Rendering USD");
+      expect(loadOrchestrator.modalError).toContain("manifest fetch failed");
+    } finally {
+      loadOrchestrator.modalError = previousModal;
+      refreshSpy.mockRestore();
+    }
+  });
+
   it("clears stranded texture progress when a structural edit rebuild runs", async () => {
     const kit = integrateKit();
     const oldGroup = new THREE.Group();

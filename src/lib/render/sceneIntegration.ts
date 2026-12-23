@@ -245,11 +245,14 @@ async function refreshStageLightsAndCameras(viewer: RendererKit): Promise<void> 
 
 let progressLoadToken = 0;
 
-export async function loadRustScene(viewer: RendererKit) {
-  if (!viewer.scene) return;
+async function runSceneLoad(
+  viewer: RendererKit,
+  options: { keepCaches?: boolean; time?: number } = {},
+): Promise<boolean> {
+  if (!viewer.scene) return false;
   const progressToken = ++progressLoadToken;
   // New stage/tab enter: the default reset drops the previous stage's caches.
-  resetLoadedScene(viewer);
+  resetLoadedScene(viewer, options);
   viewer.animationProgress = 0;
   // The backend stream ends at 45 %: the upper half is this build.
   loadOrchestrator.loadingProgress = { stage: "Fetching Scene Manifest", percent: 50 };
@@ -258,9 +261,10 @@ export async function loadRustScene(viewer: RendererKit) {
   // off, in which case the bar must still clear).
   let textureHandoff = false;
   let finished = false;
+  let integrated = false;
   try {
     const group = await renderState.loadRenderScene(
-      stageState.stageInfo?.start_time_code ?? 0,
+      options.time ?? stageState.stageInfo?.start_time_code ?? 0,
       loadOrchestrator.dependencies ?? {},
       (stage, percent) => (loadOrchestrator.loadingProgress = { stage, percent }),
       (progress) => {
@@ -278,6 +282,7 @@ export async function loadRustScene(viewer: RendererKit) {
     );
     if (group) {
       integrateScene(viewer, group);
+      integrated = true;
     } else if (renderState.status === "error") {
       loadOrchestrator.openErrorModal("Error Rendering USD:\n\n" + renderState.error);
     }
@@ -287,6 +292,11 @@ export async function loadRustScene(viewer: RendererKit) {
       loadOrchestrator.loadingProgress = null;
     }
   }
+  return integrated;
+}
+
+export async function loadRustScene(viewer: RendererKit): Promise<void> {
+  await runSceneLoad(viewer);
 }
 
 // An edit landed: renderState re-fetches the affected prims' transforms
@@ -325,14 +335,13 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
         }
       : null;
   // A same-stage structural fallback rebuild reuses the stage's decoded
-  // textures, UDIM atlases and parsed MaterialX documents.
-  resetLoadedScene(viewer, { keepCaches: true });
-  // The fallback runs untracked: clear any texture progress stranded by the
-  // superseded load instead of leaving the bar frozen on Loading Textures.
-  loadOrchestrator.loadingProgress = null;
-  const group = await renderState.loadRenderScene(renderState.time ?? 0, loadOrchestrator.dependencies ?? {});
-  if (!group) return false;
-  integrateScene(viewer, group);
+  // textures, UDIM atlases and parsed MaterialX documents; routing through
+  // the load path surfaces failures in the error modal.
+  const rebuilt = await runSceneLoad(viewer, {
+    keepCaches: true,
+    time: renderState.time ?? 0,
+  });
+  if (!rebuilt) return false;
   if (view && viewer.camera && viewer.controls && !viewer.pinnedCamera) {
     viewer.camera.position.copy(view.position);
     viewer.controls.target.copy(view.target);
