@@ -232,6 +232,9 @@ fn resolved_entry(identifier: &str, root_dir: &Path) -> DependencyEntry {
     }
 }
 
+/// Cap on remote dependencies one load may fetch.
+const MAX_REMOTE_DEPENDENCIES: usize = 32;
+
 /// Fetches the remote dependencies a scan found into the download cache.
 /// A failed fetch aborts the whole load: the caller turns this error into a
 /// usd-load-error event instead of a silently unresolved dependency.
@@ -239,8 +242,15 @@ pub fn resolve_remote_dependencies(
     scan: &mut DependencyScan,
     server_url: &str,
 ) -> Result<(), String> {
-    if !scan.entries.iter().any(|e| is_remote(&e.key)) {
+    let remote_count = scan.entries.iter().filter(|e| is_remote(&e.key)).count();
+    if remote_count == 0 {
         return Ok(());
+    }
+    if remote_count > MAX_REMOTE_DEPENDENCIES {
+        return Err(format!(
+            "Refusing to resolve {} remote dependencies: limit is {}",
+            remote_count, MAX_REMOTE_DEPENDENCIES
+        ));
     }
     let cache_dir = get_usdbee_cache_dir();
     fs::create_dir_all(&cache_dir)
@@ -570,6 +580,42 @@ mod tests {
         assert_eq!(dep.node.size_bytes, Some(8));
         assert!(dep.node.error_msg.is_none());
         assert!(!dep.node.path.starts_with("http"), "path is the cache file");
+    }
+
+    #[test]
+    fn remote_dependency_count_over_cap_is_rejected() {
+        let entries = (0..=MAX_REMOTE_DEPENDENCIES)
+            .map(|i| {
+                let url = format!("http://127.0.0.1:1/dep{}.png", i);
+                DependencyEntry {
+                    key: url.clone(),
+                    node: UsdDependencyNode {
+                        path: url,
+                        resolved: false,
+                        size_bytes: None,
+                        fallback_color: None,
+                        error_msg: None,
+                    },
+                }
+            })
+            .collect();
+        let mut deps = DependencyScan {
+            root: PathBuf::new(),
+            entries,
+            degraded: false,
+        };
+
+        let err = resolve_remote_dependencies(&mut deps, "")
+            .expect_err("remote count above the cap must be refused before any fetch");
+        let count = (MAX_REMOTE_DEPENDENCIES + 1).to_string();
+        let cap = MAX_REMOTE_DEPENDENCIES.to_string();
+        assert!(
+            err.contains(&count) && err.contains(&cap),
+            "error must list the count {} and the cap {}, got: {}",
+            count,
+            cap,
+            err
+        );
     }
 
     // Regression for the original remote_fetch_failure flake: the download
