@@ -270,21 +270,19 @@
           {/if}
         {:else if format === "mp4"}
           <div class="setting-group">
-            <div class="setting-group">
-              <label class="range-label" for="mp4_quality_slider">
-                <span>Quality</span>
-                <span>{mp4Quality.toFixed(1)}</span>
-              </label>
-              <input
-                id="mp4_quality_slider"
-                type="range"
-                min="0.1"
-                max="1"
-                step="0.1"
-                bind:value={mp4Quality}
-                class="export-slider"
-              />
-            </div>
+            <label class="range-label" for="mp4_quality_slider">
+              <span>Quality</span>
+              <span>{mp4Quality.toFixed(1)}</span>
+            </label>
+            <input
+              id="mp4_quality_slider"
+              type="range"
+              min="0.1"
+              max="1"
+              step="0.1"
+              bind:value={mp4Quality}
+              class="export-slider"
+            />
             <label
               class="checkbox-label"
               title="Adds loop metadata that supported players use for auto-replay"

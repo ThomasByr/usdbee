@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const tauri = vi.hoisted(() => ({
   calls: [] as Array<{ cmd: string; args: unknown; options: unknown }>,
-  savePath: "/tmp/out.mp4",
+  savePath: "/tmp/out.mp4" as string | null,
   failOn: null as string | null,
   nextSession: 1,
   onInvoke: null as ((cmd: string) => void) | null,
@@ -39,10 +39,6 @@ const stillBlobReads: Array<{ type?: string; quality?: number }> = [];
 Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
   configurable: true,
   value: () => ({ drawImage: () => captureLog.push("read") }),
-});
-Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", {
-  configurable: true,
-  value: (callback: BlobCallback) => callback(new Blob([new Uint8Array([1, 2, 3])])),
 });
 
 // `log` is the read/write order across one export; a read without an
@@ -406,6 +402,29 @@ describe("rust mp4 encoder", () => {
 
   it("does not start an encoder session when aborted during the save dialog", async () => {
     const abort = new AbortController();
+    vi.mocked(save).mockImplementationOnce(async () => {
+      abort.abort();
+      return tauri.savePath;
+    });
+    const context = makeContext([]);
+    context.signal = abort.signal;
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      context,
+      { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.04 } },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(tauri.calls).toEqual([]);
+    expect(completed).not.toHaveBeenCalled();
+  });
+
+  it("does not complete when the modal closes and the save dialog returns null", async () => {
+    const abort = new AbortController();
+    tauri.savePath = null;
     vi.mocked(save).mockImplementationOnce(async () => {
       abort.abort();
       return tauri.savePath;

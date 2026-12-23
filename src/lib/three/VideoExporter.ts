@@ -162,10 +162,11 @@ export async function runExport(
         ],
       });
 
+      throwIfAborted(signal);
+
       if (!path) {
         onComplete();
       } else {
-        throwIfAborted(signal);
         onProgress("Preparing Video Engine...", 0);
 
         const startTime = config.mp4Crop ? config.mp4Crop.start : 0;

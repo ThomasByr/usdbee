@@ -154,8 +154,9 @@ pub fn video_encode_frame(
     let session = sessions
         .get_mut(&id)
         .ok_or_else(|| format!("no encode session with id {id}"))?;
+    session.encoder.push_jpeg(jpeg)?;
     session.last_used = Instant::now();
-    session.encoder.push_jpeg(jpeg)
+    Ok(())
 }
 
 #[tauri::command]
@@ -1094,6 +1095,37 @@ mod tests {
         .expect("finish with loop header should succeed");
         let bytes = std::fs::read(path).expect("read mp4");
         assert!(bytes
+            .windows(LOOP_ATOM.len())
+            .any(|window| window == LOOP_ATOM));
+    }
+
+    #[test]
+    fn finish_without_loop_header_omits_loop_metadata() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let id = start_session(&webview, 16, 16, 30, None);
+        call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(id),
+            None,
+            None,
+        )
+        .expect("push fixture frame");
+        let path = dir.path().join("plain.mp4");
+        call(
+            &webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(path.to_string_lossy().as_ref()),
+            None,
+        )
+        .expect("finish without loop header should succeed");
+        let bytes = std::fs::read(path).expect("read mp4");
+        assert!(!bytes
             .windows(LOOP_ATOM.len())
             .any(|window| window == LOOP_ATOM));
     }
