@@ -1198,6 +1198,55 @@ describe("buildScene", () => {
     expect((mesh.material as THREE.MeshPhysicalMaterial).color.g).toBe(0);
   });
 
+  it("replays a stored fallback color only onto materials matching the missing texture", async () => {
+    const manifest = [
+      node({
+        path: "/World/Wood",
+        name: "Wood",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: "/World/Looks/Wood",
+      }),
+      node({
+        path: "/World/Box",
+        name: "Box",
+        type_name: "Mesh",
+        has_geometry: true,
+        material: "/World/Looks/Box",
+      }),
+    ];
+    const infos: Record<string, MaterialInfo> = {
+      "/World/Looks/Wood": {
+        name: "WoodMat",
+        surface: {
+          ...greenSurface(),
+          textures: [{ input: "diffuseColor", file_path: "/cache/wood.png", st_primvar: "st" }],
+        },
+      },
+      "/World/Looks/Box": { name: "BoxMat", surface: greenSurface() },
+    };
+    const group = await buildScene(
+      manifest,
+      fetchers({
+        getMaterial: vi.fn(async (binding: string) => infos[binding]!),
+        loadTexture: vi.fn(async () => {
+          throw new Error("missing texture");
+        }),
+      }),
+      { "/cache/wood.png": { fallback_color: "#ff0000" } },
+    );
+    await flush();
+
+    const wood = group.getObjectByName("/World/Wood")!.children[0] as THREE.Mesh;
+    const box = group.getObjectByName("/World/Box")!.children[0] as THREE.Mesh;
+    const woodMaterial = wood.material as THREE.MeshPhysicalMaterial;
+    const boxMaterial = box.material as THREE.MeshPhysicalMaterial;
+    expect(woodMaterial.color.r).toBeCloseTo(1);
+    expect(woodMaterial.color.g).toBe(0);
+    expect(boxMaterial.color.r).toBe(0);
+    expect(boxMaterial.color.g).toBe(1);
+  });
+
   it("disposes every material-owned texture with the scene", () => {
     const textures = [new THREE.Texture(), new THREE.Texture(), new THREE.Texture()];
     const spies = textures.map((texture) => vi.spyOn(texture, "dispose"));

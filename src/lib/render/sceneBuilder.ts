@@ -296,7 +296,7 @@ function fallbackColorFor(info: MaterialInfo, dependencies: FallbackDependencies
         (info.surface?.textures ?? []).some((texture) => stem(texture.file_path) === dependencyStem))
     );
   });
-  return (match ?? entries[0])?.[1].fallback_color ?? null;
+  return match?.[1].fallback_color ?? null;
 }
 
 interface NodeMaterial {

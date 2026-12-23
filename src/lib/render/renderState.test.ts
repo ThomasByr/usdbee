@@ -1472,7 +1472,7 @@ describe("renderState.setStageTime", () => {
     });
     mockIpc(() => [shape]);
     await renderState.loadRenderScene(0, {
-      "/Textures/Bark.png": { fallback_color: "#00ff00" },
+      "/Textures/Shape.png": { fallback_color: "#00ff00" },
     });
     await renderState.setStageTime(5);
     mockedInvoke.mockClear();

@@ -73,9 +73,8 @@ export function convertMaterial(
   }
 
   applyDisplacement(material, info.displacement, loadTexture);
-  // No map has landed yet, so the textured case renders as the untextured one
-  // until its clone arrives (attachSlot re-runs this rule with hasMap = true).
-  applyFallbackColor(material, info, surface, false, fallbackColor);
+  // No map has landed yet; attachSlot re-runs the fallback rule when the map arrives.
+  applyFallbackColor(material, info, surface, fallbackColor);
   // Bases for the global material scales: kept per material so repeated
   // syncs never compound and a map slot can reset its base on arrival.
   material.userData.authoredRoughness = material.roughness;
@@ -159,7 +158,7 @@ function attachSlot(
   // An opacity texture blends per-pixel, so the whole material must render in the transparent pass.
   if (slot === "alphaMap") material.transparent = true;
   applyValueScale(material, slot, input);
-  if (slot === "map") applyFallbackColor(material, info, surface, true, fallbackColor);
+  if (slot === "map") applyFallbackColor(material, info, surface, fallbackColor);
   // Re-apply the live settings over the neutral bases and the new map slot.
   onAttach?.(material);
   material.needsUpdate = true;
@@ -612,7 +611,7 @@ function applyAtlas(
   material.map = UDIM_STAND_IN;
   material.userData.udimAtlas = built.atlas;
   applyValueScale(material, "map", input);
-  applyFallbackColor(material, info, surface, true, fallbackColor);
+  applyFallbackColor(material, info, surface, fallbackColor);
 
   const indexed = built.layers.slice(0, UDIM_MAX_TILES);
   const cells = new Float32Array(UDIM_MAX_TILES * 2);
@@ -766,23 +765,25 @@ function applyConstantColor(material: THREE.MeshPhysicalMaterial, surface: Previ
 }
 
 // Fallback color, ported from the +page.svelte replaceWithColor logic: apply
-// the chosen color when the material has no map, or when the material name
-// matches the basename (sans extension) of one of its textures.
+// the chosen color only when the material name matches a texture stem, or when
+// it has no textures and the caller matched the missing dependency by name.
 function applyFallbackColor(
   material: THREE.MeshPhysicalMaterial,
   info: MaterialInfo,
   surface: PreviewSurface | null,
-  hasMap: boolean,
   fallbackColor: string | null,
 ): void {
   if (fallbackColor === null) return;
   const name = info.name.toLowerCase();
-  const matchesTexture = (surface?.textures ?? []).some((texture) => {
-    const base = texture.file_path.split(/[\\/]/).pop() ?? "";
-    const stem = base.split(".")[0]?.toLowerCase() ?? "";
-    return stem !== "" && name.includes(stem);
-  });
-  if (!hasMap || matchesTexture) {
+  const textures = surface?.textures ?? [];
+  const matchesTexture =
+    textures.length === 0 ||
+    textures.some((texture) => {
+      const base = texture.file_path.split(/[\\/]/).pop() ?? "";
+      const stem = base.split(".")[0]?.toLowerCase() ?? "";
+      return stem !== "" && name.includes(stem);
+    });
+  if (matchesTexture) {
     material.color = new THREE.Color(fallbackColor);
   }
 }

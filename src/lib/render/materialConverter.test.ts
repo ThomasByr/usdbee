@@ -92,7 +92,7 @@ describe("convertMaterial", () => {
   it("clears a failed async diffuse texture and restores fallback color", async () => {
     const material = convertMaterial(
       {
-        name: "Brick",
+        name: "CheckerBrick",
         surface: surface({ textures: [textureInput()] }),
       },
       "#ff0000",
