@@ -5109,7 +5109,7 @@ dependencies = [
 
 [[package]]
 name = "usdbee"
-version = "1.4.1"
+version = "1.4.2"
 dependencies = [
  "dirs 5.0.1",
  "exr",
