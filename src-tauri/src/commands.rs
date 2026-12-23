@@ -123,11 +123,21 @@ pub(crate) fn sanitize_entry_name(entry: &str, out_dir: &Path) -> Option<std::pa
     Some(out_path)
 }
 
+const MAX_EXTRACTED_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
 fn extract_archive<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     out_dir: &Path,
 ) -> Result<String, String> {
-    let result = extract_archive_inner(archive, out_dir);
+    extract_archive_inner(archive, out_dir, MAX_EXTRACTED_BYTES)
+}
+
+fn extract_archive_inner<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    out_dir: &Path,
+    cap: u64,
+) -> Result<String, String> {
+    let result = extract_into(archive, out_dir, cap);
     if result.is_err() {
         // Rejected or corrupt archives must not leave partially extracted
         // content behind; cleanup is best-effort and the original error wins.
@@ -136,13 +146,15 @@ fn extract_archive<R: std::io::Read + std::io::Seek>(
     result
 }
 
-fn extract_archive_inner<R: std::io::Read + std::io::Seek>(
+fn extract_into<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     out_dir: &Path,
+    cap: u64,
 ) -> Result<String, String> {
     fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let mut root_file: Option<String> = None;
     let mut first_file: Option<String> = None;
+    let mut total_bytes: u64 = 0;
 
     for i in 0..archive.len() {
         let mut file = archive
@@ -158,6 +170,12 @@ fn extract_archive_inner<R: std::io::Read + std::io::Seek>(
         if file.is_dir() {
             fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
             continue;
+        }
+        total_bytes = total_bytes
+            .checked_add(file.size())
+            .ok_or_else(|| format!("Archive exceeds extraction cap of {} bytes", cap))?;
+        if total_bytes > cap {
+            return Err(format!("Archive exceeds extraction cap of {} bytes", cap));
         }
         if let Some(parent) = outpath.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -859,6 +877,34 @@ mod tests {
             !out_dir.exists(),
             "a rejected archive must not leave partially extracted content"
         );
+    }
+
+    #[test]
+    fn extraction_cap_refuses_when_total_exceeds_cap() {
+        let kb = vec![b'a'; 1024];
+        let bytes = make_zip(&[("assets/a.bin", &kb), ("assets/b.bin", &kb)]);
+        let tmp = tempfile::tempdir().unwrap();
+        let out_dir = tmp.path().join("extracted");
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+
+        let result = extract_archive_inner(&mut archive, &out_dir, 1024);
+
+        let err = result.unwrap_err();
+        assert!(err.contains("1024"), "error must mention the cap: {err}");
+        assert!(!out_dir.exists(), "capped extraction must remove out_dir");
+    }
+
+    #[test]
+    fn extraction_cap_allows_archive_at_cap() {
+        let kb = vec![b'a'; 1024];
+        let bytes = make_zip(&[("assets/a.bin", &kb)]);
+        let tmp = tempfile::tempdir().unwrap();
+        let out_dir = tmp.path().join("extracted");
+        let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+
+        let root = extract_archive_inner(&mut archive, &out_dir, 1024).unwrap();
+
+        assert_eq!(Path::new(&root), out_dir.join("assets").join("a.bin"));
     }
 
     fn fake_listing(
