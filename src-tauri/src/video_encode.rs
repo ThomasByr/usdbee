@@ -1,10 +1,15 @@
+use std::collections::HashMap;
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 
 use mp4::{
     AvcConfig, FourCC, MediaConfig, Mp4Config, Mp4Sample, Mp4Writer, TrackConfig, TrackType,
 };
 use openh264::encoder::Encoder;
 use openh264::formats::{RgbSliceU8, YUVBuffer};
+use tauri::ipc::{InvokeBody, Request};
+use tauri::State;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::JpegDecoder;
 
@@ -12,6 +17,134 @@ const MAX_WIDTH: u32 = 3840;
 const MAX_HEIGHT: u32 = 2160;
 const MAX_FPS: u32 = 1000;
 const TICKS_PER_FRAME: u32 = 1000;
+const SESSION_HEADER: &str = "x-usdbee-session";
+const PATH_HEADER: &str = "x-usdbee-path";
+
+pub struct VideoEncodeState {
+    sessions: Mutex<HashMap<u32, VideoEncoder>>,
+    next_id: AtomicU32,
+}
+
+impl Default for VideoEncodeState {
+    fn default() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+            next_id: AtomicU32::new(1),
+        }
+    }
+}
+
+fn header_str<'a>(request: &'a Request, name: &str) -> Result<&'a str, String> {
+    request
+        .headers()
+        .get(name)
+        .ok_or_else(|| format!("missing {name} header"))?
+        .to_str()
+        .map_err(|_| format!("{name} header is not ASCII"))
+}
+
+fn session_id(request: &Request) -> Result<u32, String> {
+    header_str(request, SESSION_HEADER)?
+        .parse()
+        .map_err(|_| format!("invalid {SESSION_HEADER} header"))
+}
+
+pub(crate) fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+pub fn video_encode_start(
+    width: u32,
+    height: u32,
+    fps: u32,
+    state: State<'_, VideoEncodeState>,
+) -> Result<u32, String> {
+    let encoder = VideoEncoder::new(&EncodeParams { width, height, fps })?;
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed);
+    state
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, encoder);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn video_encode_frame(
+    request: Request<'_>,
+    state: State<'_, VideoEncodeState>,
+) -> Result<(), String> {
+    let jpeg = match request.body() {
+        InvokeBody::Raw(bytes) => bytes,
+        InvokeBody::Json(_) => return Err("video_encode_frame requires a raw body".into()),
+    };
+    let id = session_id(&request)?;
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    let encoder = sessions
+        .get_mut(&id)
+        .ok_or_else(|| format!("no encode session with id {id}"))?;
+    encoder.push_jpeg(jpeg)
+}
+
+#[tauri::command]
+pub fn video_encode_finish(
+    request: Request<'_>,
+    state: State<'_, VideoEncodeState>,
+) -> Result<u64, String> {
+    let id = session_id(&request)?;
+    let encoder = state
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id)
+        .ok_or_else(|| format!("no encode session with id {id}"))?;
+    let path = percent_decode(header_str(&request, PATH_HEADER)?);
+    let bytes = encoder.finish()?;
+    crate::commands::validate_export(&path, &bytes)?;
+    std::fs::write(&path, &bytes).map_err(|e| format!("failed to write {path}: {e}"))?;
+    Ok(bytes.len() as u64)
+}
+
+#[tauri::command]
+pub fn video_encode_abort(
+    request: Request<'_>,
+    state: State<'_, VideoEncodeState>,
+) -> Result<(), String> {
+    let id = session_id(&request)?;
+    let removed = state
+        .sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+    match removed {
+        Some(_) => Ok(()),
+        None => Err(format!("no encode session with id {id}")),
+    }
+}
 
 pub struct EncodeParams {
     pub width: u32,
@@ -217,6 +350,7 @@ fn mp4_err(e: mp4::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::Manager;
 
     const FRAME_16X16: &[u8] = include_bytes!("../tests/fixtures/video/frame_16x16.jpg");
 
@@ -273,5 +407,243 @@ mod tests {
     fn bad_jpeg_refuses() {
         let mut encoder = VideoEncoder::new(&params(16, 16, 30)).expect("create encoder");
         assert!(encoder.push_jpeg(b"not a jpeg").is_err());
+    }
+
+    fn mock_app() -> tauri::App<tauri::test::MockRuntime> {
+        tauri::test::mock_builder()
+            .manage(VideoEncodeState::default())
+            .invoke_handler(tauri::generate_handler![
+                video_encode_start,
+                video_encode_frame,
+                video_encode_finish,
+                video_encode_abort
+            ])
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app should build")
+    }
+
+    fn webview(
+        app: &tauri::App<tauri::test::MockRuntime>,
+    ) -> tauri::WebviewWindow<tauri::test::MockRuntime> {
+        tauri::WebviewWindowBuilder::new(app, "main", Default::default())
+            .build()
+            .expect("mock webview should build")
+    }
+
+    fn encode_uri_component(value: &str) -> String {
+        value
+            .bytes()
+            .map(|b| match b {
+                b'A'..=b'Z'
+                | b'a'..=b'z'
+                | b'0'..=b'9'
+                | b'-'
+                | b'_'
+                | b'.'
+                | b'!'
+                | b'~'
+                | b'*'
+                | b'\''
+                | b'('
+                | b')' => (b as char).to_string(),
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    }
+
+    fn call(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        cmd: &str,
+        body: tauri::ipc::InvokeBody,
+        session: Option<u32>,
+        path: Option<&str>,
+    ) -> Result<tauri::ipc::InvokeResponseBody, String> {
+        let mut headers = tauri::http::HeaderMap::new();
+        if let Some(id) = session {
+            headers.insert(
+                SESSION_HEADER,
+                id.to_string().parse().expect("header value"),
+            );
+        }
+        if let Some(path) = path {
+            headers.insert(
+                PATH_HEADER,
+                encode_uri_component(path).parse().expect("header value"),
+            );
+        }
+        tauri::test::get_ipc_response(
+            webview,
+            tauri::webview::InvokeRequest {
+                cmd: cmd.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(any(windows, target_os = "android")) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .expect("url"),
+                body,
+                headers,
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map_err(|value| match value {
+            serde_json::Value::String(message) => message,
+            other => other.to_string(),
+        })
+    }
+
+    fn start_session(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        width: u32,
+        height: u32,
+        fps: u32,
+    ) -> u32 {
+        let body = tauri::ipc::InvokeBody::Json(serde_json::json!({
+            "width": width,
+            "height": height,
+            "fps": fps,
+        }));
+        call(webview, "video_encode_start", body, None, None)
+            .expect("start should succeed")
+            .deserialize::<u32>()
+            .expect("start returns an id")
+    }
+
+    fn sessions_len(app: &tauri::App<tauri::test::MockRuntime>) -> usize {
+        app.state::<VideoEncodeState>()
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
+    }
+
+    #[test]
+    fn percent_encoded_path_round_trips() {
+        let encoded = "%2Ftmp%2FMy%20Videos%2FCaf%C3%A9%20%E6%BC%A2%E5%AD%97.mp4";
+        assert_eq!(percent_decode(encoded), "/tmp/My Videos/Café 漢字.mp4");
+    }
+
+    #[test]
+    fn unknown_session_is_readable_error() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let baseline = sessions_len(&app);
+        let id = start_session(&webview, 16, 16, 30);
+        assert_eq!(sessions_len(&app), baseline + 1);
+
+        call(
+            &webview,
+            "video_encode_abort",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            None,
+        )
+        .expect("abort should succeed");
+        assert_eq!(sessions_len(&app), baseline, "abort must drop the session");
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("out.mp4");
+        let err = call(
+            &webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(path.to_string_lossy().as_ref()),
+        )
+        .expect_err("finish on aborted session must fail");
+        assert!(err.contains("no encode session"), "readable error: {err}");
+        assert_eq!(sessions_len(&app), baseline, "no session may leak");
+
+        let missing_header = call(
+            &webview,
+            "video_encode_abort",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            None,
+            None,
+        )
+        .expect_err("missing session header must fail");
+        assert!(
+            missing_header.contains(SESSION_HEADER),
+            "names the header: {missing_header}"
+        );
+    }
+
+    #[test]
+    fn finish_writes_validated_mp4() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let baseline = sessions_len(&app);
+
+        let id = start_session(&webview, 16, 16, 30);
+        let err = call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            None,
+        )
+        .expect_err("non-raw frame body must fail");
+        assert!(err.contains("raw"), "readable error: {err}");
+
+        call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(id),
+            None,
+        )
+        .expect("push fixture frame");
+
+        let exe_path = dir.path().join("out.exe");
+        let err = call(
+            &webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(exe_path.to_string_lossy().as_ref()),
+        )
+        .expect_err("finish to .exe must fail");
+        assert!(
+            err.contains("Unsupported export format"),
+            "whitelist error: {err}"
+        );
+        assert!(!exe_path.exists(), "invalid path must not be written");
+        assert_eq!(sessions_len(&app), baseline, "finish must drop the session");
+
+        let id = start_session(&webview, 16, 16, 30);
+        call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(id),
+            None,
+        )
+        .expect("push fixture frame");
+        let mp4_path = dir.path().join("My Café 漢字.mp4");
+        let written = call(
+            &webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(mp4_path.to_string_lossy().as_ref()),
+        )
+        .expect("finish to .mp4 should succeed")
+        .deserialize::<u64>()
+        .expect("finish returns bytes written");
+        let bytes = std::fs::read(&mp4_path).expect("mp4 file exists");
+        assert_eq!(written, bytes.len() as u64);
+
+        let reader = mp4::Mp4Reader::read_header(Cursor::new(bytes.clone()), bytes.len() as u64)
+            .expect("parsable mp4");
+        assert_eq!(reader.tracks().len(), 1);
+        let track = reader.tracks().values().next().expect("video track");
+        assert_eq!(track.width(), 16);
+        assert_eq!(track.height(), 16);
+        let track_id = track.track_id();
+        assert_eq!(reader.sample_count(track_id).expect("sample count"), 1);
     }
 }

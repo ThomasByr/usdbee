@@ -179,6 +179,7 @@ pub fn run() {
             log::info!("GPU preference: {}", gpu_report.stored_mode.label());
             app.manage(launch_options);
             app.manage(LoadGate::default());
+            app.manage(video_encode::VideoEncodeState::default());
             app.manage(window_state::WindowStateStore::load(app.handle()));
             app.manage(FrontendReady {
                 ready: AtomicBool::new(false),
@@ -308,7 +309,11 @@ pub fn run() {
             webkit_compat::compat_status,
             webkit_compat::set_compat_pref,
             gpu_prefs::gpu_status,
-            gpu_prefs::set_gpu_pref
+            gpu_prefs::set_gpu_pref,
+            video_encode::video_encode_start,
+            video_encode::video_encode_frame,
+            video_encode::video_encode_finish,
+            video_encode::video_encode_abort
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
