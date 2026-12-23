@@ -75,9 +75,10 @@ You can also run the application in development mode with:
 npm run tauri dev
 ```
 
-### Generating bundles
+### Generating unsigned bundles for yourself
 
-Bundles are located in `src-tauri/target/release/bundle`. You can bundle an existing release target with:
+Bundles are located in `src-tauri/target/release/bundle`. You can generate unsigned bundles --
+given you remove the `"updater"` entry in [tauri.conf.json](src-tauri/tauri.conf.json), with:
 
 ```sh
 npm run tauri bundle
