@@ -5,16 +5,10 @@ mod common;
 
 use common::spawn_stage_owner;
 use usdbee_lib::parser::{resolve_remote_dependencies, scan_dependencies};
+use usdbee_lib::stage;
 use usdbee_lib::stage::{
-    open_stage, request_animated_pose, request_animated_pose_batch, request_edit_target,
-    request_export_layer_text, request_geometry_batch, request_geometry_data,
-    request_import_layer_text, request_list_dirty_layers, request_list_stage_layers,
-    request_list_variant_sets, request_material_batch, request_material_data, request_redo,
-    request_save_layers, request_save_stage_as_usdz, request_scene_manifest,
-    request_set_attribute_value, request_set_attribute_values, request_set_edit_target,
-    request_set_prim_metadata, request_set_prim_texture, request_set_variant_selection,
-    request_stage_cameras, request_stage_details, request_stage_lights, request_stage_tree,
-    request_time_codes, request_undo, request_undo_state, serialize_tree, PrimNode, StageRequest,
+    open_stage, request_set_variant_selection, request_stage_details, request_stage_tree,
+    serialize_tree, PrimNode, StageRequest,
 };
 use usdbee_lib::values::PrimDetails;
 
@@ -435,101 +429,228 @@ fn missing_stage_id_is_a_readable_refusal() {
 // the id lookup is the readable refusal for every command shape.
 #[test]
 fn every_command_shape_refuses_without_a_stage() {
-    const NO_STAGE_ID: u64 = 0;
-    let state = spawn_stage_owner();
-    let payload = || usdbee_lib::values::ValuePayload {
-        r#type: "float".to_string(),
-        data: serde_json::json!(1.0),
-        truncated: None,
-        count: None,
+    use tauri::Manager;
+
+    let app = tauri::test::mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            stage::get_stage_tree,
+            stage::get_prim_details,
+            stage::list_variant_sets,
+            stage::get_scene_manifest,
+            stage::get_time_codes,
+            stage::get_geometry_data,
+            stage::get_geometry_batch,
+            stage::get_animated_pose,
+            stage::get_animated_pose_batch,
+            stage::get_material_data,
+            stage::get_material_batch,
+            stage::get_stage_lights,
+            stage::get_stage_cameras,
+            stage::set_attribute_value,
+            stage::set_attribute_values,
+            stage::set_prim_metadata,
+            stage::set_variant_selection,
+            stage::set_prim_texture,
+            stage::get_edit_target,
+            stage::set_edit_target,
+            stage::list_dirty_layers,
+            stage::save_layers,
+            stage::save_stage_as_usdz,
+            stage::undo_stage_edit,
+            stage::redo_stage_edit,
+            stage::get_undo_state,
+            stage::export_layer_text,
+            stage::import_layer_text,
+            stage::list_stage_layers,
+        ])
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("mock app should build");
+    app.manage(stage::StageState::new(stage::noop_sink()));
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .expect("mock webview should build");
+
+    let call = |cmd: &str, args: serde_json::Value| -> Result<(), String> {
+        tauri::test::get_ipc_response(
+            &webview,
+            tauri::webview::InvokeRequest {
+                cmd: cmd.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(any(windows, target_os = "android")) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .expect("url"),
+                body: tauri::ipc::InvokeBody::Json(args),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|_| ())
+        .map_err(|value| match value {
+            serde_json::Value::String(message) => message,
+            other => other.to_string(),
+        })
     };
 
     macro_rules! refuses {
-        ($shape:literal, |$sender:ident| $call:expr) => {{
-            let refused: Result<(), String> = (|| {
-                let $sender = state.state.sender(NO_STAGE_ID)?;
-                $call.map(|_| ())
-            })();
-            let error = refused.expect_err(concat!($shape, " must refuse without a stage"));
+        ($shape:literal, $cmd:literal, $args:expr) => {{
+            let error =
+                call($cmd, $args).expect_err(concat!($shape, " must refuse without a stage"));
             assert_eq!(error, "no stage 0", "{}", $shape);
         }};
     }
 
-    refuses!("tree", |sender| request_stage_tree(&sender));
-    refuses!("details", |sender| request_stage_details(
-        &sender, "/World", None
-    ));
-    refuses!("variant sets", |sender| request_list_variant_sets(&sender));
-    refuses!("manifest", |sender| request_scene_manifest(&sender, None));
-    refuses!("time codes", |sender| request_time_codes(&sender));
-    refuses!("geometry", |sender| request_geometry_data(
-        &sender, "/World", None
-    ));
-    refuses!("geometry batch", |sender| request_geometry_batch(
-        &sender,
-        &[],
-        None
-    ));
-    refuses!("animated pose", |sender| request_animated_pose(
-        &sender, None
-    ));
-    refuses!("animated pose batch", |sender| request_animated_pose_batch(
-        &sender,
-        &[]
-    ));
-    refuses!("material", |sender| request_material_data(
-        &sender, "/World"
-    ));
-    refuses!("material batch", |sender| request_material_batch(
-        &sender,
-        &[]
-    ));
-    refuses!("lights", |sender| request_stage_lights(&sender));
-    refuses!("cameras", |sender| request_stage_cameras(&sender));
-    refuses!("set value", |sender| request_set_attribute_value(
-        &sender,
-        "/World",
-        "radius",
-        &payload(),
-        None
-    ));
-    refuses!("set values", |sender| request_set_attribute_values(
-        &sender,
-        "/World",
-        &[]
-    ));
-    refuses!("metadata", |sender| request_set_prim_metadata(
-        &sender,
-        "/World",
-        "active",
-        &payload()
-    ));
-    refuses!("variant", |sender| request_set_variant_selection(
-        &sender, "/World", "color", None
-    ));
-    refuses!("texture", |sender| request_set_prim_texture(
-        &sender, "/World", None
-    ));
-    refuses!("edit target", |sender| request_edit_target(&sender));
-    refuses!("set edit target", |sender| request_set_edit_target(
-        &sender, None
-    ));
-    refuses!("dirty layers", |sender| request_list_dirty_layers(&sender));
-    refuses!("save layers", |sender| request_save_layers(&sender, &[]));
-    refuses!("save usdz", |sender| request_save_stage_as_usdz(
-        &sender,
-        "/tmp/out.usdz"
-    ));
-    refuses!("undo", |sender| request_undo(&sender));
-    refuses!("redo", |sender| request_redo(&sender));
-    refuses!("undo state", |sender| request_undo_state(&sender));
-    refuses!("export text", |sender| request_export_layer_text(
-        &sender, "root"
-    ));
-    refuses!("import text", |sender| request_import_layer_text(
-        &sender, "root", ""
-    ));
-    refuses!("stage layers", |sender| request_list_stage_layers(&sender));
+    let payload = || serde_json::json!({ "type": "float", "data": 1.0 });
+
+    refuses!(
+        "tree",
+        "get_stage_tree",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "details",
+        "get_prim_details",
+        serde_json::json!({ "stageId": 0, "path": "/World", "time": null })
+    );
+    refuses!(
+        "variant sets",
+        "list_variant_sets",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "manifest",
+        "get_scene_manifest",
+        serde_json::json!({ "stageId": 0, "time": null })
+    );
+    refuses!(
+        "time codes",
+        "get_time_codes",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "geometry",
+        "get_geometry_data",
+        serde_json::json!({ "stageId": 0, "path": "/World", "time": null })
+    );
+    refuses!(
+        "geometry batch",
+        "get_geometry_batch",
+        serde_json::json!({ "stageId": 0, "paths": [], "time": null })
+    );
+    refuses!(
+        "animated pose",
+        "get_animated_pose",
+        serde_json::json!({ "stageId": 0, "time": null })
+    );
+    refuses!(
+        "animated pose batch",
+        "get_animated_pose_batch",
+        serde_json::json!({ "stageId": 0, "times": [] })
+    );
+    refuses!(
+        "material",
+        "get_material_data",
+        serde_json::json!({ "stageId": 0, "path": "/World" })
+    );
+    refuses!(
+        "material batch",
+        "get_material_batch",
+        serde_json::json!({ "stageId": 0, "paths": [] })
+    );
+    refuses!(
+        "lights",
+        "get_stage_lights",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "cameras",
+        "get_stage_cameras",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "set value",
+        "set_attribute_value",
+        serde_json::json!({ "stageId": 0, "path": "/World", "name": "radius", "value": payload(), "time": null })
+    );
+    refuses!(
+        "set values",
+        "set_attribute_values",
+        serde_json::json!({ "stageId": 0, "path": "/World", "writes": [] })
+    );
+    refuses!(
+        "metadata",
+        "set_prim_metadata",
+        serde_json::json!({ "stageId": 0, "path": "/World", "key": "active", "value": payload() })
+    );
+    refuses!(
+        "variant",
+        "set_variant_selection",
+        serde_json::json!({ "stageId": 0, "path": "/World", "variantSet": "color", "selection": null })
+    );
+    refuses!(
+        "texture",
+        "set_prim_texture",
+        serde_json::json!({ "stageId": 0, "path": "/World", "texturePath": null })
+    );
+    refuses!(
+        "edit target",
+        "get_edit_target",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "set edit target",
+        "set_edit_target",
+        serde_json::json!({ "stageId": 0, "identifier": null })
+    );
+    refuses!(
+        "dirty layers",
+        "list_dirty_layers",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "save layers",
+        "save_layers",
+        serde_json::json!({ "stageId": 0, "requests": [] })
+    );
+    refuses!(
+        "save usdz",
+        "save_stage_as_usdz",
+        serde_json::json!({ "stageId": 0, "path": "/tmp/out.usdz" })
+    );
+    refuses!(
+        "undo",
+        "undo_stage_edit",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "redo",
+        "redo_stage_edit",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "undo state",
+        "get_undo_state",
+        serde_json::json!({ "stageId": 0 })
+    );
+    refuses!(
+        "export text",
+        "export_layer_text",
+        serde_json::json!({ "stageId": 0, "identifier": "root" })
+    );
+    refuses!(
+        "import text",
+        "import_layer_text",
+        serde_json::json!({ "stageId": 0, "identifier": "root", "text": "" })
+    );
+    refuses!(
+        "stage layers",
+        "list_stage_layers",
+        serde_json::json!({ "stageId": 0 })
+    );
 }
 
 #[test]
