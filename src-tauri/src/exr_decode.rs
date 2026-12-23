@@ -420,14 +420,16 @@ fn capped_pixel_count(width: usize, height: usize) -> Result<usize, String> {
 fn precheck_exr_dimensions(path: &Path) -> Result<(), String> {
     let meta = exr::meta::MetaData::read_from_file(path, false)
         .map_err(|error| format!("failed to decode EXR {}: {error}", path.display()))?;
-    let header = meta.headers.first().ok_or_else(|| {
-        format!(
+    if meta.headers.is_empty() {
+        return Err(format!(
             "failed to decode EXR {}: file contains no layers",
             path.display()
-        )
-    })?;
-    capped_pixel_count(header.layer_size.width(), header.layer_size.height())
-        .map_err(|error| format!("failed to decode EXR {}: {error}", path.display()))?;
+        ));
+    }
+    for header in &meta.headers {
+        capped_pixel_count(header.layer_size.width(), header.layer_size.height())
+            .map_err(|error| format!("failed to decode EXR {}: {error}", path.display()))?;
+    }
     Ok(())
 }
 
@@ -1099,6 +1101,41 @@ mod tests {
         let _ = fs::remove_file(&hostile);
 
         decode_exr_frame(&fixture("tiny_4x2.exr"), 2048).expect("tiny fixture decodes");
+    }
+
+    #[test]
+    fn precheck_rejects_oversized_later_part() {
+        let meta = exr::meta::MetaData::read_from_file(fixture("tiny_4x2.exr"), false)
+            .expect("read tiny meta");
+        let mut oversized = meta.headers[0].clone();
+        oversized.layer_size = exr::math::Vec2(10_000, 10_000);
+
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&[0x76, 0x2f, 0x31, 0x01]);
+        bytes.extend_from_slice(&(2_u32 | (1 << 12)).to_le_bytes());
+        meta.headers[0]
+            .write(&mut bytes)
+            .expect("write small part header");
+        oversized
+            .write(&mut bytes)
+            .expect("write oversized part header");
+        bytes.push(0); // sequence end of the multi-part header list
+
+        let path = std::env::temp_dir().join(format!(
+            "usdbee_exr_decode_multipart_{}.exr",
+            std::process::id()
+        ));
+        fs::write(&path, &bytes).expect("write multipart fixture");
+        let parsed =
+            exr::meta::MetaData::read_from_file(&path, false).expect("read multipart meta");
+        assert_eq!(parsed.headers.len(), 2);
+        assert_eq!(parsed.headers[0].layer_size.width(), 4);
+        assert_eq!(parsed.headers[1].layer_size.width(), 10_000);
+
+        let error = precheck_exr_dimensions(&path).unwrap_err();
+        let _ = fs::remove_file(&path);
+        assert!(error.contains("10000"), "unexpected error: {error}");
+        assert!(error.contains("64"), "unexpected error: {error}");
     }
 
     #[test]
