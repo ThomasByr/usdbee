@@ -707,6 +707,9 @@ fn spawn_stage_owner_for(
             let mut warm: Warmup = None;
             // The warmup's only off switch (dev/test): see SetWarmupEnabled.
             let mut warmup_enabled = true;
+            // Set when a warm step's evaluation panicked: the caches may hold
+            // torn state, so the idle branch blocks until the next Open.
+            let mut warmup_poisoned = false;
             // When the last pose or codes request was served: the idle gap warms
             // only once this is WARMUP_QUIET_MS old, so playback's queue gaps are
             // not spent on warm steps. `None` = no such request yet (a fresh open),
@@ -719,22 +722,32 @@ fn spawn_stage_owner_for(
                     // command that arrived meanwhile is served before the next.
                     Err(mpsc::TryRecvError::Empty)
                         if warmup_enabled
+                            && !warmup_poisoned
                             && last_pose_at.is_none_or(|at| {
                                 at.elapsed() >= Duration::from_millis(WARMUP_QUIET_MS)
-                            })
-                            && warm_one_step(
-                                current_stage.as_deref(),
-                                &mut mesh_cache,
-                                &mut pose_frames,
-                                &mut resolve_memo,
-                                &mut skel_cache,
-                                &mut transform_memo,
-                                &mut xform_queries,
-                                &mut manifest_skeleton,
-                                &mut warm,
-                            ) =>
+                            }) =>
                     {
-                        continue;
+                        match warm_one_step(
+                            current_stage.as_deref(),
+                            &mut mesh_cache,
+                            &mut pose_frames,
+                            &mut resolve_memo,
+                            &mut skel_cache,
+                            &mut transform_memo,
+                            &mut xform_queries,
+                            &mut manifest_skeleton,
+                            &mut warm,
+                        ) {
+                            WarmStep::Stepped(true) => continue,
+                            WarmStep::Poisoned => {
+                                warmup_poisoned = true;
+                                continue;
+                            }
+                            WarmStep::Stepped(false) => match receiver.recv() {
+                                Ok(request) => request,
+                                Err(_) => break,
+                            },
+                        }
                     }
                     // Still inside the quiet window: sleep only the remainder of
                     // it, so an owner left idle after a load or a pause wakes up
@@ -742,6 +755,7 @@ fn spawn_stage_owner_for(
                     // command arriving meanwhile still returns immediately.
                     Err(mpsc::TryRecvError::Empty)
                         if warmup_enabled
+                            && !warmup_poisoned
                             && last_pose_at.is_some_and(|at| {
                                 at.elapsed() < Duration::from_millis(WARMUP_QUIET_MS)
                             }) =>
@@ -801,6 +815,7 @@ fn spawn_stage_owner_for(
                             transform_memo.clear();
                             xform_queries.clear();
                             warm = None;
+                            warmup_poisoned = false;
                             manifest_skeleton = None;
                             stage_tree = None;
                             resolve_memo.clear();
@@ -1724,13 +1739,19 @@ fn spawn_stage_owner_for(
     }
 }
 
-fn panic_reply<T>(payload: Box<dyn Any + Send>) -> Result<T, String> {
-    let message = payload
+fn panic_message(payload: &(dyn Any + Send)) -> String {
+    payload
         .downcast_ref::<&str>()
         .map(|message| (*message).to_owned())
         .or_else(|| payload.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "unknown panic".to_string());
-    Err(format!("internal stage error: {}", message))
+        .unwrap_or_else(|| "unknown panic".to_string())
+}
+
+fn panic_reply<T>(payload: Box<dyn Any + Send>) -> Result<T, String> {
+    Err(format!(
+        "internal stage error: {}",
+        panic_message(payload.as_ref())
+    ))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2215,10 +2236,35 @@ fn warm_fits(mesh_cache: &MeshCache, pose_frames: &PoseFrameCache, charge: usize
     mesh_cache.fits(charge) && pose_frames.fits(charge)
 }
 
+/// One guarded warm step's outcome: whether a step ran, or the evaluation
+/// panicked and the warmup must stop until the next Open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WarmStep {
+    Stepped(bool),
+    Poisoned,
+}
+
+/// Runs one warm step's evaluation behind a panic guard, mirroring
+/// `commands::guard_post_open`. A panic cannot escape the owner thread; it
+/// logs and reports `Poisoned` instead.
+fn guarded_pass<F: FnOnce() -> bool>(pass: F) -> WarmStep {
+    match catch_unwind(AssertUnwindSafe(pass)) {
+        Ok(stepped) => WarmStep::Stepped(stepped),
+        Err(payload) => {
+            log::error!(
+                "warmup evaluation panicked: {}",
+                panic_message(payload.as_ref())
+            );
+            WarmStep::Poisoned
+        }
+    }
+}
+
 /// Pre-evaluate the next not-yet-warm authored code, one pose per call so the
 /// owner loop can serve a command between any two. Returns whether a step ran
-/// (false = nothing queued, nothing to queue, or the list is done), which is
-/// the caller's signal to block on the queue instead of spinning.
+/// (`Stepped(false)` = nothing queued, nothing to queue, or the list is done),
+/// which is the caller's signal to block on the queue instead of spinning.
+/// A panic during evaluation is caught and reported as `Poisoned`.
 #[allow(clippy::too_many_arguments)]
 fn warm_one_step(
     stage: Option<&Stage>,
@@ -2230,12 +2276,12 @@ fn warm_one_step(
     xform_queries: &mut XformQueries,
     manifest_skeleton: &mut Option<ManifestSkeleton>,
     warm: &mut Warmup,
-) -> bool {
+) -> WarmStep {
     let Some(stage) = stage else {
         // No stage behind the queue (unloaded, or never opened): the skeleton
         // cannot be built, so blocking is the right move.
         *warm = None;
-        return false;
+        return WarmStep::Stepped(false);
     };
     if warm.is_none() {
         // A step must stay one pose. Building the skeleton here would put a
@@ -2243,46 +2289,48 @@ fn warm_one_step(
         // mid-build cannot preempt it; warm up only once the request that
         // needs the skeleton anyway has built it.
         let Some(skeleton) = manifest_skeleton.as_ref() else {
-            return false;
+            return WarmStep::Stepped(false);
         };
         *warm = Some((skeleton.time_codes.clone(), 0, 0));
     }
     let Some((codes, cursor, charge)) = warm else {
-        return false;
+        return WarmStep::Stepped(false);
     };
     if *cursor >= codes.len() {
-        return false;
+        return WarmStep::Stepped(false);
     }
     if !warm_fits(mesh_cache, pose_frames, *charge) {
         // The caches are full of frames playback still needs: a further step
         // would evict the oldest one. Done, not stalled — the codes left were
         // never going to fit.
         *cursor = codes.len();
-        return false;
+        return WarmStep::Stepped(false);
     }
     let time = codes[*cursor];
     *cursor += 1;
     let before = mesh_cache.charge() + pose_frames.charge();
-    let warmed = pose_frame_bytes(
-        stage,
-        mesh_cache,
-        pose_frames,
-        resolve_memo,
-        skel,
-        transforms,
-        xform_queries,
-        manifest_skeleton,
-        Some(time),
-    );
-    *charge = (mesh_cache.charge() + pose_frames.charge()).saturating_sub(before);
-    if let Err(error) = warmed {
-        // A code that cannot be evaluated would fail the same way on playback;
-        // stop burning idle gaps on it. Not silent: it is the only signal the
-        // warmup hit something the walk cannot read.
-        log::warn!("warmup stopped at time {}: {}", time, error);
-        *cursor = codes.len();
-    }
-    true
+    guarded_pass(|| {
+        let warmed = pose_frame_bytes(
+            stage,
+            mesh_cache,
+            pose_frames,
+            resolve_memo,
+            skel,
+            transforms,
+            xform_queries,
+            manifest_skeleton,
+            Some(time),
+        );
+        *charge = (mesh_cache.charge() + pose_frames.charge()).saturating_sub(before);
+        if let Err(error) = warmed {
+            // A code that cannot be evaluated would fail the same way on playback;
+            // stop burning idle gaps on it. Not silent: it is the only signal the
+            // warmup hit something the walk cannot read.
+            log::warn!("warmup stopped at time {}: {}", time, error);
+            *cursor = codes.len();
+        }
+        true
+    })
 }
 
 /// Post-success bookkeeping every mutation arm shares: the coarse cache
@@ -6488,8 +6536,18 @@ mod pose_frame_cache_tests {
 
 #[cfg(test)]
 mod warmup_budget_tests {
-    use super::{warm_fits, MeshCache, PoseFrameCache};
+    use super::{guarded_pass, warm_fits, MeshCache, PoseFrameCache, WarmStep};
     use std::sync::Arc;
+
+    #[test]
+    fn poisoned_pass_reports_poisoned() {
+        assert_eq!(
+            guarded_pass(|| panic!("evaluation exploded")),
+            WarmStep::Poisoned
+        );
+        assert_eq!(guarded_pass(|| true), WarmStep::Stepped(true));
+        assert_eq!(guarded_pass(|| false), WarmStep::Stepped(false));
+    }
 
     fn frame(bytes: usize) -> Arc<[u8]> {
         Arc::from(vec![0u8; bytes])
