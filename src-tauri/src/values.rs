@@ -108,23 +108,43 @@ fn nested_payload(payload: ValuePayload) -> serde_json::Value {
     serde_json::Value::Object(object)
 }
 
-fn bounded_payload(r#type: String, mut data: serde_json::Value) -> ValuePayload {
-    let mut truncated = None;
-    let mut count = None;
-    if r#type.ends_with("_array") {
-        if let Some(values) = data.as_array_mut() {
-            if values.len() > MAX_ARRAY_ELEMENTS {
-                count = Some(values.len());
-                values.truncate(MAX_ARRAY_ELEMENTS);
-                truncated = Some(true);
-            }
-        }
-    }
+fn bounded_array_json<T, F: Fn(&T) -> serde_json::Value>(
+    items: &[T],
+    to_json: F,
+) -> (serde_json::Value, Option<usize>, Option<bool>) {
+    let truncated = items.len() > MAX_ARRAY_ELEMENTS;
+    let data = items
+        .iter()
+        .take(MAX_ARRAY_ELEMENTS)
+        .map(to_json)
+        .collect::<Vec<_>>();
+    (
+        serde_json::Value::Array(data),
+        truncated.then_some(items.len()),
+        truncated.then_some(true),
+    )
+}
+
+fn array_payload<T, F: Fn(&T) -> serde_json::Value>(
+    r#type: String,
+    items: &[T],
+    to_json: F,
+) -> ValuePayload {
+    let (data, count, truncated) = bounded_array_json(items, to_json);
     ValuePayload {
         r#type,
         data,
         truncated,
         count,
+    }
+}
+
+fn bounded_payload(r#type: String, data: serde_json::Value) -> ValuePayload {
+    ValuePayload {
+        r#type,
+        data,
+        truncated: None,
+        count: None,
     }
 }
 
@@ -153,64 +173,78 @@ pub fn serialize_payload(declared: Option<&ValueTypeName>, value: &Value) -> Val
     let known: Option<(String, serde_json::Value)> = match value {
         Value::None | Value::ValueBlock => return unauthored(),
         Value::Bool(v) => Some(("bool".into(), serde_json::json!(v))),
-        Value::BoolVec(v) => Some(("bool_array".into(), serde_json::json!(v))),
+        Value::BoolVec(v) => {
+            return array_payload("bool_array".into(), v, |x| serde_json::json!(x))
+        }
         Value::Uchar(v) => Some(("uchar".into(), serde_json::json!(v))),
-        Value::UcharVec(v) => Some(("uchar_array".into(), serde_json::json!(v))),
+        Value::UcharVec(v) => {
+            return array_payload("uchar_array".into(), v, |x| serde_json::json!(x))
+        }
         Value::Int(v) => Some(("int".into(), serde_json::json!(v))),
-        Value::IntVec(v) => Some(("int_array".into(), serde_json::json!(v))),
+        Value::IntVec(v) => return array_payload("int_array".into(), v, |x| serde_json::json!(x)),
         Value::Uint(v) => Some(("uint".into(), serde_json::json!(v))),
-        Value::UintVec(v) => Some(("uint_array".into(), serde_json::json!(v))),
+        Value::UintVec(v) => {
+            return array_payload("uint_array".into(), v, |x| serde_json::json!(x))
+        }
         Value::Int64(v) => Some(("int64".into(), serde_json::json!(v))),
-        Value::Int64Vec(v) => Some(("int64_array".into(), serde_json::json!(v))),
+        Value::Int64Vec(v) => {
+            return array_payload("int64_array".into(), v, |x| serde_json::json!(x))
+        }
         Value::Uint64(v) => Some(("uint64".into(), serde_json::json!(v))),
-        Value::Uint64Vec(v) => Some(("uint64_array".into(), serde_json::json!(v))),
+        Value::Uint64Vec(v) => {
+            return array_payload("uint64_array".into(), v, |x| serde_json::json!(x))
+        }
         Value::Half(v) => Some(("half".into(), serde_json::json!(v.to_f32()))),
-        Value::HalfVec(v) => Some((
-            "half_array".into(),
-            serde_json::json!(v.iter().map(|h| h.to_f32()).collect::<Vec<_>>()),
-        )),
+        Value::HalfVec(v) => {
+            return array_payload("half_array".into(), v, |h| serde_json::json!(h.to_f32()))
+        }
         Value::Float(v) => Some(("float".into(), serde_json::json!(v))),
-        Value::FloatVec(v) => Some(("float_array".into(), serde_json::json!(v))),
+        Value::FloatVec(v) => {
+            return array_payload("float_array".into(), v, |x| serde_json::json!(x))
+        }
         Value::Double(v) => Some(("double".into(), serde_json::json!(v))),
-        Value::DoubleVec(v) => Some(("double_array".into(), serde_json::json!(v))),
+        Value::DoubleVec(v) => {
+            return array_payload("double_array".into(), v, |x| serde_json::json!(x))
+        }
         Value::TimeCode(v) => Some(("timecode".into(), serde_json::json!(v.value()))),
-        Value::TimeCodeVec(v) => Some((
-            "timecode_array".into(),
-            serde_json::json!(v.iter().map(|t| t.value()).collect::<Vec<_>>()),
-        )),
+        Value::TimeCodeVec(v) => {
+            return array_payload("timecode_array".into(), v, |t| serde_json::json!(t.value()))
+        }
         Value::String(v) => Some(("string".into(), serde_json::json!(v))),
-        Value::StringVec(v) => Some(("string_array".into(), serde_json::json!(v))),
+        Value::StringVec(v) => {
+            return array_payload("string_array".into(), v, |x| serde_json::json!(x))
+        }
         Value::Token(v) => Some(("token".into(), serde_json::json!(v.as_str()))),
-        Value::TokenVec(v) => Some((
-            "token_array".into(),
-            serde_json::json!(v.iter().map(|t| t.as_str()).collect::<Vec<_>>()),
-        )),
+        Value::TokenVec(v) => {
+            return array_payload("token_array".into(), v, |t| serde_json::json!(t.as_str()))
+        }
         Value::AssetPath(v) => Some(("assetpath".into(), serde_json::json!(v.authored_path))),
-        Value::AssetPathVec(v) => Some((
-            "assetpath_array".into(),
-            serde_json::json!(v.iter().map(|a| &a.authored_path).collect::<Vec<_>>()),
-        )),
+        Value::AssetPathVec(v) => {
+            return array_payload("assetpath_array".into(), v, |a| {
+                serde_json::json!(&a.authored_path)
+            })
+        }
         Value::Quath(q) => Some((
             "quath".into(),
             serde_json::json!([q.w.to_f32(), q.x.to_f32(), q.y.to_f32(), q.z.to_f32()]),
         )),
         Value::Quatf(q) => Some(("quatf".into(), serde_json::json!([q.w, q.x, q.y, q.z]))),
         Value::Quatd(q) => Some(("quatd".into(), serde_json::json!([q.w, q.x, q.y, q.z]))),
-        Value::QuathVec(v) => Some((
-            "quath_array".into(),
-            serde_json::json!(v
-                .iter()
-                .map(|q| [q.w.to_f32(), q.x.to_f32(), q.y.to_f32(), q.z.to_f32()])
-                .collect::<Vec<_>>()),
-        )),
-        Value::QuatfVec(v) => Some((
-            "quatf_array".into(),
-            serde_json::json!(v.iter().map(|q| [q.w, q.x, q.y, q.z]).collect::<Vec<_>>()),
-        )),
-        Value::QuatdVec(v) => Some((
-            "quatd_array".into(),
-            serde_json::json!(v.iter().map(|q| [q.w, q.x, q.y, q.z]).collect::<Vec<_>>()),
-        )),
+        Value::QuathVec(v) => {
+            return array_payload("quath_array".into(), v, |q| {
+                serde_json::json!([q.w.to_f32(), q.x.to_f32(), q.y.to_f32(), q.z.to_f32()])
+            })
+        }
+        Value::QuatfVec(v) => {
+            return array_payload("quatf_array".into(), v, |q| {
+                serde_json::json!([q.w, q.x, q.y, q.z])
+            })
+        }
+        Value::QuatdVec(v) => {
+            return array_payload("quatd_array".into(), v, |q| {
+                serde_json::json!([q.w, q.x, q.y, q.z])
+            })
+        }
         Value::Vec2h(v) => Some((
             vec_family(declared, "vec2h"),
             serde_json::json!([v.x.to_f32(), v.y.to_f32()]),
@@ -251,89 +285,82 @@ pub fn serialize_payload(declared: Option<&ValueTypeName>, value: &Value) -> Val
             vec_family(declared, "vec4i"),
             serde_json::json!([v.x, v.y, v.z, v.w]),
         )),
-        Value::Vec2hVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec2h")),
-            serde_json::json!(v
-                .iter()
-                .map(|v| [v.x.to_f32(), v.y.to_f32()])
-                .collect::<Vec<_>>()),
-        )),
-        Value::Vec2fVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec2f")),
-            serde_json::json!(v.iter().map(|v| [v.x, v.y]).collect::<Vec<_>>()),
-        )),
-        Value::Vec2dVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec2d")),
-            serde_json::json!(v.iter().map(|v| [v.x, v.y]).collect::<Vec<_>>()),
-        )),
-        Value::Vec2iVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec2i")),
-            serde_json::json!(v.iter().map(|v| [v.x, v.y]).collect::<Vec<_>>()),
-        )),
-        Value::Vec3hVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec3h")),
-            serde_json::json!(v
-                .iter()
-                .map(|v| [v.x.to_f32(), v.y.to_f32(), v.z.to_f32()])
-                .collect::<Vec<_>>()),
-        )),
-        Value::Vec3fVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec3f")),
-            serde_json::json!(v
-                .iter()
-                .map(|v| [v.x as f64, v.y as f64, v.z as f64])
-                .collect::<Vec<_>>()),
-        )),
-        Value::Vec3dVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec3d")),
-            serde_json::json!(v.iter().map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>()),
-        )),
-        Value::Vec3iVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec3i")),
-            serde_json::json!(v.iter().map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>()),
-        )),
-        Value::Vec4hVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec4h")),
-            serde_json::json!(v
-                .iter()
-                .map(|v| [v.x.to_f32(), v.y.to_f32(), v.z.to_f32(), v.w.to_f32()])
-                .collect::<Vec<_>>()),
-        )),
-        Value::Vec4fVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec4f")),
-            serde_json::json!(v
-                .iter()
-                .map(|v| [v.x as f64, v.y as f64, v.z as f64, v.w as f64])
-                .collect::<Vec<_>>()),
-        )),
-        Value::Vec4dVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec4d")),
-            serde_json::json!(v.iter().map(|v| [v.x, v.y, v.z, v.w]).collect::<Vec<_>>()),
-        )),
-        Value::Vec4iVec(v) => Some((
-            format!("{}_array", vec_family(declared, "vec4i")),
-            serde_json::json!(v.iter().map(|v| [v.x, v.y, v.z, v.w]).collect::<Vec<_>>()),
-        )),
+        Value::Vec2hVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec2h")), v, |v| {
+                serde_json::json!([v.x.to_f32(), v.y.to_f32()])
+            })
+        }
+        Value::Vec2fVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec2f")), v, |v| {
+                serde_json::json!([v.x, v.y])
+            })
+        }
+        Value::Vec2dVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec2d")), v, |v| {
+                serde_json::json!([v.x, v.y])
+            })
+        }
+        Value::Vec2iVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec2i")), v, |v| {
+                serde_json::json!([v.x, v.y])
+            })
+        }
+        Value::Vec3hVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec3h")), v, |v| {
+                serde_json::json!([v.x.to_f32(), v.y.to_f32(), v.z.to_f32()])
+            })
+        }
+        Value::Vec3fVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec3f")), v, |v| {
+                serde_json::json!([v.x as f64, v.y as f64, v.z as f64])
+            })
+        }
+        Value::Vec3dVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec3d")), v, |v| {
+                serde_json::json!([v.x, v.y, v.z])
+            })
+        }
+        Value::Vec3iVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec3i")), v, |v| {
+                serde_json::json!([v.x, v.y, v.z])
+            })
+        }
+        Value::Vec4hVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec4h")), v, |v| {
+                serde_json::json!([v.x.to_f32(), v.y.to_f32(), v.z.to_f32(), v.w.to_f32()])
+            })
+        }
+        Value::Vec4fVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec4f")), v, |v| {
+                serde_json::json!([v.x as f64, v.y as f64, v.z as f64, v.w as f64])
+            })
+        }
+        Value::Vec4dVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec4d")), v, |v| {
+                serde_json::json!([v.x, v.y, v.z, v.w])
+            })
+        }
+        Value::Vec4iVec(v) => {
+            return array_payload(format!("{}_array", vec_family(declared, "vec4i")), v, |v| {
+                serde_json::json!([v.x, v.y, v.z, v.w])
+            })
+        }
         Value::Matrix2d(m) => Some(("matrix2d".into(), serde_json::json!(m.0))),
         Value::Matrix3d(m) => Some(("matrix3d".into(), serde_json::json!(m.0))),
         Value::Matrix4d(m) => Some(("matrix4d".into(), serde_json::json!(m.0))),
-        Value::Matrix2dVec(v) => Some((
-            "matrix2d_array".into(),
-            serde_json::json!(v.iter().map(|m| m.0).collect::<Vec<_>>()),
-        )),
-        Value::Matrix3dVec(v) => Some((
-            "matrix3d_array".into(),
-            serde_json::json!(v.iter().map(|m| m.0).collect::<Vec<_>>()),
-        )),
-        Value::Matrix4dVec(v) => Some((
-            "matrix4d_array".into(),
-            serde_json::json!(v.iter().map(|m| m.0).collect::<Vec<_>>()),
-        )),
+        Value::Matrix2dVec(v) => {
+            return array_payload("matrix2d_array".into(), v, |m| serde_json::json!(m.0))
+        }
+        Value::Matrix3dVec(v) => {
+            return array_payload("matrix3d_array".into(), v, |m| serde_json::json!(m.0))
+        }
+        Value::Matrix4dVec(v) => {
+            return array_payload("matrix4d_array".into(), v, |m| serde_json::json!(m.0))
+        }
         Value::Path(v) => Some(("path".into(), serde_json::json!(v.to_string()))),
-        Value::PathVec(v) => Some((
-            "path_array".into(),
-            serde_json::json!(v.iter().map(|p| p.to_string()).collect::<Vec<_>>()),
-        )),
+        Value::PathVec(v) => {
+            return array_payload("path_array".into(), v, |p| serde_json::json!(p.to_string()))
+        }
         Value::Dictionary(values) | Value::UnregisteredDictionary(values) => Some((
             "dict".into(),
             serde_json::Value::Object(
@@ -1185,6 +1212,67 @@ mod tests {
                 .len()
                 < 32_768
         );
+    }
+
+    #[test]
+    fn bounded_array_json_caps_elements_and_reports_source_length() {
+        let large: Vec<f32> = (0..5000).map(|value| value as f32).collect();
+        let (data, count, truncated) = bounded_array_json(&large, |value| json!(value));
+        assert_eq!(data.as_array().map(Vec::len), Some(4096));
+        assert_eq!(count, Some(5000));
+        assert_eq!(truncated, Some(true));
+
+        let small: Vec<f32> = (0..10).map(|value| value as f32).collect();
+        let (data, count, truncated) = bounded_array_json(&small, |value| json!(value));
+        assert_eq!(data.as_array().map(Vec::len), Some(10));
+        assert_eq!(count, None);
+        assert_eq!(truncated, None);
+
+        let payload = payload(None, &Value::FloatVec(small));
+        assert_eq!(payload.data.as_array().map(Vec::len), Some(10));
+        assert_eq!(payload.count, None);
+        assert_eq!(payload.truncated, None);
+    }
+
+    #[test]
+    fn float3_and_token_array_arms_share_bounded_shape() {
+        let vector_payload = payload(
+            Some(&scalar("float3[]")),
+            &Value::Vec3fVec(vec![
+                gf::Vec3f {
+                    x: 1.0,
+                    y: 2.0,
+                    z: 3.0
+                };
+                5000
+            ]),
+        );
+        let token_payload = payload(None, &Value::TokenVec(vec![Token::new("up"); 5000]));
+        for (payload, expected_type) in [
+            (&vector_payload, "vec3f_array"),
+            (&token_payload, "token_array"),
+        ] {
+            assert_eq!(payload.r#type, expected_type);
+            assert_eq!(payload.data.as_array().map(Vec::len), Some(4096));
+            assert_eq!(payload.truncated, Some(true));
+            assert_eq!(payload.count, Some(5000));
+        }
+        assert_eq!(vector_payload.data[0], json!([1.0, 2.0, 3.0]));
+        assert_eq!(token_payload.data[0], json!("up"));
+
+        let small_vector = payload(
+            Some(&scalar("float3[]")),
+            &Value::Vec3fVec(vec![gf::Vec3f {
+                x: 1.0,
+                y: 2.0,
+                z: 3.0,
+            }]),
+        );
+        let small_token = payload(None, &Value::TokenVec(vec![Token::new("up")]));
+        assert_eq!(small_vector.truncated, small_token.truncated);
+        assert_eq!(small_vector.count, small_token.count);
+        assert_eq!(small_vector.truncated, None);
+        assert_eq!(small_vector.count, None);
     }
 
     #[test]
