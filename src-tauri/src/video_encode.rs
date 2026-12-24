@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use mp4::{
     AvcConfig, FourCC, MediaConfig, Mp4Config, Mp4Sample, Mp4Writer, TrackConfig, TrackType,
 };
-use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
+use openh264::encoder::{BitRate, Complexity, Encoder, EncoderConfig, FrameRate, RateControlMode};
 use openh264::formats::{RgbSliceU8, YUVBuffer};
 use openh264::OpenH264API;
 use tauri::ipc::{InvokeBody, Request};
@@ -31,6 +31,12 @@ const BPPPF_SLOPE: f64 = 0.2;
 // Keep tiny sessions above the rate controller's useful range.
 const MIN_BITRATE_BPS: u32 = 100_000;
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const MAX_SLICE_LEN: u32 = 1200;
+// OpenH264 logs startup warnings during InitializeExt, before the crate applies
+// its quiet default. Set the same quiet trace level first; these are expected
+// configuration warnings, not encode failures.
+const ENCODER_OPTION_TRACE_LEVEL: std::os::raw::c_int = 25;
+const WELS_LOG_QUIET: std::os::raw::c_int = 0;
 
 struct EncodeSession {
     encoder: VideoEncoder,
@@ -214,13 +220,26 @@ pub struct VideoEncoder {
     samples: Vec<EncodedSample>,
     sps: Option<Vec<u8>>,
     pps: Option<Vec<u8>>,
+    rgb: Vec<u8>,
+    yuv: YUVBuffer,
+    annex_b: Vec<u8>,
 }
 
 impl VideoEncoder {
     pub fn new(params: &EncodeParams) -> Result<Self, String> {
         validate_params(params)?;
-        let encoder = Encoder::with_api_config(OpenH264API::from_source(), encoder_config(params))
-            .map_err(|e| format!("failed to create h264 encoder: {e}"))?;
+        let mut encoder =
+            Encoder::with_api_config(OpenH264API::from_source(), encoder_config(params))
+                .map_err(|e| format!("failed to create h264 encoder: {e}"))?;
+        // SAFETY: OpenH264 allows TRACE_LEVEL before InitializeExt; the crate
+        // applies the same quiet default after initialization.
+        unsafe {
+            let mut level = WELS_LOG_QUIET;
+            let _ = encoder.raw_api().set_option(
+                ENCODER_OPTION_TRACE_LEVEL,
+                (&mut level as *mut std::os::raw::c_int).cast::<std::os::raw::c_void>(),
+            );
+        }
         Ok(Self {
             params: EncodeParams {
                 width: params.width,
@@ -232,24 +251,28 @@ impl VideoEncoder {
             samples: Vec::new(),
             sps: None,
             pps: None,
+            rgb: Vec::new(),
+            yuv: YUVBuffer::new(params.width as usize, params.height as usize),
+            annex_b: Vec::new(),
         })
     }
 
     pub fn push_jpeg(&mut self, jpeg: &[u8]) -> Result<(), String> {
-        let (width, height, rgb) = self.decode_frame(jpeg)?;
-        let rgb_source = RgbSliceU8::new(&rgb, (width as usize, height as usize));
-        let yuv = YUVBuffer::from_rgb8_source(rgb_source);
+        let (width, height, rgb_len) = self.decode_frame_into(jpeg)?;
+        let rgb_source = RgbSliceU8::new(&self.rgb[..rgb_len], (width as usize, height as usize));
+        self.yuv.read_rgb8(rgb_source);
         let bitstream = self
             .encoder
-            .encode(&yuv)
+            .encode(&self.yuv)
             .map_err(|e| format!("h264 encode failed: {e}"))?;
-        let annex_b = bitstream.to_vec();
-        let nals = split_annex_b(&annex_b);
+        self.annex_b.clear();
+        bitstream.write_vec(&mut self.annex_b);
+        let nals = split_annex_b(&self.annex_b);
         if nals.is_empty() {
             return Err("h264 encoder produced no NAL units".into());
         }
 
-        let mut sample = Vec::new();
+        let mut sample = Vec::with_capacity(self.annex_b.len());
         let mut is_sync = false;
         for nal in nals {
             let nal_type = nal[0] & 0x1f;
@@ -286,7 +309,7 @@ impl VideoEncoder {
         Ok(())
     }
 
-    fn decode_frame(&self, jpeg: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    fn decode_frame_into(&mut self, jpeg: &[u8]) -> Result<(u32, u32, usize), String> {
         let mut decoder = JpegDecoder::new(ZCursor::new(jpeg));
         decoder
             .decode_headers()
@@ -302,11 +325,11 @@ impl VideoEncoder {
         let len = decoder
             .output_buffer_size()
             .ok_or("jpeg header is missing")?;
-        let mut rgb = vec![0u8; len];
+        self.rgb.resize(len, 0);
         decoder
-            .decode_into(&mut rgb)
+            .decode_into(&mut self.rgb)
             .map_err(|e| format!("jpeg decode failed: {e}"))?;
-        Ok((width, height, rgb))
+        Ok((width, height, len))
     }
 
     pub fn finish(self, loop_playback: bool) -> Result<Vec<u8>, String> {
@@ -442,6 +465,8 @@ fn encoder_config(params: &EncodeParams) -> EncoderConfig {
         .max_frame_rate(FrameRate::from_hz(params.fps as f32))
         .bitrate(BitRate::from_bps(bitrate))
         .rate_control_mode(RateControlMode::Bitrate)
+        .complexity(Complexity::Low)
+        .max_slice_len(MAX_SLICE_LEN)
 }
 
 fn prune_idle_sessions(sessions: &mut HashMap<u32, EncodeSession>, now: Instant) {
