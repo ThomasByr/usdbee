@@ -4,7 +4,7 @@ version = "1.4.3"
 description = "Lightweight USD viewer built with Tauri, and Three.js"
 authors = ["ThomasByr"]
 edition = "2021"
-rust-version = "1.96"
+rust-version = "1.101"
 license-file = "LICENSE"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -41,7 +41,6 @@ tauri-plugin-process = "2"
 ureq = "2.9.1"
 dirs = "5.0.1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
-# Same version `zip` already resolved, so the lock file needs no update.
 quick-xml = "=0.42.0"
 openh264 = "0.9"
 zune-jpeg = "0.5"
@@ -74,3 +73,4 @@ lto = true # Enables link-time-optimizations.
 opt-level = "s" # Prioritizes small binary size. Use `2` if you prefer speed.
 panic = "abort" # Higher performance by disabling panic handlers.
 strip = true # Ensures debug symbols are removed.
+trim-paths = "object" # Sanitizes build-machine paths out of the binary.

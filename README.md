@@ -6,7 +6,7 @@
 
 > Lightweight USD viewer built with Tauri, and Three.js.
 
-[![Rust](https://img.shields.io/badge/Rust-1.96+-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.101+-orange?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![OpenUSD](https://img.shields.io/badge/OpenUSD.rs-0.9.0-green?logo=openlayers&logoColor=white)](https://docs.rs/openusd/)
 [![Tauri](https://img.shields.io/badge/Tauri-2.12+-blue?logo=tauri&logoColor=white)](https://tauri.app/)
 [![Svelte](https://img.shields.io/badge/Svelte-5.57+-ff3e00?logo=svelte&logoColor=white)](https://svelte.dev/)
