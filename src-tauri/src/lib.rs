@@ -341,3 +341,35 @@ mod updater_support_tests {
         assert!(self_update_supported("linux", Some("/tmp/usdbee.AppImage")));
     }
 }
+
+#[cfg(test)]
+mod csp_tests {
+    use serde_json::Value;
+
+    #[test]
+    fn script_src_permits_bundled_webassembly() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json");
+        let config: Value = serde_json::from_str(
+            &std::fs::read_to_string(path).expect("tauri.conf.json should be readable"),
+        )
+        .expect("tauri.conf.json should be valid JSON");
+        let csp = config["app"]["security"]["csp"]
+            .as_str()
+            .expect("app.security.csp should be a string");
+        let script_src = csp
+            .split(';')
+            .map(str::trim)
+            .find(|directive| directive.starts_with("script-src "))
+            .expect("CSP should have a script-src directive");
+        let tokens: Vec<&str> = script_src.split_whitespace().collect();
+        assert!(tokens.contains(&"'self'"), "script-src: {script_src}");
+        assert!(
+            tokens.contains(&"'wasm-unsafe-eval'"),
+            "script-src: {script_src}"
+        );
+        assert!(
+            !tokens.contains(&"'unsafe-eval'"),
+            "script-src: {script_src}"
+        );
+    }
+}
