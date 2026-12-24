@@ -2040,6 +2040,37 @@ function meshNode(path: string, material: string | null = null): RenderNode {
 const flushTextures = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("texture dedup", () => {
+  it("charges the texture pacer once for a source shared by two materials in one load", async () => {
+    const loadSpy = vi
+      .spyOn(THREE.TextureLoader.prototype, "load")
+      .mockImplementation((_url, onLoad?: (texture: THREE.Texture<HTMLImageElement>) => void) => {
+        const texture = new THREE.Texture<HTMLImageElement>();
+        onLoad?.(texture);
+        return texture;
+      });
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    try {
+      const prims = [meshNode("/Scene/A", "/Scene/Looks/A"), meshNode("/Scene/B", "/Scene/Looks/B")];
+      mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+        if (cmd === "get_scene_manifest") return prims;
+        if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+        if (cmd === "get_material_data") return texturedMaterial(args.path);
+        if (cmd === "get_time_codes") return [];
+        throw new Error(`unexpected command: ${cmd}`);
+      }) as any);
+
+      await renderState.loadRenderScene();
+      await flushTextures();
+
+      expect(waitSpy).toHaveBeenCalledTimes(1);
+      expect(waitSpy).toHaveBeenCalledWith(1);
+    } finally {
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
+
   it("decodes a file shared by two materials once", async () => {
     // The bike references 92 texture inputs across 10 files: the same image
     // must not be decoded and uploaded once per material.

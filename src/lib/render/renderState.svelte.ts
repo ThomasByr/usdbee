@@ -181,6 +181,34 @@ function publishMtlxNotices(ignored: MtlxIgnoredEntry[], failed: string[]): void
 // delta manifest (path + material tables, 80-byte node records, then the
 // geometry batch frame). Decoded by poseDecoder (pure, unit-tested apart
 // from the invoke).
+// One texture source load: the shared cache decodes once per file, and the
+// first consumer of a source pays its attach pacing (the pacer charges one
+// upload per unique source).
+async function loadRenderTexture(
+  filePath: string,
+  onError: () => void,
+  charge: boolean,
+): Promise<THREE.Texture> {
+  const texture = await loadCachedTexture(filePath, onError, (onLoad, onImageError) => {
+    try {
+      if (isExrPath(filePath)) {
+        return loadRustExrTexture(
+          filePath,
+          viewerSettings.maxExrSize,
+          (path, maxSize) => invoke<ArrayBuffer>("get_exr_texture", { path, maxSize }),
+          onLoad,
+          onImageError,
+        );
+      }
+      return loadTexture(filePath, convertFileSrc(filePath), onLoad, onImageError);
+    } catch {
+      return null;
+    }
+  });
+  if (charge) await textureAttachPacer.wait(textureUploadBytes(texture));
+  return texture;
+}
+
 const fetchers: SceneFetchers = {
   getGeometry: (path: string, time = renderState.time) =>
     invoke<ArrayBuffer>("get_geometry_data", {
@@ -236,26 +264,7 @@ const fetchers: SceneFetchers = {
   // loader on the first reference and clones for every later one. Material
   // EXRs decode in Rust; the rest picks by extension (KTX2 needs the GPU's
   // transcode target). The clone attaches on a paced frame.
-  loadTexture: async (filePath: string, onError: () => void) => {
-    const texture = await loadCachedTexture(filePath, onError, (onLoad, onImageError) => {
-      try {
-        if (isExrPath(filePath)) {
-          return loadRustExrTexture(
-            filePath,
-            viewerSettings.maxExrSize,
-            (path, maxSize) => invoke<ArrayBuffer>("get_exr_texture", { path, maxSize }),
-            onLoad,
-            onImageError,
-          );
-        }
-        return loadTexture(filePath, convertFileSrc(filePath), onLoad, onImageError);
-      } catch {
-        return null;
-      }
-    });
-    await textureAttachPacer.wait(textureUploadBytes(texture));
-    return texture;
-  },
+  loadTexture: (filePath: string, onError: () => void) => loadRenderTexture(filePath, onError, true),
 };
 
 // Spec §8 pin: the seconds -> time-code conversion lives ONLY in this
@@ -899,6 +908,7 @@ export const renderState = $state({
           },
         })
       : null;
+    const chargedTextures = new Set<string>();
     const loadFetchers: SceneFetchers = {
       ...fetchers,
       resolveMtlx: async (infos: MaterialInfo[]) => {
@@ -910,7 +920,9 @@ export const renderState = $state({
         return resolution;
       },
       loadTexture: (filePath: string, onError: () => void) => {
-        const load = fetchers.loadTexture(filePath, onError);
+        const charge = !chargedTextures.has(filePath);
+        chargedTextures.add(filePath);
+        const load = loadRenderTexture(filePath, onError, charge);
         return textureTracker ? textureTracker.begin(load) : load;
       },
     };
