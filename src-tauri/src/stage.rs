@@ -4040,7 +4040,7 @@ fn prototype_children(
         // A prototype target that composed no prototype renders nothing (the
         // walk used to skip it through an is_valid check); skeleton build
         // leaves such paths without facts.
-        let Some(prototype) = skeleton.facts.get(prototype_path.to_string().as_str()) else {
+        let Some(prototype) = skeleton.facts.get(prototype_path.as_str()) else {
             continue;
         };
         // An excluded prototype ROOT still emits its synthetic node (with
@@ -4261,15 +4261,12 @@ fn native_prototype_children(
     let mut raw = match cached {
         Some(children) => children,
         None => {
-            let prototype = skeleton
-                .facts
-                .get(prototype_path.to_string().as_str())
-                .ok_or_else(|| {
-                    format!(
-                        "cached manifest facts missing for prototype {}",
-                        prototype_path
-                    )
-                })?;
+            let prototype = skeleton.facts.get(prototype_path.as_str()).ok_or_else(|| {
+                format!(
+                    "cached manifest facts missing for prototype {}",
+                    prototype_path
+                )
+            })?;
             let moves = ancestor_moves || prototype.self_moves;
             let children = build_subtree(mode, skeleton, &prototype.children, time, moves, ctx)?;
             ctx.prototypes.insert(memo_key.clone(), children.clone());
@@ -4496,7 +4493,7 @@ fn delta_node_children(
             // prim's composed attrs miss them.
             let root_vis = prototype
                 .as_ref()
-                .and_then(|path| skeleton.facts.get(path.to_string().as_str()))
+                .and_then(|path| skeleton.facts.get(path.as_str()))
                 .is_some_and(|proto| proto.self_visibility_animated);
             native_prototype_children(
                 skeleton,
