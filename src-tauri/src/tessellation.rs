@@ -237,7 +237,7 @@ fn mesh_data(
     // flattened faceVarying arrays and the face id with uniform arrays,
     // regardless of drops.
     let mut corners: Vec<(u32, usize, usize)> = Vec::with_capacity(index_list.len());
-    let mut face_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut face_ranges: Vec<(usize, usize)> = Vec::with_capacity(counts.len());
     let mut cursor = 0usize;
     let mut triangles = 0usize;
     for (face_id, &count) in counts.iter().enumerate() {
@@ -1623,8 +1623,8 @@ fn split_face_varying(
     // Per original vertex: distinct corner keys and each key's first
     // corner, in face-walk order. The flat arrays share `copy_off` ranges:
     // one record per output vertex (corner-less outputs hold placeholders).
-    let mut copy_keys: Vec<[u32; 3]> = Vec::new();
-    let mut copy_corners: Vec<u32> = Vec::new();
+    let mut copy_keys: Vec<[u32; 3]> = Vec::with_capacity(base_positions.len() * stream_count);
+    let mut copy_corners: Vec<u32> = Vec::with_capacity(base_positions.len());
     let mut copy_off: Vec<u32> = Vec::with_capacity(vertex_count + 1);
     let mut corner_copy: Vec<u32> = vec![0; corners.len()];
     copy_off.push(0);
