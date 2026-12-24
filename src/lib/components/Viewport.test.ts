@@ -177,6 +177,27 @@ describe("timeline bar", () => {
     expect(slider().value).toBe("40");
     expect(readout()).toContain("40");
   });
+
+  it("clears the drag flag when the drag is lost", async () => {
+    const kit = viewer();
+    kit.hasAnimation = true;
+    kit.animationDuration = 100;
+    instance = mount(Viewport, {
+      target: document.body,
+      props: { viewer: kit, lightAzimuth: 0, lightElevation: 0, gizmoMode: "translate" },
+    });
+    await tick();
+    const slider = document.querySelector<HTMLInputElement>(".timeline-slider")!;
+
+    slider.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(kit.isDraggingAnim).toBe(true);
+    slider.dispatchEvent(new Event("pointercancel", { bubbles: true }));
+    expect(kit.isDraggingAnim).toBe(false);
+
+    slider.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    slider.dispatchEvent(new FocusEvent("blur"));
+    expect(kit.isDraggingAnim).toBe(false);
+  });
 });
 
 describe("empty state recent file", () => {

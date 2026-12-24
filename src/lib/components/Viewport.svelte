@@ -328,6 +328,7 @@
           </svg>
         {/if}
       </button>
+      <!-- Keyboard scrubs never set isDraggingAnim, so they refresh per input by design. -->
       <input
         type="range"
         class="timeline-slider slider"
@@ -347,6 +348,8 @@
         onmousedown={() => (viewer.isDraggingAnim = true)}
         onmouseup={() => (viewer.isDraggingAnim = false)}
         onchange={() => (viewer.isDraggingAnim = false)}
+        onpointercancel={() => (viewer.isDraggingAnim = false)}
+        onblur={() => (viewer.isDraggingAnim = false)}
       />
       <span class="timeline-time" title={`${timeCodesPerSecond} fps`}>{timelineCurrent} / {timelineEnd}</span>
     </div>
