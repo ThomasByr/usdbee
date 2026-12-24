@@ -909,6 +909,7 @@ fn spawn_stage_owner_for(
                                 let skeleton = manifest_skeleton
                                     .as_ref()
                                     .ok_or_else(|| "manifest skeleton build failed".to_string())?;
+                                transform_memo.reserve(time, skeleton.facts.len());
                                 let mut ctx = WalkCtx::new(
                                     &mut transform_memo,
                                     &mut xform_queries,
@@ -939,6 +940,7 @@ fn spawn_stage_owner_for(
                                 let skeleton = manifest_skeleton
                                     .as_ref()
                                     .ok_or_else(|| "manifest skeleton build failed".to_string())?;
+                                transform_memo.reserve(time, skeleton.facts.len());
                                 let mut ctx = WalkCtx::new(
                                     &mut transform_memo,
                                     &mut xform_queries,
@@ -3395,9 +3397,9 @@ fn stage_err(error: openusd::Error) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct RenderNode {
-    pub path: String,
-    pub name: String,
-    pub type_name: String,
+    pub path: Arc<str>,
+    pub name: Arc<str>,
+    pub type_name: Arc<str>,
     pub has_geometry: bool,
     pub animated: bool,
     /// The node's OWN geometry-defining attributes have authored time
@@ -3407,7 +3409,7 @@ pub struct RenderNode {
     /// instancer arrays); transform-only animated nodes keep their
     /// load-time geometry, which never changes.
     pub geometry_animated: bool,
-    pub material: Option<String>,
+    pub material: Option<Arc<str>>,
     /// The gprim's `doubleSided` (schema fallback included); `false` for
     /// any prim whose type is not renderable geometry.
     pub double_sided: bool,
@@ -3434,7 +3436,9 @@ const PROTO_PREFIX: &str = "__proto_";
 /// requested time.
 struct SkeletonFacts {
     prim: openusd::usd::Prim,
-    type_name: String,
+    path: Arc<str>,
+    name: Arc<str>,
+    type_name: Arc<str>,
     renders_geometry: bool,
     /// Computed purpose is proxy/guide: the walk flattens the node's
     /// transform-possessed children up (decision is time-independent).
@@ -3462,13 +3466,13 @@ struct SkeletonFacts {
     self_visibility_animated: bool,
     /// Composed `material:binding` target (ancestor bindings included), loaded
     /// for geometry prims exactly where the per-call walk used to look it up.
-    material: Option<String>,
+    material: Option<Arc<str>>,
     /// Computed `doubleSided`, read for geometry prims only (it is `uniform`,
     /// so the build-time value holds for every queried time).
     double_sided: bool,
     /// Composed children in walk order, abstract prims excluded (the
     /// per-call `children()` enumeration and `is_abstract` filter, once).
-    children: Vec<String>,
+    children: Vec<Arc<str>>,
     kind: SkeletonKind,
 }
 
@@ -3493,8 +3497,8 @@ struct ManifestSkeleton {
     /// prototype subtree discovered along the way (native prototype roots
     /// live outside the pseudo-root namespace, so a flat map keyed by path
     /// reaches both). Values are keyed by their composed path spelling.
-    facts: HashMap<String, SkeletonFacts>,
-    root_children: Vec<String>,
+    facts: HashMap<Arc<str>, SkeletonFacts>,
+    root_children: Vec<Arc<str>>,
     /// The unioned authored time-sample times of every animated
     /// attribute the walk found (ascending, deduped) — empty when
     /// nothing is time-sampled.
@@ -3503,7 +3507,7 @@ struct ManifestSkeleton {
     /// expansions and PointInstancer prototypes) holds any time-dependent
     /// signal, own or descendant — the delta walk prunes whole subtrees
     /// without this reachability answer ever sampling them.
-    signals: HashMap<String, bool>,
+    signals: HashMap<Arc<str>, bool>,
 }
 
 impl ManifestSkeleton {
@@ -3534,8 +3538,8 @@ impl ManifestSkeleton {
         // prototypes discovered inside prototype subtrees back into the
         // same queue.
         while let Some(path) = facts.pending.pop() {
-            let key = path.to_string();
-            if skeleton.facts.contains_key(&key) {
+            let key: Arc<str> = Arc::from(path.to_string());
+            if skeleton.facts.contains_key(key.as_ref()) {
                 continue;
             }
             let prim = stage
@@ -3558,8 +3562,8 @@ impl ManifestSkeleton {
         }
         skeleton.time_codes =
             Attribute::unioned_time_samples(&facts.sampled_attrs).map_err(stage_err)?;
-        for key in skeleton.facts.keys().cloned().collect::<Vec<String>>() {
-            signal_of(&skeleton.facts, &key, &mut skeleton.signals);
+        for key in skeleton.facts.keys().cloned().collect::<Vec<Arc<str>>>() {
+            signal_of(&skeleton.facts, key.as_ref(), &mut skeleton.signals);
         }
         Ok(skeleton)
     }
@@ -3589,14 +3593,14 @@ fn build_facts(
     skeleton: &mut ManifestSkeleton,
     build: &mut SkeletonBuild<'_>,
     ancestor_visibility_animated: bool,
-) -> Result<Vec<String>, String> {
-    let type_name = prim
+) -> Result<Vec<Arc<str>>, String> {
+    let type_name: Arc<str> = prim
         .type_name()
         .map_err(stage_err)?
-        .map(|t| t.to_string())
-        .unwrap_or_default();
+        .map(|t| Arc::from(t.to_string()))
+        .unwrap_or_else(|| Arc::from(""));
     let renders = renders_geometry(&type_name);
-    let kind = if type_name == "PointInstancer" {
+    let kind = if type_name.as_ref() == "PointInstancer" {
         // Same branch priority the per-call dispatcher had: the instancer
         // arm wins over native-instance expansion of the same prim.
         let prototypes = PointInstancer::from_prim_unchecked(prim.clone())
@@ -3648,7 +3652,7 @@ fn build_facts(
     let mut children = Vec::new();
     if matches!(kind, SkeletonKind::Plain) {
         for child in visible_children(prim)? {
-            let child_key = child.path().to_string();
+            let child_key: Arc<str> = Arc::from(child.path().to_string());
             build_facts(stage, &child, skeleton, build, visibility_animated)?;
             children.push(child_key);
         }
@@ -3669,11 +3673,14 @@ fn build_facts(
         Some(computed_visibility(prim, imageable, None)?)
     };
 
-    let path = prim.path().to_string();
+    let path: Arc<str> = Arc::from(prim.path().to_string());
+    let name: Arc<str> = Arc::from(prim.path().name().unwrap_or_default().to_string());
     skeleton.facts.insert(
-        path,
+        path.clone(),
         SkeletonFacts {
             prim: prim.clone(),
+            path,
+            name,
             type_name,
             renders_geometry: renders,
             excluded,
@@ -3746,9 +3753,9 @@ fn resolved_material(
     prim: &openusd::usd::Prim,
     bindings: &mut BindingCache,
     mtlx_memo: &mut MtlxMemo,
-) -> Option<String> {
+) -> Option<Arc<str>> {
     match crate::materials::bound_material_target(stage, prim, bindings, mtlx_memo) {
-        Ok(target) => target.map(|path| path.to_string()),
+        Ok(target) => target.map(|path| Arc::from(path.to_string())),
         Err(error) => {
             log::warn!("ignoring material binding at {}: {}", prim.path(), error);
             None
@@ -3913,20 +3920,20 @@ fn samples_scene_motion(
 /// its own signal counts). USD composition is acyclic, so the recursion
 /// terminates; the pre-seeded false guards a pathological cycle fail-soft.
 fn signal_of(
-    facts: &HashMap<String, SkeletonFacts>,
+    facts: &HashMap<Arc<str>, SkeletonFacts>,
     key: &str,
-    memo: &mut HashMap<String, bool>,
+    memo: &mut HashMap<Arc<str>, bool>,
 ) -> bool {
     if let Some(cached) = memo.get(key) {
         return *cached;
     }
-    memo.insert(key.to_string(), false);
+    memo.insert(Arc::from(key), false);
     let Some(fact) = facts.get(key) else {
         return false;
     };
     let mut signal = fact.self_moves || fact.self_deforms || fact.self_visibility_animated;
-    let descendants: Vec<String> = match &fact.kind {
-        SkeletonKind::Plain => fact.children.clone(),
+    let descendants: Vec<Arc<str>> = match &fact.kind {
+        SkeletonKind::Plain => fact.children.to_vec(),
         SkeletonKind::NativeInstance { prototype } => {
             // The prototype ROOT is consumed like a child: its self_moves
             // lifts the copies' animated flag, its own sampled visibility
@@ -3936,21 +3943,23 @@ fn signal_of(
             // when the instance prim's composed attrs miss them.
             let mut descendants = Vec::new();
             if let Some(path) = prototype {
-                descendants.push(path.to_string());
-                if let Some(proto) = facts.get(&path.to_string()) {
-                    descendants.extend(proto.children.clone());
+                let prototype_key: Arc<str> = Arc::from(path.to_string());
+                descendants.push(prototype_key.clone());
+                if let Some(proto) = facts.get(prototype_key.as_ref()) {
+                    descendants.extend(proto.children.iter().cloned());
                 }
             }
             descendants
         }
-        SkeletonKind::PointInstancer { prototypes } => {
-            prototypes.iter().map(|path| path.to_string()).collect()
-        }
+        SkeletonKind::PointInstancer { prototypes } => prototypes
+            .iter()
+            .map(|path| Arc::from(path.to_string()))
+            .collect(),
     };
-    for descendant in descendants {
-        signal |= signal_of(facts, &descendant, memo);
+    for descendant in &descendants {
+        signal |= signal_of(facts, descendant.as_ref(), memo);
     }
-    memo.insert(key.to_string(), signal);
+    memo.insert(Arc::from(key), signal);
     signal
 }
 
@@ -4031,7 +4040,7 @@ fn prototype_children(
         // A prototype target that composed no prototype renders nothing (the
         // walk used to skip it through an is_valid check); skeleton build
         // leaves such paths without facts.
-        let Some(prototype) = skeleton.facts.get(&prototype_path.to_string()) else {
+        let Some(prototype) = skeleton.facts.get(prototype_path.to_string().as_str()) else {
             continue;
         };
         // An excluded prototype ROOT still emits its synthetic node (with
@@ -4105,6 +4114,8 @@ fn prototype_children(
             continue;
         }
         let synthetic_path = format!("{}/{}{}", prim.path(), PROTO_PREFIX, index);
+        let synthetic_prims_path = sdf::try_into_path(synthetic_path.as_str())
+            .map_err(|e| format!("invalid synthetic prototype path: {}", e))?;
         // A zero-instance wrapper is the hide carrier (visible: false,
         // no subtree): the frontend sets its wrapper invisible, which
         // cascades to threaded descendants; the count returns when the
@@ -4120,12 +4131,11 @@ fn prototype_children(
         rebase_render_paths(
             &mut prototype_children,
             prototype_path,
-            &sdf::try_into_path(synthetic_path.as_str())
-                .map_err(|e| format!("invalid synthetic prototype path: {}", e))?,
+            &synthetic_prims_path,
         )?;
         children.push(RenderNode {
-            path: synthetic_path,
-            name: format!("{}{}", PROTO_PREFIX, index),
+            path: Arc::from(synthetic_path),
+            name: Arc::from(format!("{}{}", PROTO_PREFIX, index)),
             material: resolved_material(prim.stage(), &prototype.prim, &mut ctx.bindings, ctx.mtlx),
             double_sided: if proto_renders_geometry {
                 prototype.double_sided
@@ -4153,12 +4163,12 @@ fn rebase_render_paths(
     new_prefix: &sdf::Path,
 ) -> Result<(), String> {
     for node in nodes {
-        let path = sdf::try_into_path(node.path.as_str())
+        let path = sdf::try_into_path(node.path.as_ref())
             .map_err(|e| format!("invalid render path '{}': {}", node.path, e))?;
-        node.path = path
+        let rebased = path
             .replace_prefix(old_prefix, new_prefix)
-            .ok_or_else(|| format!("render path '{}' is outside {}", node.path, old_prefix))?
-            .to_string();
+            .ok_or_else(|| format!("render path '{}' is outside {}", node.path, old_prefix))?;
+        node.path = Arc::from(rebased.to_string());
         rebase_render_paths(&mut node.children, old_prefix, new_prefix)?;
     }
     Ok(())
@@ -4213,7 +4223,7 @@ enum SubtreeMode {
 fn build_subtree(
     mode: SubtreeMode,
     skeleton: &ManifestSkeleton,
-    children: &[String],
+    children: &[Arc<str>],
     time: Option<f64>,
     ancestor_moves: bool,
     ctx: &mut WalkCtx<'_>,
@@ -4253,7 +4263,7 @@ fn native_prototype_children(
         None => {
             let prototype = skeleton
                 .facts
-                .get(&prototype_path.to_string())
+                .get(prototype_path.to_string().as_str())
                 .ok_or_else(|| {
                     format!(
                         "cached manifest facts missing for prototype {}",
@@ -4304,7 +4314,7 @@ fn render_node_children(
 
 fn render_children(
     skeleton: &ManifestSkeleton,
-    children: &[String],
+    children: &[Arc<str>],
     time: Option<f64>,
     ancestor_moves: bool,
     ctx: &mut WalkCtx<'_>,
@@ -4313,7 +4323,7 @@ fn render_children(
     for child in children {
         let facts = skeleton
             .facts
-            .get(child)
+            .get(child.as_ref())
             .ok_or_else(|| format!("cached manifest facts missing for prim {}", child))?;
         let deforms = facts.renders_geometry && facts.self_deforms;
         let moves = ancestor_moves || facts.self_moves;
@@ -4338,7 +4348,7 @@ fn render_children(
             material: facts.material.clone(),
             double_sided: facts.double_sided,
             path: child.clone(),
-            name: facts.prim.path().name().unwrap_or_default().to_string(),
+            name: facts.name.clone(),
             has_geometry: facts.renders_geometry,
             type_name: facts.type_name.clone(),
             animated: deforms || moves,
@@ -4377,7 +4387,7 @@ fn render_children(
 /// through instance expansions and prototype subtrees alike.
 fn delta_children(
     skeleton: &ManifestSkeleton,
-    children: &[String],
+    children: &[Arc<str>],
     time: Option<f64>,
     ancestor_moves: bool,
     ctx: &mut WalkCtx<'_>,
@@ -4388,7 +4398,7 @@ fn delta_children(
     for child in children {
         let facts = skeleton
             .facts
-            .get(child)
+            .get(child.as_ref())
             .ok_or_else(|| format!("cached manifest facts missing for prim {}", child))?;
         let deforms = facts.renders_geometry && facts.self_deforms;
         let self_animated = facts.self_moves || deforms || facts.self_visibility_animated;
@@ -4434,7 +4444,7 @@ fn delta_children(
             material: facts.material.clone(),
             double_sided: facts.double_sided,
             path: child.clone(),
-            name: facts.prim.path().name().unwrap_or_default().to_string(),
+            name: facts.name.clone(),
             has_geometry: facts.renders_geometry,
             type_name: facts.type_name.clone(),
             animated: deforms || moves,
@@ -4486,7 +4496,7 @@ fn delta_node_children(
             // prim's composed attrs miss them.
             let root_vis = prototype
                 .as_ref()
-                .and_then(|path| skeleton.facts.get(&path.to_string()))
+                .and_then(|path| skeleton.facts.get(path.to_string().as_str()))
                 .is_some_and(|proto| proto.self_visibility_animated);
             native_prototype_children(
                 skeleton,
@@ -4587,19 +4597,19 @@ fn node_transform(
     if let Some(matrix) = facts.static_transform {
         return Ok(matrix);
     }
-    let path = facts.prim.path();
-    if let Some(matrix) = transforms.get(path.as_str(), time) {
+    let path = facts.path.as_ref();
+    if let Some(matrix) = transforms.get(path, time) {
         return Ok(*matrix);
     }
-    if !queries.contains_key(path.as_str()) {
-        queries.insert(path.to_string(), XformQuery::new(&facts.prim));
+    if !queries.contains_key(path) {
+        queries.insert(facts.path.clone(), XformQuery::new(&facts.prim));
     }
     let query = queries
-        .get_mut(path.as_str())
+        .get_mut(path)
         .ok_or_else(|| format!("xform query missing for {}", path))?;
     let matrix = query.local_transform(time)?.unwrap_or(gf::Mat4d::IDENTITY);
     transforms.insert(
-        path.to_string(),
+        facts.path.clone(),
         time,
         matrix,
         std::mem::size_of::<gf::Mat4d>(),
@@ -4619,6 +4629,7 @@ pub fn serialize_render_manifest(
     let mut queries = new_xform_queries();
     let mut mtlx = MtlxMemo::new();
     let skeleton = ManifestSkeleton::build(stage, &mut mtlx)?;
+    transforms.reserve(time, skeleton.facts.len());
     let mut ctx = WalkCtx::new(&mut transforms, &mut queries, &mut mtlx);
     render_children(&skeleton, &skeleton.root_children, time, false, &mut ctx)
 }
@@ -4631,6 +4642,7 @@ pub fn serialize_animated_manifest(
     let mut queries = new_xform_queries();
     let mut mtlx = MtlxMemo::new();
     let skeleton = ManifestSkeleton::build(stage, &mut mtlx)?;
+    transforms.reserve(time, skeleton.facts.len());
     let mut ctx = WalkCtx::new(&mut transforms, &mut queries, &mut mtlx);
     delta_children(
         &skeleton,
@@ -4654,13 +4666,15 @@ pub fn serialize_animated_manifest(
 /// memo's hot read (`node_transform`) allocates nothing.
 struct KeyedCache<V> {
     // Each entry carries its own charge, so a refresh can credit the old one.
-    time_buckets: HashMap<Option<u64>, HashMap<String, (V, usize)>>,
-    order: VecDeque<(String, Option<u64>)>,
+    time_buckets: HashMap<Option<u64>, TimeBucket<V>>,
+    order: VecDeque<(Arc<str>, Option<u64>)>,
     bytes: usize,
     len: usize,
     byte_budget: usize,
     entry_ceiling: usize,
 }
+
+type TimeBucket<V> = HashMap<Arc<str>, (V, usize)>;
 
 impl<V> KeyedCache<V> {
     fn with_limits(byte_budget: usize, entry_ceiling: usize) -> Self {
@@ -4681,12 +4695,23 @@ impl<V> KeyedCache<V> {
             .map(|(value, _)| value)
     }
 
+    /// Size the asked-time bucket and the order queue for one walk's node
+    /// count, so its first inserts do not grow both maps repeatedly.
+    fn reserve(&mut self, time: Option<f64>, entries: usize) {
+        self.time_buckets.reserve(1);
+        self.time_buckets
+            .entry(time.map(f64::to_bits))
+            .or_default()
+            .reserve(entries);
+        self.order.reserve(entries);
+    }
+
     /// Insert (or refresh) one entry charged `bytes`, then evict the oldest
     /// entries until both limits hold again. An entry charged more than the
     /// whole budget is refused: keeping it would park it outside the
     /// accounting, where one pathological entry could hold unbounded memory.
     /// The caller still serves what it just built, it just is not cached.
-    fn insert(&mut self, path: String, time: Option<f64>, value: V, bytes: usize) {
+    fn insert(&mut self, path: Arc<str>, time: Option<f64>, value: V, bytes: usize) {
         if bytes > self.byte_budget {
             return;
         }
@@ -4814,7 +4839,7 @@ impl MeshCache {
     pub fn insert(&mut self, path: String, time: Option<f64>, packed: Arc<[u8]>) {
         self.tessellations.fetch_add(1, Ordering::Relaxed);
         let bytes = packed.len();
-        self.entries.insert(path, time, packed, bytes);
+        self.entries.insert(Arc::from(path), time, packed, bytes);
     }
 
     pub fn clear(&mut self) {
@@ -4899,7 +4924,7 @@ impl PoseFrameCache {
     fn insert(&mut self, time: Option<f64>, frame: Arc<[u8]>) {
         let bytes = frame.len();
         self.entries
-            .insert(POSE_FRAME_PATH.to_string(), time, frame, bytes);
+            .insert(Arc::from(POSE_FRAME_PATH), time, frame, bytes);
     }
 
     /// Whether one more frame charged `bytes` fits without evicting.
@@ -4949,7 +4974,7 @@ fn new_transform_memo() -> TransformMemo {
 /// `Open` only: an entry holds the stage it was built from, while the queries
 /// themselves already re-resolve when the prim's revision moves (the crate
 /// stamps each memo with it), so an edit needs no clear here.
-type XformQueries = HashMap<String, XformQuery>;
+type XformQueries = HashMap<Arc<str>, XformQuery>;
 
 fn new_xform_queries() -> XformQueries {
     XformQueries::new()
@@ -5160,12 +5185,12 @@ fn pad_to_4(out: &mut Vec<u8>) {
 /// path). The pose frame ships the slots in this order and the node table
 /// marks which nodes they belong to, so a reader re-derives the walk instead
 /// of being handed a second list.
-fn animated_geometry_paths(nodes: &[RenderNode]) -> Vec<String> {
-    fn walk<'a>(nodes: &'a [RenderNode], paths: &mut Vec<String>, seen: &mut HashSet<&'a str>) {
+fn animated_geometry_paths(nodes: &[RenderNode]) -> Vec<Arc<str>> {
+    fn walk<'a>(nodes: &'a [RenderNode], paths: &mut Vec<Arc<str>>, seen: &mut HashSet<&'a str>) {
         for node in nodes {
             // The seen set borrows the paths, so the list holds the only
             // owned copy: one clone per emitted slot.
-            if node.has_geometry && node.geometry_animated && seen.insert(node.path.as_str()) {
+            if node.has_geometry && node.geometry_animated && seen.insert(node.path.as_ref()) {
                 paths.push(node.path.clone());
             }
             walk(&node.children, paths, seen);
@@ -5225,7 +5250,7 @@ fn write_pose_node(
     if !node.instances.is_empty() {
         flags |= POSE_FLAG_INSTANCES;
     }
-    if node.type_name == "Points" {
+    if node.type_name.as_ref() == "Points" {
         flags |= POSE_FLAG_IS_POINTS;
     }
     if node.animated {
@@ -5282,6 +5307,7 @@ fn pose_frame_bytes(
     let skeleton = manifest_skeleton
         .as_ref()
         .ok_or_else(|| "manifest skeleton build failed".to_string())?;
+    transforms.reserve(time, skeleton.facts.len());
     let nodes = {
         let mut ctx = WalkCtx::new(transforms, xform_queries, &mut resolve_memo.mtlx);
         delta_children(
@@ -5323,9 +5349,9 @@ fn frame_pose(
     let mut ids: HashMap<&str, u32> = HashMap::with_capacity(flat.len());
     let mut table: Vec<&str> = Vec::with_capacity(flat.len());
     for node in &flat {
-        if !ids.contains_key(node.path.as_str()) {
-            ids.insert(node.path.as_str(), table.len() as u32);
-            table.push(node.path.as_str());
+        if !ids.contains_key(node.path.as_ref()) {
+            ids.insert(node.path.as_ref(), table.len() as u32);
+            table.push(node.path.as_ref());
         }
     }
     // Only the bindings this frame's nodes actually carry reach the table: a
@@ -5374,7 +5400,7 @@ fn frame_pose(
             .material
             .as_deref()
             .map_or(POSE_NO_MATERIAL, |binding| binding_ids[binding]);
-        write_pose_node(&mut out, node, ids[node.path.as_str()], material_id, index)?;
+        write_pose_node(&mut out, node, ids[node.path.as_ref()], material_id, index)?;
     }
     write_batch(&mut out, slots);
     Ok(out)
@@ -6452,8 +6478,8 @@ mod edit_emission_tests {
 mod keyed_cache_tests {
     use super::KeyedCache;
 
-    fn key(name: &str) -> String {
-        name.to_string()
+    fn key(name: &str) -> std::sync::Arc<str> {
+        name.into()
     }
 
     // Synthetic per-entry charges: the byte budget, not the entry ceiling,
@@ -6497,9 +6523,9 @@ mod pose_frame_tests {
 
     fn node(path: &str, children: Vec<RenderNode>) -> RenderNode {
         RenderNode {
-            path: path.to_string(),
-            name: path.rsplit('/').next().unwrap_or_default().to_string(),
-            type_name: "Mesh".to_string(),
+            path: Arc::from(path),
+            name: Arc::from(path.rsplit('/').next().unwrap_or_default()),
+            type_name: Arc::from("Mesh"),
             has_geometry: true,
             animated: true,
             geometry_animated: false,
@@ -6544,8 +6570,8 @@ mod pose_frame_tests {
         root.transform[0] = 0.1; // not exactly representable in f32
         root.visible = false;
         root.geometry_animated = true;
-        root.type_name = "Points".to_string();
-        root.material = Some("/Looks/Mat".to_string());
+        root.type_name = Arc::from("Points");
+        root.material = Some(Arc::from("/Looks/Mat"));
         root.instances = vec![identity()];
         let frame = frame_pose(&[root], &[]).unwrap();
 
@@ -6653,7 +6679,7 @@ mod pose_frame_tests {
                     &format!("/Hummingbird/Wing_L/Feather.{index:03}"),
                     Vec::new(),
                 );
-                child.material = Some(format!("/Hummingbird/Looks/Body_{:02}", index % 31));
+                child.material = Some(format!("/Hummingbird/Looks/Body_{:02}", index % 31).into());
                 child
             })
             .collect();

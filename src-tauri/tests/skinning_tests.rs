@@ -448,7 +448,7 @@ fn broken_influence_lengths_error() {
 fn find<'a>(nodes: &'a [RenderNode], path: &str) -> Option<&'a RenderNode> {
     nodes
         .iter()
-        .find(|n| n.path == path)
+        .find(|n| n.path.as_ref() == path)
         .or_else(|| nodes.iter().find_map(|n| find(&n.children, path)))
 }
 

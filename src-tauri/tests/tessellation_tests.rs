@@ -31,7 +31,7 @@ fn tessellate(stage: &openusd::usd::Stage, path: &str) -> Option<MeshData> {
 fn find_node<'a>(nodes: &'a [RenderNode], path: &str) -> Option<&'a RenderNode> {
     nodes
         .iter()
-        .find(|n| n.path == path)
+        .find(|n| n.path.as_ref() == path)
         .or_else(|| nodes.iter().find_map(|n| find_node(&n.children, path)))
 }
 

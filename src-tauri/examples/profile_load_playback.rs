@@ -194,7 +194,7 @@ fn main() {
     let geometry_paths: Vec<String> = nodes
         .iter()
         .filter(|node| node.has_geometry)
-        .map(|node| node.path.clone())
+        .map(|node| node.path.to_string())
         .collect();
     let start = Instant::now();
     let packed = request_geometry_batch(&sender, &geometry_paths, Some(time)).unwrap();
@@ -252,7 +252,11 @@ fn main() {
     // Inspector selection cost: one full details read per selection. Timed
     // twice per prim so a first-touch composition cost is separable from the
     // steady per-call cost.
-    let sample: Vec<&String> = nodes.iter().map(|node| &node.path).step_by(84).collect();
+    let sample: Vec<&str> = nodes
+        .iter()
+        .map(|node| node.path.as_ref())
+        .step_by(84)
+        .collect();
     let mut first_total = 0.0;
     let mut second_total = 0.0;
     for path in &sample {
@@ -323,7 +327,7 @@ fn main() {
         let delta_paths: Vec<String> = delta_nodes
             .iter()
             .filter(|node| node.has_geometry)
-            .map(|node| node.path.clone())
+            .map(|node| node.path.to_string())
             .collect();
         prims_total += delta_paths.len();
         // Cold cost lands on whichever call runs first for this time: the
@@ -383,7 +387,7 @@ fn main() {
     let mut delta_nodes = Vec::new();
     walk(&first_delta, &mut delta_nodes);
     for node in &delta_nodes {
-        animated_paths.push(node.path.clone());
+        animated_paths.push(node.path.to_string());
     }
     let prims: Vec<Prim> = animated_paths
         .iter()

@@ -190,7 +190,9 @@ fn main() {
     let mut raw_bounds = None;
     let mut upright_bounds = None;
     for (geometry_index, path) in geometry_paths.into_iter().enumerate() {
-        let prim = stage.prim(sdf::try_into_path(&path).unwrap()).unwrap();
+        let prim = stage
+            .prim(sdf::try_into_path(path.as_ref()).unwrap())
+            .unwrap();
         let mesh = tessellate_prim(&prim, time).unwrap().unwrap();
         let bytes = pack_geometry(&mesh);
         if let Some(dir) = &dump_dir {
@@ -221,7 +223,7 @@ fn main() {
                 println!("VERTEX {path} {index} {}", bits32(vertex));
             }
         }
-        let world = worlds.get(&path).and_then(|world| *world).unwrap();
+        let world = worlds.get(path.as_ref()).and_then(|world| *world).unwrap();
         for vertex in vertices {
             let point = transform_point(&world, vertex);
             extend_bounds(&mut raw_bounds, point);

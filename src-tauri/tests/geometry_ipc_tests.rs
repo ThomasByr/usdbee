@@ -23,7 +23,7 @@ fn open_via_owner(state: &common::TestOwner, name: &str) {
 fn find_node<'a>(nodes: &'a [RenderNode], path: &str) -> Option<&'a RenderNode> {
     nodes
         .iter()
-        .find(|n| n.path == path)
+        .find(|n| n.path.as_ref() == path)
         .or_else(|| nodes.iter().find_map(|n| find_node(&n.children, path)))
 }
 
@@ -116,7 +116,7 @@ fn variants_sphere_is_renderable_end_to_end_with_red_vertex_colors() {
     open_via_owner(&state, "variants.usda");
     let manifest = request_scene_manifest(&state.sender(), None).expect("variant manifest");
     let shape = node(&manifest, "/Prop/Shape");
-    assert_eq!(shape.type_name, "Sphere");
+    assert_eq!(shape.type_name.as_ref(), "Sphere");
     assert!(shape.has_geometry);
 
     let bytes = request_geometry_data(&state.sender(), "/Prop/Shape", None)
@@ -137,7 +137,7 @@ fn native_instance_sphere_is_renderable_end_to_end() {
     open_via_owner(&state, "instanced.usda");
     let manifest = request_scene_manifest(&state.sender(), None).expect("instance manifest");
     let shape = node(&manifest, "/Scene/WheelA/Wheel");
-    assert_eq!(shape.type_name, "Sphere");
+    assert_eq!(shape.type_name.as_ref(), "Sphere");
     assert!(shape.has_geometry);
 
     let bytes = request_geometry_data(&state.sender(), "/Scene/WheelA/Wheel", None)
@@ -364,9 +364,9 @@ fn manifest_matches_authored_hierarchy_transforms_and_flags() {
     assert_eq!(manifest.len(), 1);
 
     let world = &manifest[0];
-    assert_eq!(world.path, "/World");
-    assert_eq!(world.name, "World");
-    assert_eq!(world.type_name, "Xform");
+    assert_eq!(world.path.as_ref(), "/World");
+    assert_eq!(world.name.as_ref(), "World");
+    assert_eq!(world.type_name.as_ref(), "Xform");
     assert!(!world.has_geometry);
     assert!(world.visible);
     assert!(!world.animated);
@@ -384,7 +384,7 @@ fn manifest_matches_authored_hierarchy_transforms_and_flags() {
     assert_eq!(ground.transform[14], -1.0);
 
     let ball = node(&world.children, "/World/Ball");
-    assert_eq!(ball.type_name, "Mesh");
+    assert_eq!(ball.type_name.as_ref(), "Mesh");
     assert!(ball.has_geometry, "Mesh prims report geometry");
     // No xformOpOrder on Ball: identity transform.
     assert_eq!(

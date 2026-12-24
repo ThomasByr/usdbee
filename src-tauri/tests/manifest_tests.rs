@@ -57,7 +57,7 @@ fn mtlx_manifest() -> Vec<RenderNode> {
 fn find<'a>(nodes: &'a [RenderNode], path: &str) -> Option<&'a RenderNode> {
     nodes
         .iter()
-        .find(|n| n.path == path)
+        .find(|n| n.path.as_ref() == path)
         .or_else(|| nodes.iter().find_map(|n| find(&n.children, path)))
 }
 
@@ -111,7 +111,7 @@ fn manifest_descends_through_excluded_prototype_roots() {
     // The excluded root itself must not carry drawable geometry, but the
     // synthetic node survives with its 3 instance matrices.
     let prototype = expect(&nodes, "/World/PurposeInstancer/__proto_0");
-    assert_eq!(prototype.type_name, "Xform");
+    assert_eq!(prototype.type_name.as_ref(), "Xform");
     assert!(
         !prototype.has_geometry,
         "proxy prototype root must not render itself"
@@ -119,7 +119,7 @@ fn manifest_descends_through_excluded_prototype_roots() {
     assert_eq!(prototype.instances.len(), 3);
 
     let shape = expect(&nodes, "/World/PurposeInstancer/__proto_0/Shape");
-    assert_eq!(shape.type_name, "Mesh");
+    assert_eq!(shape.type_name.as_ref(), "Mesh");
     assert!(shape.has_geometry);
     assert!(shape.visible);
 
@@ -137,7 +137,7 @@ fn manifest_excludes_proxy_and_guide_purpose_prims() {
     assert_absent(&nodes, "/World/GuideOnly");
 
     let default_cube = expect(&nodes, "/World/DefaultCube");
-    assert_eq!(default_cube.type_name, "Mesh");
+    assert_eq!(default_cube.type_name.as_ref(), "Mesh");
     assert!(default_cube.has_geometry);
     assert!(default_cube.visible);
     assert_eq!(default_cube.material, None);
@@ -240,10 +240,7 @@ fn manifest_pins_visibility_inheritance() {
     // unless it re-authors visibility, so the render-purpose child of an
     // invisible prim is also invisible by inheritance.
     let hidden_render = expect(&nodes, "/World/Hidden/HiddenRender");
-    assert_eq!(
-        hidden_render.material,
-        Some("/World/Looks/Blue".to_string())
-    );
+    assert_eq!(hidden_render.material, Some("/World/Looks/Blue".into()));
     assert!(
         !hidden_render.visible,
         "a child without its own visibility opinion inherits invisible"
@@ -289,7 +286,7 @@ fn manifest_point_instancer_serializes_prototype_children() {
     let nodes = manifest();
 
     let instancer = expect(&nodes, "/World/Instancer");
-    assert_eq!(instancer.type_name, "PointInstancer");
+    assert_eq!(instancer.type_name.as_ref(), "PointInstancer");
     assert!(!instancer.has_geometry);
     assert!(
         instancer.instances.is_empty(),
@@ -299,9 +296,9 @@ fn manifest_point_instancer_serializes_prototype_children() {
 
     assert_eq!(instancer.children.len(), 2, "one child per prototype");
     let cube = expect(&nodes, "/World/Instancer/__proto_0");
-    assert_eq!(cube.type_name, "Mesh");
+    assert_eq!(cube.type_name.as_ref(), "Mesh");
     assert!(cube.has_geometry);
-    assert_eq!(cube.material, Some("/World/Looks/Blue".to_string()));
+    assert_eq!(cube.material, Some("/World/Looks/Blue".into()));
     assert!(
         cube.transform
             .iter()
@@ -313,7 +310,7 @@ fn manifest_point_instancer_serializes_prototype_children() {
     // protoIndices = [0, 1, 0, 1]: two instances per prototype.
     assert_eq!(cube.instances.len(), 2);
     let sphere = expect(&nodes, "/World/Instancer/__proto_1");
-    assert_eq!(sphere.type_name, "Mesh");
+    assert_eq!(sphere.type_name.as_ref(), "Mesh");
     assert!(sphere.has_geometry);
     assert_eq!(sphere.material, None);
     assert_eq!(sphere.instances.len(), 2);
@@ -423,7 +420,7 @@ fn manifest_expands_xform_prototype_renderable_subtree() {
     let nodes = manifest();
 
     let prototype = expect(&nodes, "/World/GroupInstancer/__proto_0");
-    assert_eq!(prototype.type_name, "Xform");
+    assert_eq!(prototype.type_name.as_ref(), "Xform");
     assert!(!prototype.has_geometry);
     assert!(
         !prototype.double_sided,
@@ -431,7 +428,7 @@ fn manifest_expands_xform_prototype_renderable_subtree() {
     );
     assert_eq!(prototype.instances.len(), 1);
     let shape = expect(&nodes, "/World/GroupInstancer/__proto_0/Shape");
-    assert_eq!(shape.type_name, "Mesh");
+    assert_eq!(shape.type_name.as_ref(), "Mesh");
     assert!(shape.has_geometry);
 }
 
@@ -483,7 +480,7 @@ fn manifest_expands_native_instance_prototype_children() {
 
     for instance in ["/Scene/WheelA", "/Scene/WheelB"] {
         let mesh = expect(&nodes, &format!("{instance}/WheelMesh"));
-        assert_eq!(mesh.type_name, "Mesh");
+        assert_eq!(mesh.type_name.as_ref(), "Mesh");
         assert!(mesh.has_geometry);
     }
 }
@@ -505,7 +502,7 @@ fn native_instances_of_one_prototype_expand_independently() {
         "instance expands the prototype"
     );
     let moving_mesh = expect(&nodes, "/Scene/Mover/InMotion/WheelMesh");
-    assert_eq!(moving_mesh.type_name, "Mesh");
+    assert_eq!(moving_mesh.type_name.as_ref(), "Mesh");
     assert!(moving_mesh.has_geometry);
     assert!(
         moving_mesh.animated,
@@ -540,7 +537,7 @@ fn manifest_counts_curves_and_points_as_geometry() {
         ("/Scene/Dust", "Dust", "Points"),
     ] {
         let node = expect(&nodes, path);
-        assert_eq!(node.type_name, type_name);
+        assert_eq!(node.type_name.as_ref(), type_name);
         assert!(node.has_geometry, "{name} renders geometry");
         assert_eq!(node.material, None, "no binding authored on {name}");
     }
@@ -820,7 +817,7 @@ fn memoized_sample_transforms_match_an_uncached_walk() {
         for node in nodes {
             let prim = oracle
                 .prim(
-                    openusd::sdf::try_into_path(node.path.as_str())
+                    openusd::sdf::try_into_path(node.path.as_ref())
                         .expect("render path should parse"),
                 )
                 .expect("render path should resolve");
@@ -966,8 +963,11 @@ fn undo_and_redo_of_a_sampled_xform_edit_reach_the_manifest() {
 
 fn animated_geometry_paths(nodes: &[RenderNode], paths: &mut Vec<String>) {
     for node in nodes {
-        if node.has_geometry && node.geometry_animated && !paths.contains(&node.path) {
-            paths.push(node.path.clone());
+        if node.has_geometry
+            && node.geometry_animated
+            && !paths.iter().any(|path| path == node.path.as_ref())
+        {
+            paths.push(node.path.to_string());
         }
         animated_geometry_paths(&node.children, paths);
     }
@@ -1188,7 +1188,7 @@ fn assert_pose_matrix(json: &[f64; 16], bin: &[f32; 16], where_: &str) {
 fn assert_pose_matches(nodes: &[RenderNode], trees: &[PoseTree], where_: &str) {
     assert_eq!(nodes.len(), trees.len(), "{where_}: root count");
     for (node, tree) in nodes.iter().zip(trees) {
-        assert_eq!(node.path, tree.node.path, "{where_}: path");
+        assert_eq!(node.path.as_ref(), tree.node.path, "{where_}: path");
         assert_eq!(node.visible, tree.node.visible, "{}: visible", node.path);
         assert_eq!(
             node.has_geometry, tree.node.has_geometry,
@@ -1201,7 +1201,7 @@ fn assert_pose_matches(nodes: &[RenderNode], trees: &[PoseTree], where_: &str) {
             node.path
         );
         assert_eq!(
-            node.type_name == "Points",
+            node.type_name.as_ref() == "Points",
             tree.node.is_points,
             "{}: is_points follows type_name",
             node.path
@@ -1211,7 +1211,12 @@ fn assert_pose_matches(nodes: &[RenderNode], trees: &[PoseTree], where_: &str) {
             "{}: double_sided",
             node.path
         );
-        assert_eq!(node.material, tree.node.material, "{}: material", node.path);
+        assert_eq!(
+            node.material.as_deref(),
+            tree.node.material.as_deref(),
+            "{}: material",
+            node.path
+        );
         assert_eq!(node.animated, tree.node.animated, "{}: animated", node.path);
         // The frame drops `name`; the pose path names objects from the path.
         if node.geometry_animated {
@@ -1239,8 +1244,8 @@ fn assert_pose_matches(nodes: &[RenderNode], trees: &[PoseTree], where_: &str) {
 /// The frame's path table: every node path once, in first-visit pre-order.
 fn pose_path_table(nodes: &[RenderNode], table: &mut Vec<String>) {
     for node in nodes {
-        if !table.contains(&node.path) {
-            table.push(node.path.clone());
+        if !table.iter().any(|path| path == node.path.as_ref()) {
+            table.push(node.path.to_string());
         }
         pose_path_table(&node.children, table);
     }
@@ -1251,8 +1256,8 @@ fn pose_path_table(nodes: &[RenderNode], table: &mut Vec<String>) {
 fn pose_material_table(nodes: &[RenderNode], table: &mut Vec<String>) {
     for node in nodes {
         if let Some(binding) = node.material.as_ref() {
-            if !table.contains(binding) {
-                table.push(binding.clone());
+            if !table.iter().any(|path| path == binding.as_ref()) {
+                table.push(binding.to_string());
             }
         }
         pose_material_table(&node.children, table);

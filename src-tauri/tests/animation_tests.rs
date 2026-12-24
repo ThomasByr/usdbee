@@ -47,7 +47,7 @@ fn delta_from(name: &str, time: Option<f64>) -> Vec<RenderNode> {
 fn paths(nodes: &[RenderNode]) -> Vec<String> {
     let mut out: Vec<String> = nodes
         .iter()
-        .map(|n| n.path.clone())
+        .map(|n| n.path.to_string())
         .chain(nodes.iter().flat_map(|n| paths(&n.children)))
         .collect();
     out.sort();
@@ -57,7 +57,7 @@ fn paths(nodes: &[RenderNode]) -> Vec<String> {
 fn find<'a>(nodes: &'a [RenderNode], path: &str) -> Option<&'a RenderNode> {
     nodes
         .iter()
-        .find(|n| n.path == path)
+        .find(|n| n.path.as_ref() == path)
         .or_else(|| nodes.iter().find_map(|n| find(&n.children, path)))
 }
 

@@ -427,7 +427,7 @@ fn render_node<'a>(nodes: &'a [RenderNode], path: &str) -> &'a RenderNode {
     nodes
         .iter()
         .flat_map(|node| std::iter::once(node).chain(descendants(node)))
-        .find(|node| node.path == path)
+        .find(|node| node.path.as_ref() == path)
         .unwrap_or_else(|| panic!("expected manifest node {}", path))
 }
 

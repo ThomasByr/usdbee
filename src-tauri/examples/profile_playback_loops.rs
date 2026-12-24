@@ -274,7 +274,7 @@ fn main() {
             let paths: Vec<String> = nodes
                 .iter()
                 .filter(|node| node.has_geometry)
-                .map(|node| node.path.clone())
+                .map(|node| node.path.to_string())
                 .collect();
             prims_total += paths.len();
             let start = Instant::now();
