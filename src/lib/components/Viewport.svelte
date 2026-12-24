@@ -32,6 +32,7 @@
   } from "#lib/render/gizmoCommit.svelte.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+  import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
   import { controlsState } from "#lib/state/controlsState.svelte.js";
   import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
   import { consumeLaunchOptions } from "#lib/commands/launch.js";
@@ -96,15 +97,23 @@
   );
 
   $effect(() => {
-    if (viewer.scene) viewer.scene.background = new THREE.Color(viewer.backgroundColor);
+    if (!viewer.scene) return;
+    viewer.scene.background = new THREE.Color(viewer.backgroundColor);
+    requestShadowUpdate();
   });
 
   $effect(() => {
-    if (viewer.gridHelper) viewer.gridHelper.visible = viewer.showGrid;
+    if (viewer.gridHelper && viewer.gridHelper.visible !== viewer.showGrid) {
+      viewer.gridHelper.visible = viewer.showGrid;
+      requestShadowUpdate();
+    }
   });
 
   $effect(() => {
-    if (viewer.boxHelper) viewer.boxHelper.visible = viewer.showBoundingBox;
+    if (viewer.boxHelper && viewer.boxHelper.visible !== viewer.showBoundingBox) {
+      viewer.boxHelper.visible = viewer.showBoundingBox;
+      requestShadowUpdate();
+    }
   });
 
   // The bar mirrors the stage time, not just the playback driver's ticks: a
@@ -163,6 +172,7 @@
       if (viewer.camera.fov !== viewer.fov) {
         viewer.camera.fov = viewer.fov;
         viewer.camera.updateProjectionMatrix();
+        requestShadowUpdate();
       }
     }
   });
@@ -253,6 +263,7 @@
           viewer.camera.fov = view.fov;
           viewer.camera.updateProjectionMatrix();
           viewer.controls.update();
+          requestShadowUpdate();
         },
       }),
       listen("usd-stage-changed", (event) => {

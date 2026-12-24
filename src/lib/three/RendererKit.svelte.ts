@@ -8,7 +8,13 @@ import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
 import { controlsState } from "#lib/state/controlsState.svelte.js";
 import { invoke } from "@tauri-apps/api/core";
 import * as frameDiag from "#lib/perf/frameDiag.js";
-import { SHADOW_BASE_BIAS, initOnDemandShadows, renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
+import {
+  SHADOW_BASE_BIAS,
+  consumeShadowUpdate,
+  initOnDemandShadows,
+  renderWithShadowUpdate,
+  requestShadowUpdate,
+} from "#lib/three/shadowMapUpdate.js";
 import { nextFrameTime, shouldRenderFrame } from "#lib/three/fpsLimiter.js";
 import { configureTextureSupport } from "#lib/render/textureLoaders.js";
 import type { CameraInfo, LightInfo } from "#lib/stage/types.js";
@@ -100,6 +106,8 @@ export class RendererKit {
   private animationFrameId: number = 0;
   private lastFrameTime = 0;
   private lastNavTime = performance.now();
+  private lastRenderCamera: THREE.Camera | null = null;
+  private wasExportParked = false;
   // Previous play state, for the play -> pause snapshot edge.
   private wasPlaying = false;
   private hasShownWindow = false;
@@ -117,6 +125,7 @@ export class RendererKit {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    requestShadowUpdate();
   };
 
   constructor() {
@@ -244,7 +253,13 @@ export class RendererKit {
       this.lastFrameTime = now;
       this.lastNavTime = now;
       this.timer.update(now); // Drain accumulated time so playback doesn't jump
+      this.wasExportParked = true;
       return;
+    }
+    if (this.wasExportParked) {
+      this.wasExportParked = false;
+      // The export/preview resized the canvas and changed the camera lens.
+      requestShadowUpdate();
     }
 
     const maxFps = viewerSettings.maxFps;
@@ -261,12 +276,6 @@ export class RendererKit {
     } else {
       this.lastFrameTime = now;
     }
-
-    // The diag keeps two clocks on purpose. onRaf above stamps the rAF
-    // timestamp (scheduler jitter); the render ring takes the same sample the
-    // gate decided on, so renderFps measures the cadence the cap produces
-    // rather than the clock the gate stopped trusting.
-    frameDiag.onRender(now);
 
     // Play -> pause prints; pause -> play drops the paused span so it is
     // not recorded as one giant pose interval.
@@ -353,7 +362,7 @@ export class RendererKit {
     }
     this.lastNavTime = performance.now();
 
-    if (this.controls) this.controls.update();
+    const controlsChanged = this.controls ? this.controls.update() : false;
     if (this.stats) this.stats.update();
     if (this.showBoundingBox && this.loadedGroup) {
       this.sceneBox.setFromObject(this.loadedGroup, true);
@@ -363,6 +372,7 @@ export class RendererKit {
       this.refreshSelectionBox();
     } else if (this.selectionHelper) {
       // A cleared selection must take the last-drawn box with it.
+      if (this.selectionHelper.visible) requestShadowUpdate();
       this.selectionHelper.visible = false;
     }
     // After the selection box: the gizmo anchor reuses its center.
@@ -385,7 +395,17 @@ export class RendererKit {
     }
 
     if (!this.scene) return;
-    renderWithShadowUpdate(this.renderer, this.scene, renderCam as THREE.Camera);
+    const cameraChanged = this.lastRenderCamera !== renderCam;
+    this.lastRenderCamera = renderCam;
+    const shadowUpdate = consumeShadowUpdate();
+    if (shadowUpdate || controlsChanged || cameraChanged) {
+      // The diag keeps two clocks on purpose. onRaf above stamps the rAF
+      // timestamp (scheduler jitter); the render ring takes the same sample the
+      // gate decided on, so renderFps measures the cadence the cap produces
+      // rather than the clock the gate stopped trusting.
+      frameDiag.onRender(now);
+      renderWithShadowUpdate(this.renderer, this.scene, renderCam as THREE.Camera, shadowUpdate);
+    }
 
     if (!this.hasShownWindow) {
       this.hasShownWindow = true;
@@ -400,7 +420,11 @@ export class RendererKit {
   public refreshSelectionBox() {
     if (!this.selectedNode || !this.selectionHelper) return;
     this.selectionHelper.box.setFromObject(this.selectedNode, false);
-    this.selectionHelper.visible = !this.selectionHelper.box.isEmpty();
+    const visible = !this.selectionHelper.box.isEmpty();
+    if (this.selectionHelper.visible !== visible) {
+      this.selectionHelper.visible = visible;
+      requestShadowUpdate();
+    }
   }
 
   public dispose() {
@@ -426,5 +450,6 @@ export class RendererKit {
 
     this.camera.updateProjectionMatrix();
     this.controls.update();
+    requestShadowUpdate();
   }
 }

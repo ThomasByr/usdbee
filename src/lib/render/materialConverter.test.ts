@@ -12,6 +12,7 @@ import {
 import type { MaterialInfo, PreviewSurface, TextureInput } from "../stage/types";
 import { applyMaterialSettings } from "./materialSettings";
 import { viewerSettings } from "../state/viewerSettings.svelte";
+import { consumeShadowUpdate } from "../three/shadowMapUpdate";
 
 function surface(over: Partial<PreviewSurface> = {}): PreviewSurface {
   return {
@@ -133,6 +134,7 @@ describe("convertMaterial", () => {
     expect(material.color.r).toBeCloseTo(0.8);
     expect(material.roughness).toBe(0.35);
 
+    consumeShadowUpdate();
     const texture = new THREE.Texture();
     land(texture);
     await flush();
@@ -140,6 +142,8 @@ describe("convertMaterial", () => {
     // Post-resolve: the SAME material the mesh already holds, map-wins rules on.
     expect(material.map).toBe(texture);
     expect(material.color.r).toBeCloseTo(1.0, 5);
+    // The late attach must wake the on-demand loop or the frame stays stale.
+    expect(consumeShadowUpdate()).toBe(true);
   });
 
   it("keeps the good slot's texture when a second slot on the same image fails", async () => {

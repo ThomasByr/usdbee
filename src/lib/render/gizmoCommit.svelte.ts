@@ -80,6 +80,8 @@ export function clearGizmoError() {
 export function syncGizmoAnchor(viewer: RendererKit, gizmoMode: GizmoMode) {
   const kit = gizmoPolicy.kit;
   if (!kit) return;
+  // An anchor or mode change moves the gizmo drawing without moving a caster.
+  requestShadowUpdate();
   // A details refresh can land mid-drag (the pause catch-up): re-attaching
   // then would snap the proxy back and corrupt the commit math.
   if (kit.controls.dragging) return;

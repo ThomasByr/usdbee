@@ -19,6 +19,7 @@ import type {
   ValuePayload,
 } from "../stage/types";
 import { isExrPath, isKtx2Path } from "./textureLoaders";
+import { requestShadowUpdate } from "../three/shadowMapUpdate";
 
 export type MaterialTextureLoader = (file_path: string, onError: () => void) => Promise<THREE.Texture>;
 
@@ -162,6 +163,8 @@ function attachSlot(
   // Re-apply the live settings over the neutral bases and the new map slot.
   onAttach?.(material);
   material.needsUpdate = true;
+  // A late texture changes the drawn frame after the load already rendered.
+  requestShadowUpdate();
 }
 
 // three multiplies map by constant, so the map-multiply neutral is 1 (white
@@ -639,6 +642,8 @@ function applyAtlas(
   // Re-apply the live mipmap setting to the freshly built atlas.
   onAttach?.(material);
   material.needsUpdate = true;
+  // A late atlas changes the drawn frame after the load already rendered.
+  requestShadowUpdate();
 }
 
 // shortcut: "black"/"useMetadata" and unauthored wrap tokens fall back to

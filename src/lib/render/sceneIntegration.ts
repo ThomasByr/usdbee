@@ -47,6 +47,7 @@ type SelectionTarget = {
 };
 
 export function bindSelectionBox(viewer: SelectionTarget, node: THREE.Object3D | null) {
+  requestShadowUpdate();
   if (viewer.selectionHelper) {
     viewer.scene.remove(viewer.selectionHelper);
     viewer.selectionHelper.dispose();
@@ -63,6 +64,8 @@ export function bindSelectionBox(viewer: SelectionTarget, node: THREE.Object3D |
 }
 
 export function resetLoadedScene(viewer: RendererKit, options: { keepCaches?: boolean } = {}) {
+  // The cleared viewport must be drawn even if the next load never arrives.
+  requestShadowUpdate();
   if (viewer.loadedGroup && viewer.scene) {
     viewer.scene.remove(viewer.loadedGroup);
     disposeScene(viewer.loadedGroup);
@@ -499,14 +502,29 @@ export function syncGraphicsSettings(viewer: RendererKit) {
     udimMipmaps: viewerSettings.udimMipmaps,
   };
   const _groupTrigger = viewer.loadedGroup;
+  let changed = false;
 
   if (viewer.scene?.environment) {
-    viewer.scene.environmentIntensity = viewer.sceneEnvBaseIntensity * envMapIntensity;
+    const intensity = viewer.sceneEnvBaseIntensity * envMapIntensity;
+    if (viewer.scene.environmentIntensity !== intensity) {
+      viewer.scene.environmentIntensity = intensity;
+      changed = true;
+    }
   }
 
   if (viewer.renderer) {
-    viewer.renderer.setPixelRatio(window.devicePixelRatio * scale);
-    viewer.renderer.transmissionResolutionScale = viewerSettings.transmissionQuality;
+    const pixelRatio = window.devicePixelRatio * scale;
+    if (
+      typeof viewer.renderer.getPixelRatio === "function" &&
+      viewer.renderer.getPixelRatio() !== pixelRatio
+    ) {
+      changed = true;
+    }
+    viewer.renderer.setPixelRatio(pixelRatio);
+    const transmissionQuality = viewerSettings.transmissionQuality;
+    const currentQuality = viewer.renderer.transmissionResolutionScale;
+    if (typeof currentQuality === "number" && currentQuality !== transmissionQuality) changed = true;
+    viewer.renderer.transmissionResolutionScale = transmissionQuality;
 
     let needsMaterialUpdate = false;
 
@@ -521,6 +539,7 @@ export function syncGraphicsSettings(viewer: RendererKit) {
     if (viewer.renderer.toneMapping !== newToneMapping && newToneMapping !== undefined) {
       viewer.renderer.toneMapping = newToneMapping;
       needsMaterialUpdate = true;
+      changed = true;
     }
 
     const newShadowType =
@@ -575,6 +594,7 @@ export function syncGraphicsSettings(viewer: RendererKit) {
 
             if (needsMaterialUpdate || localMaterialUpdate) {
               m.needsUpdate = true;
+              changed = true;
             }
           });
         }
@@ -595,6 +615,7 @@ export function syncGraphicsSettings(viewer: RendererKit) {
     requestShadowUpdate();
   }
   if (applyShadowBiasScale(viewer, shadowBiasScale)) requestShadowUpdate();
+  if (changed) requestShadowUpdate();
 }
 
 export function syncLightRig(viewer: RendererKit, lightAzimuth: number, lightElevation: number) {
@@ -724,7 +745,10 @@ function setDomeEnvironment(viewer: RendererKit, file: string, intensity: number
     const loader = isExrPath(file) ? pickTextureLoader(file) : new THREE.TextureLoader();
     const texture = loader.load(
       convertFileSrc(file),
-      () => {},
+      () => {
+        // The image lands after the rig already rendered its placeholder.
+        if (viewer.sceneEnvPath === file) requestShadowUpdate();
+      },
       undefined,
       () => {
         // Fail-soft: the stage still renders, on the light it authored. A newer

@@ -14,7 +14,7 @@ import { consumeShadowUpdate, requestShadowUpdate } from "./shadowMapUpdate";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-function makeKit(playing: boolean) {
+function makeKit(playing: boolean, controlsChanged = false) {
   const kit = new RendererKit();
   const node = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
   kit.scene = new THREE.Scene();
@@ -32,7 +32,7 @@ function makeKit(playing: boolean) {
     setSize: vi.fn(),
     shadowMap,
   } as unknown as THREE.WebGLRenderer;
-  kit.controls = { update: vi.fn() } as unknown as RendererKit["controls"];
+  kit.controls = { update: vi.fn(() => controlsChanged) } as unknown as RendererKit["controls"];
   kit.selectedNode = node;
   kit.selectionHelper = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(0xffffff));
   kit.isPlayingAnim = playing;
@@ -57,6 +57,7 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   clockMs = 1000;
   vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+  consumeShadowUpdate();
 });
 
 afterEach(() => {
@@ -69,7 +70,7 @@ describe("fps limiter", () => {
   it("gates on the sampled clock, not on the raf timestamp", () => {
     // The webview's rAF argument is its own clock, so it can wobble around the
     // time the callback actually ran; the gate must not read it.
-    const { kit, shadowDraws } = makeKit(true);
+    const { kit, shadowDraws } = makeKit(true, true);
     for (let i = 0; i < 6; i++) frame(kit, 20, i % 2 === 0 ? -9 : 9);
     expect(shadowDraws).toHaveLength(6);
   });
@@ -77,7 +78,7 @@ describe("fps limiter", () => {
   it("stamps the render ring with the clock the gate decided on", () => {
     // The gate no longer trusts the rAF stamp, so the render ring must not
     // either: renderFps is the number the whole round is judged by.
-    const { kit } = makeKit(true);
+    const { kit } = makeKit(true, true);
     for (let i = 0; i < 4; i++) frame(kit, 20, i % 2 === 0 ? -9 : 9);
     const diag = frameDiag.snapshot();
     expect(diag.renderP50).toBeCloseTo(20, 5);
@@ -85,7 +86,7 @@ describe("fps limiter", () => {
   });
 
   it("renders every callback when uncapped", () => {
-    const { kit, shadowDraws } = makeKit(true);
+    const { kit, shadowDraws } = makeKit(true, true);
     viewerSettings.maxFps = 0;
     for (let i = 0; i < 5; i++) frame(kit, 3);
     expect(shadowDraws).toHaveLength(5);
@@ -94,7 +95,7 @@ describe("fps limiter", () => {
   it("renders the first frame on a clock that has not ticked yet", () => {
     // init calls animate() synchronously, so the first decision sees a clock
     // near zero and no anchor: pacing it against 0 drops the first frame.
-    const { kit, shadowDraws } = makeKit(true);
+    const { kit, shadowDraws } = makeKit(true, true);
     clockMs = 2;
     frame(kit, 0);
     expect(shadowDraws).toHaveLength(1);
@@ -115,7 +116,7 @@ describe("fps limiter", () => {
   });
 
   it("leaves the skipped time to the next rendered frame", () => {
-    const { kit, shadowDraws } = makeKit(true);
+    const { kit, shadowDraws } = makeKit(true, true);
     const deltas: number[] = [];
     frameDiag.reset();
     kit.onAdvanceTime = (delta) => deltas.push(delta);
@@ -264,6 +265,37 @@ describe("resize observer", () => {
   });
 });
 
+describe("unchanged frames", () => {
+  it("skips renderer.render when nothing is dirty, still updates controls", () => {
+    const { kit } = makeKit(false);
+    frame(kit); // first frame: the render camera is adopted
+    (kit.renderer.render as unknown as ReturnType<typeof vi.fn>).mockClear();
+
+    frame(kit);
+
+    expect(kit.renderer.render).not.toHaveBeenCalled();
+    expect(kit.controls.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders when the shadow dirty flag is requested", () => {
+    const { kit } = makeKit(false);
+    requestShadowUpdate();
+
+    frame(kit);
+
+    expect(kit.renderer.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders when OrbitControls reports a change", () => {
+    const { kit } = makeKit(false);
+    kit.controls = { update: vi.fn(() => true) } as unknown as RendererKit["controls"];
+
+    frame(kit);
+
+    expect(kit.renderer.render).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("shadow map updates", () => {
   it("turns the on-demand shadow map on in init", () => {
     // init needs a real WebGL context, so the call site is pinned at the
@@ -280,7 +312,8 @@ describe("shadow map updates", () => {
     frame(kit);
     frame(kit);
 
-    expect(shadowDraws).toEqual([true, false, false]);
+    // The clean frames are skipped whole, not drawn with a stale map.
+    expect(shadowDraws).toEqual([true]);
   });
 
   it("does not redraw while a paused scene is orbited", () => {
@@ -309,7 +342,7 @@ describe("shadow map updates", () => {
     frame(kit);
     frame(kit);
 
-    expect(shadowDraws).toEqual([true, true, false]);
+    expect(shadowDraws).toEqual([true, true]);
   });
 });
 

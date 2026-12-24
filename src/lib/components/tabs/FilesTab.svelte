@@ -3,6 +3,7 @@
   import DependenciesTab from "#lib/components/DependenciesTab.svelte";
   import { filteredDependencies, loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+  import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 
   let { viewer }: { viewer: RendererKit } = $props();
 
@@ -32,6 +33,7 @@
           }
         }
       });
+      requestShadowUpdate();
     }
   }
 </script>

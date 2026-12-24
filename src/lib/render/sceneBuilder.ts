@@ -13,6 +13,7 @@ import type { MtlxResolution, ResolvedMaterial } from "../materialx/resolve";
 import { decodeGeometry, type DecodedGeometry } from "./geometryDecoder";
 import { convertMaterial, isSharedMaterialTexture, type MaterialTextureLoader } from "./materialConverter";
 import { applyMaterialSettings } from "./materialSettings";
+import { requestShadowUpdate } from "../three/shadowMapUpdate";
 
 export interface FallbackDependency {
   fallback_color?: string | null;
@@ -426,6 +427,8 @@ export async function refreshMaterials(
                 if (oldMaterial) disposeMaterial(oldMaterial);
               }
             }
+            // An in-place material swap changes the frame without moving a caster.
+            requestShadowUpdate();
             drawable.userData.appliedMaterial = {
               binding: node.material,
               info,

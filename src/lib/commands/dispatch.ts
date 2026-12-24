@@ -14,7 +14,7 @@ import { variantModalState } from "#lib/state/variantModalState.svelte.js";
 import { authorLocalTransform } from "#lib/render/gizmoCommit.svelte.js";
 import { bindSelectionBox } from "#lib/render/sceneIntegration.js";
 import * as frameDiag from "#lib/perf/frameDiag.js";
-import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
+import { renderWithShadowUpdate, requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 import { upAxisRotation } from "#lib/stage/upAxis.js";
 import { nextCameraChoice } from "#lib/stage/cameraCycle.js";
 import { showCameraNotice } from "#lib/state/cameraNotice.svelte.js";
@@ -221,6 +221,7 @@ function pinView(viewer: BridgeViewer) {
     position: viewer.camera.position.clone(),
     target: viewer.controls.target.clone(),
   };
+  requestShadowUpdate();
 }
 
 function applyFov(viewer: BridgeViewer, fov: number) {
@@ -230,6 +231,7 @@ function applyFov(viewer: BridgeViewer, fov: number) {
   const camera = viewer.camera as THREE.PerspectiveCamera;
   camera.fov = fov;
   camera.updateProjectionMatrix();
+  requestShadowUpdate();
 }
 
 function setCamera(viewer: BridgeViewer, args: Record<string, unknown>) {
@@ -264,6 +266,7 @@ function applyClippingRange(viewer: BridgeViewer, range: [number, number] | null
   camera.near = near;
   camera.far = far;
   camera.updateProjectionMatrix();
+  requestShadowUpdate();
 }
 
 // F5: frame the viewport through a stage camera. The pose math mirrors
@@ -347,6 +350,7 @@ function releaseCamera(viewer: BridgeViewer) {
   camera.far = saved.far;
   camera.updateProjectionMatrix();
   viewer.controls.update();
+  requestShadowUpdate();
   return { ok: true, released: true, fov: saved.fov };
 }
 

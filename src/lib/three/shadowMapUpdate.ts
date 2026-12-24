@@ -39,7 +39,8 @@ export function renderWithShadowUpdate(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   camera: THREE.Camera,
+  shadowUpdate: boolean = consumeShadowUpdate(),
 ) {
-  if (consumeShadowUpdate()) renderer.shadowMap.needsUpdate = true;
+  if (shadowUpdate) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
 }

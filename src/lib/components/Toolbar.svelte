@@ -3,6 +3,7 @@
   import { tabsState } from "#lib/state/tabsState.svelte.js";
   import { variantModalState } from "#lib/state/variantModalState.svelte.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+  import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
   import { formatCompactCount } from "#lib/compactCount.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
@@ -37,6 +38,7 @@
     if (viewer.camera) {
       viewer.camera.fov = fov;
       viewer.camera.updateProjectionMatrix();
+      requestShadowUpdate();
     }
   }
 

@@ -8,6 +8,7 @@
 //
 import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 
 export interface GizmoCommit {
   // The prim's true world matrices at drag start (the anchor pose) and
@@ -60,6 +61,8 @@ export class TransformGizmo {
     this.proxy.name = "usdbee-gizmo-proxy";
     scene.add(this.proxy);
     this.controls = new TransformControls(camera, domElement);
+    // Hover highlights, mode switches and attach/detach change the gizmo drawing.
+    this.controls.addEventListener("change", () => requestShadowUpdate());
     this.controls.attach(this.proxy);
     scene.add(this.controls.getHelper());
     // TransformControls' own pointerdown listener sits on the same element
