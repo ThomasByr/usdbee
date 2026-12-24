@@ -85,7 +85,9 @@ describe("fps limiter", () => {
     expect(diag.renderFps).toBeCloseTo(50, 5);
   });
 
-  it("renders every callback when uncapped", () => {
+  it("renders every dirty callback when uncapped", () => {
+    // Uncapped removes only the fps gate: clean frames still skip, so the
+    // camera change (controlsChanged) keeps every callback dirty.
     const { kit, shadowDraws } = makeKit(true, true);
     viewerSettings.maxFps = 0;
     for (let i = 0; i < 5; i++) frame(kit, 3);

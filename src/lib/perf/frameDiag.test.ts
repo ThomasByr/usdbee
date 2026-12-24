@@ -116,6 +116,18 @@ describe("frame ring buffers", () => {
     expect(s.renderFps).toBeCloseTo(59.88, 2);
   });
 
+  it("skips the render gap across an idle discontinuity", () => {
+    // Paused-idle skips clean frames, so the next render after an idle spell
+    // must not push the whole idle span as one frame interval.
+    onRender(1000);
+    onRender(1016.7);
+    onRender(5016.7); // 4 s idle
+    onRender(5033.4);
+    const s = snapshot();
+    expect(s.renderN).toBe(2);
+    expect(s.renderMax).toBeCloseTo(16.7, 5);
+  });
+
   it("records a fixed amount of storage however many frames arrive", () => {
     const keys = Object.keys(snapshot()).sort();
     for (let i = 0; i < 5000; i++) onRaf(1000 + i * 16);

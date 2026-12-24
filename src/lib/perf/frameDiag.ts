@@ -86,6 +86,10 @@ const gapRing = ring(POSES);
 const applyRing = ring(POSES);
 const dispatchRing = ring(POSES);
 
+// Above this is an idle discontinuity (paused loop skips clean frames), not
+// a frame interval: same scale as POSE_HOLD_DEADLINE_MS.
+const IDLE_GAP_MS = 250;
+
 // -1 = no sample yet (a 0 ms timestamp is a legitimate first sample).
 let lastRaf = -1;
 let lastRender = -1;
@@ -163,7 +167,10 @@ export function onThrottled() {
  */
 export function onRender(t: number) {
   if (t <= 0) return;
-  if (lastRender > 0) push(renderRing, t - lastRender);
+  if (lastRender > 0) {
+    const gap = t - lastRender;
+    if (gap <= IDLE_GAP_MS) push(renderRing, gap);
+  }
   lastRender = t;
 }
 
