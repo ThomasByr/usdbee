@@ -346,6 +346,7 @@
         }}
         onmousedown={() => (viewer.isDraggingAnim = true)}
         onmouseup={() => (viewer.isDraggingAnim = false)}
+        onchange={() => (viewer.isDraggingAnim = false)}
       />
       <span class="timeline-time" title={`${timeCodesPerSecond} fps`}>{timelineCurrent} / {timelineEnd}</span>
     </div>

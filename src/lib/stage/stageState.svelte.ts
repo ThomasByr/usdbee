@@ -325,21 +325,22 @@ export const stageState = $state({
     return detailsRefreshInFlight;
   },
 
-  // Playback perf: the per-time-step inspector refresh costs ~205 ms of
-  // stage work, so while the playhead auto-advances it is suppressed — the
-  // panel's values go stale during playback BY DESIGN. The page calls
-  // these two hooks from its renderState.onTimeChange / pause effect.
+  // Playback and scrub perf: the per-time-step inspector refresh costs
+  // ~205 ms of stage work, so while the playhead auto-advances or a timeline
+  // drag is in flight it is suppressed — the panel's values go stale by
+  // design. The page calls these two hooks from its time-change callback
+  // and its pause/drag-end effect.
   detailsSuppressed: false,
 
-  // The page's time-change hook: refresh unless playback is actively
-  // advancing (playing AND a stage is loaded).
-  onStageTimeChanged(playing: boolean): void {
-    this.detailsSuppressed = playing && this.activeStageId !== 0;
+  // The page's time-change hook: refresh unless playback is advancing or a
+  // timeline drag is in flight (and a stage is loaded).
+  onStageTimeChanged(playing: boolean, dragging = false): void {
+    this.detailsSuppressed = (playing || dragging) && this.activeStageId !== 0;
     if (!this.detailsSuppressed) void this.refreshSelectedDetails();
   },
 
-  // The page's pause hook: exactly one catch-up refresh at the current
-  // time. Selection changes bypass this via selectPrim directly.
+  // The page's pause / drag-end hook: exactly one catch-up refresh at the
+  // current time. Selection changes bypass this via selectPrim directly.
   onPlaybackPaused(): void {
     if (!this.detailsSuppressed) return;
     this.detailsSuppressed = false;

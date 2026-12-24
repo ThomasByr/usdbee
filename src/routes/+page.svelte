@@ -251,11 +251,11 @@
     viewer.showExportModal = showExportModal;
   });
 
-  // Pause catch-up for the suppressed per-step inspector refresh (see
-  // onStageTimeChanged): one refresh when playback stops. untrack keeps
-  // the effect keyed to the play/pause flag alone.
+  // Pause/scrub-end catch-up for the suppressed per-step inspector refresh
+  // (see onStageTimeChanged): one refresh when playback stops and any drag
+  // has ended. untrack keeps the effect keyed to the play/drag flags alone.
   $effect(() => {
-    if (viewer.isPlayingAnim) return;
+    if (viewer.isPlayingAnim || viewer.isDraggingAnim) return;
     untrack(() => stageState.onPlaybackPaused());
   });
 
@@ -418,9 +418,10 @@
     }
 
     renderState.onTimeChange = () => {
-      // Playback perf: suppress the ~205 ms inspector refresh while the
-      // playhead auto-advances; the pause effect below catches up once.
-      stageState.onStageTimeChanged(viewer.isPlayingAnim);
+      // Playback/scrub perf: suppress the ~205 ms inspector refresh while the
+      // playhead auto-advances or the timeline slider is dragged; the effect
+      // above catches up once when both are done.
+      stageState.onStageTimeChanged(viewer.isPlayingAnim, viewer.isDraggingAnim);
     };
 
     // Listeners for Rust events

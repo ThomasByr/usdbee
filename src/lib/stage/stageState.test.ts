@@ -112,6 +112,56 @@ describe("stageState", () => {
     expect(mockedInvoke).not.toHaveBeenCalled();
   });
 
+  it("suppresses the inspector refresh during a paused timeline drag", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectPrim("/A");
+    mockedInvoke.mockClear();
+    mockedInvoke.mockResolvedValue(details);
+
+    for (let i = 0; i < 5; i++) stageState.onStageTimeChanged(false, true);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+
+    expect(mockedInvoke).not.toHaveBeenCalled();
+
+    // Leave suppression off for the next test.
+    stageState.onPlaybackPaused();
+  });
+
+  it("runs exactly one catch-up refresh when a paused timeline drag ends", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectPrim("/A");
+    stageState.onStageTimeChanged(false, true);
+    mockedInvoke.mockClear();
+    mockedInvoke.mockResolvedValue(details);
+
+    stageState.onPlaybackPaused();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_prim_details")).toHaveLength(1);
+
+    mockedInvoke.mockClear();
+    stageState.onPlaybackPaused();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("still refreshes on a non-drag time change", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectPrim("/A");
+    mockedInvoke.mockClear();
+    mockedInvoke.mockResolvedValue(details);
+
+    stageState.onStageTimeChanged(false);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+
+    expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_prim_details")).toHaveLength(1);
+  });
+
   it("refreshes on selection change even while the per-step refresh is suppressed", async () => {
     mockedInvoke.mockResolvedValueOnce(info);
     await stageState.loadStage("/a.usda");
