@@ -4026,7 +4026,7 @@ fn prototype_children(
         .map_err(stage_err)?
         .unwrap_or_default();
 
-    let mut children = Vec::new();
+    let mut children = Vec::with_capacity(prototypes.len());
     for (index, prototype_path) in prototypes.iter().enumerate() {
         // A prototype target that composed no prototype renders nothing (the
         // walk used to skip it through an is_valid check); skeleton build
@@ -4079,7 +4079,7 @@ fn prototype_children(
             }
         };
         let emit_empty = !matches!(walk, ProtoWalk::Full);
-        let mut instances = Vec::new();
+        let mut instances = Vec::with_capacity(proto_indices.len());
         for (i, &proto_index) in proto_indices.iter().enumerate() {
             if proto_index < 0
                 || proto_index as usize != index
@@ -4384,7 +4384,7 @@ fn delta_children(
     force: bool,
     vis: bool,
 ) -> Result<Vec<RenderNode>, String> {
-    let mut nodes = Vec::new();
+    let mut nodes = Vec::with_capacity(children.len());
     for child in children {
         let facts = skeleton
             .facts
