@@ -236,9 +236,10 @@ fn mesh_data(
     // id) triples feed the primvar scatter; the corner slot aligns with
     // flattened faceVarying arrays and the face id with uniform arrays,
     // regardless of drops.
-    let mut corners: Vec<(u32, usize, usize)> = Vec::new();
+    let mut corners: Vec<(u32, usize, usize)> = Vec::with_capacity(index_list.len());
     let mut face_ranges: Vec<(usize, usize)> = Vec::new();
     let mut cursor = 0usize;
+    let mut triangles = 0usize;
     for (face_id, &count) in counts.iter().enumerate() {
         let count = count.max(0) as usize;
         let face = index_list.get(cursor..cursor + count).unwrap_or(&[]);
@@ -259,6 +260,7 @@ fn mesh_data(
             corners.push((v as u32, cursor - count + slot, face_id));
         }
         face_ranges.push((start, count));
+        triangles += count - 2;
     }
 
     let (positions, scatter, corner_new) = split_face_varying(
@@ -272,7 +274,7 @@ fn mesh_data(
 
     // Triangulation: fan each usable face over its corners' split output
     // vertices; finite but zero-area fan triangles are filtered.
-    let mut indices: Vec<u32> = Vec::new();
+    let mut indices: Vec<u32> = Vec::with_capacity(triangles * 3);
     for &(start, count) in &face_ranges {
         let face = &corner_new[start..start + count];
         for i in 1..count - 1 {
