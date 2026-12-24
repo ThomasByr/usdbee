@@ -839,7 +839,7 @@ pub(crate) struct XformQuery {
     prim: Prim,
     order: AttributeQuery,
     /// Whether `order` can vary with time, learned once a stack is cached.
-    order_static: Option<bool>,
+    order_may_vary: Option<bool>,
     stack: Option<Stack>,
 }
 
@@ -847,6 +847,8 @@ pub(crate) struct XformQuery {
 struct Stack {
     /// The `xformOpOrder` the ops were built from, so an edit is seen.
     order: Vec<Token>,
+    /// Whether the order was read at the default time.
+    built_at_default: bool,
     ops: Vec<StackOp>,
     resets: bool,
     /// An order entry naming no attribute on the prim.
@@ -865,7 +867,7 @@ impl XformQuery {
         Self {
             prim: prim.clone(),
             order: prim.attribute("xformOpOrder").query(),
-            order_static: None,
+            order_may_vary: None,
             stack: None,
         }
     }
@@ -880,7 +882,7 @@ impl XformQuery {
         let stack = resolve_stack(
             &self.prim,
             &self.order,
-            &mut self.order_static,
+            &mut self.order_may_vary,
             &mut self.stack,
             time,
         )?;
@@ -946,7 +948,7 @@ impl XformQuery {
         resolve_stack(
             &self.prim,
             &self.order,
-            &mut self.order_static,
+            &mut self.order_may_vary,
             &mut self.stack,
             time,
         )
@@ -955,26 +957,26 @@ impl XformQuery {
 
 /// The order read at `time` and resolved into crate ops. A non-time-varying
 /// order cannot change without an edit, and every edit clears the owner's
-/// query map, so a cached stack with no dangling entry is returned without
-/// reading the order again.
+/// query map, so a cached stack built in the same time mode with no dangling
+/// entry is returned without reading the order again.
 fn resolve_stack<'a>(
     prim: &Prim,
     order_query: &AttributeQuery,
-    order_static: &mut Option<bool>,
+    order_may_vary: &mut Option<bool>,
     slot: &'a mut Option<Stack>,
     time: Option<f64>,
 ) -> Result<&'a Stack, String> {
     let reuse = match slot.as_ref() {
         Some(stack) => {
-            let is_static = match *order_static {
+            let may_vary = match *order_may_vary {
                 Some(value) => value,
                 None => {
                     let value = order_query.might_be_time_varying().map_err(err)?;
-                    *order_static = Some(value);
+                    *order_may_vary = Some(value);
                     value
                 }
             };
-            !is_static && stack.dangling.is_none()
+            !may_vary && stack.built_at_default == time.is_none() && stack.dangling.is_none()
         }
         None => false,
     };
@@ -986,12 +988,17 @@ fn resolve_stack<'a>(
             Some(Value::TokenVec(order)) => order,
             _ => Vec::new(),
         };
+        let built_at_default = time.is_none();
         let stale = match slot.as_ref() {
-            Some(stack) => stack.order != order || gained_attribute(prim, stack)?,
+            Some(stack) => {
+                stack.order != order
+                    || stack.built_at_default != built_at_default
+                    || gained_attribute(prim, stack)?
+            }
             None => true,
         };
         if stale {
-            *slot = Some(build_stack(prim, order)?);
+            *slot = Some(build_stack(prim, order, built_at_default)?);
         }
     }
     slot.as_ref()
@@ -1010,7 +1017,7 @@ fn gained_attribute(prim: &Prim, stack: &Stack) -> Result<bool, String> {
 /// One `xformOpOrder` resolved into crate ops. `!resetXformStack!` discards the
 /// entries before it, and an entry naming no attribute is remembered rather
 /// than skipped: this module reports no transform instead of a partial one.
-fn build_stack(prim: &Prim, order: Vec<Token>) -> Result<Stack, String> {
+fn build_stack(prim: &Prim, order: Vec<Token>, built_at_default: bool) -> Result<Stack, String> {
     let mut ops = Vec::new();
     let mut resets = false;
     let mut dangling = None;
@@ -1046,6 +1053,7 @@ fn build_stack(prim: &Prim, order: Vec<Token>) -> Result<Stack, String> {
     }
     Ok(Stack {
         order,
+        built_at_default,
         ops,
         resets,
         dangling,
@@ -1543,6 +1551,45 @@ mod tests {
         assert_eq!(
             query.local_transform(None).unwrap(),
             Some(gf::Mat4d::translation([1.0, 2.0, 3.0]))
+        );
+    }
+
+    #[test]
+    fn cached_static_order_stack_is_not_reused_across_time_modes() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/NoOps")
+            .unwrap_or_else(|e| panic!("/World/NoOps resolvable: {e}"));
+        stage
+            .attribute_builder(
+                prim.path().append_property("xformOp:translate").unwrap(),
+                ValueTypeName::DOUBLE3,
+            )
+            .set_at(gf::vec3d(1.0, 2.0, 3.0), None)
+            .build()
+            .expect("authoring the translate op should succeed");
+        // One sampled order and no default: not time-varying by the crate's
+        // count, yet the default and timed reads see different orders.
+        stage
+            .attribute_builder(
+                prim.path().append_property("xformOpOrder").unwrap(),
+                ValueTypeName::TOKEN_ARRAY,
+            )
+            .set_at(
+                Value::TokenVec(vec![Token::new("xformOp:translate")]),
+                TimeCode::new(0.0),
+            )
+            .build()
+            .expect("authoring the sampled order should succeed");
+        let mut query = XformQuery::new(&prim);
+        assert_eq!(
+            query.local_transform(Some(0.0)).unwrap(),
+            Some(gf::Mat4d::translation([1.0, 2.0, 3.0]))
+        );
+        assert_eq!(
+            query.local_transform(None).unwrap(),
+            Some(gf::Mat4d::IDENTITY),
+            "the untimed read has no default order and must not reuse the timed stack"
         );
     }
 
