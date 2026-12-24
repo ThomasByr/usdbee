@@ -79,10 +79,13 @@ jobs:
           perl -pi -e 's/^version = ".*"/version = "${{ env.VERSION }}"/' src-tauri/Cargo.toml
 
       - name: install git-cliff
-        run: cargo install git-cliff --locked || true
+        run: cargo install git-cliff --locked --version 2.14.2 || true
 
       - name: generate changelog
         id: changelog
+        # shell: bash is required: pwsh (the windows default) redirects
+        # $GITHUB_OUTPUT to $null and silently discards the changelog.
+        shell: bash
         run: |
           echo 'changelog<<EOF' >> $GITHUB_OUTPUT
           git-cliff --latest --strip all --use-branch-tags >> $GITHUB_OUTPUT
