@@ -764,8 +764,8 @@
     {isExporting}
     {exportProgress}
     {exportStage}
-    {exportRenderProgress}
-    {exportRenderStage}
+    renderProgress={exportRenderProgress}
+    renderStage={exportRenderStage}
     onExport={handleExport}
   />
 {/if}
