@@ -658,8 +658,8 @@ fn spawn_stage_owner_for(
             let mut transform_memo = new_transform_memo();
             // Composed xform sources by prim path: the queries replay one resolved
             // source across time codes instead of re-walking the composition graph
-            // per (prim, time). Self-invalidating, so only `Open` clears it (the
-            // entries hold the stage they belong to).
+            // per (prim, time). `Open` and every edit seam clear it (entries hold
+            // the stage they belong to, and `holds` is cached per stack build).
             let mut xform_queries = XformQueries::new();
             // The time-independent manifest skeleton, built by the first manifest
             // call after an open; cleared on Open (like the geometry MeshCache).
@@ -1065,6 +1065,7 @@ fn spawn_stage_owner_for(
                             mesh_cache.clear();
                             pose_frames.clear();
                             transform_memo.clear();
+                            xform_queries.clear();
                             skel_cache.clear();
                         }
                         let _ = reply.send(Ok(()));
@@ -1177,6 +1178,7 @@ fn spawn_stage_owner_for(
                                         &mut resolve_memo,
                                         &mut skel_cache,
                                         &mut transform_memo,
+                                        &mut xform_queries,
                                         &mut warm,
                                         &emitted,
                                     );
@@ -1190,6 +1192,7 @@ fn spawn_stage_owner_for(
                                         &mut resolve_memo,
                                         &mut skel_cache,
                                         &mut transform_memo,
+                                        &mut xform_queries,
                                         &mut warm,
                                         &emitted,
                                     );
@@ -1241,6 +1244,7 @@ fn spawn_stage_owner_for(
                                         &mut resolve_memo,
                                         &mut skel_cache,
                                         &mut transform_memo,
+                                        &mut xform_queries,
                                         &mut warm,
                                         &emitted,
                                     );
@@ -1254,6 +1258,7 @@ fn spawn_stage_owner_for(
                                         &mut resolve_memo,
                                         &mut skel_cache,
                                         &mut transform_memo,
+                                        &mut xform_queries,
                                         &mut warm,
                                         &emitted,
                                     );
@@ -1297,6 +1302,7 @@ fn spawn_stage_owner_for(
                                     &mut resolve_memo,
                                     &mut skel_cache,
                                     &mut transform_memo,
+                                    &mut xform_queries,
                                     &mut warm,
                                     &path,
                                 );
@@ -1350,6 +1356,7 @@ fn spawn_stage_owner_for(
                                     &mut resolve_memo,
                                     &mut skel_cache,
                                     &mut transform_memo,
+                                    &mut xform_queries,
                                     &mut warm,
                                     &emitted,
                                 );
@@ -1391,6 +1398,7 @@ fn spawn_stage_owner_for(
                                     &mut resolve_memo,
                                     &mut skel_cache,
                                     &mut transform_memo,
+                                    &mut xform_queries,
                                     &mut warm,
                                     &path,
                                 );
@@ -1503,6 +1511,7 @@ fn spawn_stage_owner_for(
                                             &mut resolve_memo,
                                             &mut skel_cache,
                                             &mut transform_memo,
+                                            &mut xform_queries,
                                             &mut warm,
                                             &path,
                                         );
@@ -1516,6 +1525,7 @@ fn spawn_stage_owner_for(
                                             &mut resolve_memo,
                                             &mut skel_cache,
                                             &mut transform_memo,
+                                            &mut xform_queries,
                                             &mut warm,
                                             &path,
                                         );
@@ -1536,6 +1546,7 @@ fn spawn_stage_owner_for(
                                         &mut resolve_memo,
                                         &mut skel_cache,
                                         &mut transform_memo,
+                                        &mut xform_queries,
                                         &mut warm,
                                         "/",
                                     );
@@ -1591,6 +1602,7 @@ fn spawn_stage_owner_for(
                                             &mut resolve_memo,
                                             &mut skel_cache,
                                             &mut transform_memo,
+                                            &mut xform_queries,
                                             &mut warm,
                                             &path,
                                         );
@@ -1604,6 +1616,7 @@ fn spawn_stage_owner_for(
                                             &mut resolve_memo,
                                             &mut skel_cache,
                                             &mut transform_memo,
+                                            &mut xform_queries,
                                             &mut warm,
                                             &path,
                                         );
@@ -1678,6 +1691,7 @@ fn spawn_stage_owner_for(
                                     &mut resolve_memo,
                                     &mut skel_cache,
                                     &mut transform_memo,
+                                    &mut xform_queries,
                                     &mut warm,
                                     "/",
                                 );
@@ -2365,12 +2379,12 @@ fn warm_one_step(
 }
 
 /// Post-success bookkeeping every mutation arm shares: the coarse cache
-/// clears (tessellations, manifest skeleton, prim tree, resolve memo) and the
-/// `usd-stage-changed` emission for the edited path. The dirty mark and the
-/// undo journal live in `record_user_mutation` (mutation arms) or the
-/// undo/redo arms' own ledger updates.
-// The nine arguments are the owner-thread caches this clear must reach; a
-// bundle struct would only rename them.
+/// clears (tessellations, manifest skeleton, prim tree, resolve memo, xform
+/// queries) and the `usd-stage-changed` emission for the edited path. The
+/// dirty mark and the undo journal live in `record_user_mutation` (mutation
+/// arms) or the undo/redo arms' own ledger updates.
+// The arguments are the owner-thread caches this clear must reach; a bundle
+// struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn after_mutation(
     sink: &Option<StageChangeSink>,
@@ -2381,6 +2395,7 @@ fn after_mutation(
     resolve_memo: &mut ResolveMemo,
     skel: &mut SkelCache,
     transforms: &mut TransformMemo,
+    xform_queries: &mut XformQueries,
     warm: &mut Warmup,
     path: &str,
 ) {
@@ -2401,10 +2416,10 @@ fn after_mutation(
     // The skel queries snapshot the bindings and skeletons they were built
     // from, so the edit may have falsified any of them.
     skel.clear();
-    // The xform queries stay: each one is stamped with its prim's revision and
-    // re-resolves when an edit moves it, so re-clearing here would only re-pay
-    // the source resolution this commit removed from every drag frame.
     transforms.clear();
+    // The per-op declaration checks are built once per stack, so a
+    // declared-type change without an order change only shows on a rebuild.
+    xform_queries.clear();
     // The caches this queue fills are gone: re-warm from the first code.
     *warm = None;
     emit_stage_changed(sink, path);
@@ -2423,11 +2438,11 @@ fn emit_stage_changed(sink: &Option<StageChangeSink>, path: &str) {
 /// prim tree holds no transform-derived field and no other prim's skeleton
 /// facts depend on this one's matrix, so only the edited prim's cached static
 /// transform goes, together with the transform-dependent tessellations and the
-/// path resolutions. The xform queries survive too — the crate restales the
-/// edited prim's value revision, which is what their cached source is stamped
-/// against.
-// The nine arguments are the owner-thread caches this keep must reach; a
-// bundle struct would only rename them.
+/// path resolutions. The xform queries go too: a stack's per-op declaration
+/// checks are built once, so a declared-type change without an order change
+/// would stay stale.
+// The arguments are the owner-thread caches this keep must reach; a bundle
+// struct would only rename them.
 #[allow(clippy::too_many_arguments)]
 fn warm_xform_keep(
     sink: &Option<StageChangeSink>,
@@ -2437,6 +2452,7 @@ fn warm_xform_keep(
     resolve_memo: &mut ResolveMemo,
     skel: &mut SkelCache,
     transforms: &mut TransformMemo,
+    xform_queries: &mut XformQueries,
     warm: &mut Warmup,
     path: &str,
 ) {
@@ -2458,9 +2474,9 @@ fn warm_xform_keep(
     // whole map goes: serving a pre-edit pose after a gizmo commit, an undo
     // or a redo is the one thing this cache must never do.
     transforms.clear();
-    // The xform queries stay: they re-resolve when the edited prim's revision
-    // moves (see `XformQueries`), which is the whole reason the memo above is
-    // the only thing this path clears.
+    // The per-op declaration checks are built once per stack, so a
+    // declared-type change without an order change only shows on a rebuild.
+    xform_queries.clear();
     // The frames and tessellations this queue filled are gone: re-warm from the
     // first code under the kept skeleton.
     *warm = None;
@@ -4968,9 +4984,9 @@ fn new_transform_memo() -> TransformMemo {
 }
 
 /// Per-prim cached xform composition queries, keyed by prim path. Cleared on
-/// `Open` only: an entry holds the stage it was built from, while the queries
-/// themselves already re-resolve when the prim's revision moves (the crate
-/// stamps each memo with it), so an edit needs no clear here.
+/// `Open` and every committed edit: the queries re-resolve their values when
+/// the prim's revision moves, but each stack's per-op declaration checks are
+/// built once, so a declared-type change without an order change needs it.
 type XformQueries = HashMap<Arc<str>, XformQuery>;
 
 fn new_xform_queries() -> XformQueries {
@@ -6941,5 +6957,103 @@ mod composition_error_grouping_tests {
         let (notices, kept) = split(errors.clone());
         assert!(notices.is_empty(), "{:?}", notices);
         assert_eq!(kept, errors);
+    }
+}
+
+#[cfg(test)]
+mod xform_query_edit_clear_tests {
+    use super::*;
+
+    // A declared-type change on an op leaves `xformOpOrder` untouched, so the
+    // cached stack's `holds` flags cannot see it: only an edit clear that drops
+    // the query map does. Both edit seams must drop it.
+    fn assert_edit_clear_rebuilds_declared_type_change(warm_xform: bool) {
+        let path = format!("{}/tests/fixtures/xforms.usda", env!("CARGO_MANIFEST_DIR"));
+        let stage = Stage::open(&path).expect("xforms.usda opens");
+        let prim = stage.prim("/World").expect("/World resolvable");
+        let key: Arc<str> = Arc::from(prim.path().to_string());
+        let mut queries = new_xform_queries();
+        queries.insert(key.clone(), XformQuery::new(&prim));
+        assert!(queries
+            .get_mut(&key)
+            .expect("the query was just inserted")
+            .local_transform(None)
+            .expect("the translate op evaluates")
+            .is_some());
+
+        prim.attribute("xformOp:translate")
+            .set_type_name(ValueTypeName::find("point3d").expect("point3d is a registered type"))
+            .expect("redeclaring the op attribute's type");
+        assert!(
+            queries
+                .get_mut(&key)
+                .expect("the query is still cached")
+                .local_transform(None)
+                .expect("the stale stack evaluates")
+                .is_some(),
+            "without a clear the cached stack's holds flags hide the redeclaration"
+        );
+
+        let mut mesh_cache = MeshCache::new();
+        let mut pose_frames = PoseFrameCache::new();
+        let mut manifest_skeleton = None;
+        let mut stage_tree = None;
+        let mut resolve_memo = ResolveMemo::new();
+        let mut skel = SkelCache::new();
+        let mut transforms = new_transform_memo();
+        let mut warm = None;
+        if warm_xform {
+            warm_xform_keep(
+                &None,
+                &mut mesh_cache,
+                &mut pose_frames,
+                &mut manifest_skeleton,
+                &mut resolve_memo,
+                &mut skel,
+                &mut transforms,
+                &mut queries,
+                &mut warm,
+                "/World",
+            );
+        } else {
+            after_mutation(
+                &None,
+                &mut mesh_cache,
+                &mut pose_frames,
+                &mut manifest_skeleton,
+                &mut stage_tree,
+                &mut resolve_memo,
+                &mut skel,
+                &mut transforms,
+                &mut queries,
+                &mut warm,
+                "/World",
+            );
+        }
+        assert!(
+            queries.is_empty(),
+            "the edit clear must drop the cached xform query"
+        );
+
+        queries.insert(key.clone(), XformQuery::new(&prim));
+        assert!(
+            queries
+                .get_mut(&key)
+                .expect("the rebuilt query was inserted")
+                .local_transform(None)
+                .expect("the rebuilt stack evaluates")
+                .is_none(),
+            "the rebuilt query must see the declared-type change"
+        );
+    }
+
+    #[test]
+    fn warm_xform_edits_drop_stale_xform_queries() {
+        assert_edit_clear_rebuilds_declared_type_change(true);
+    }
+
+    #[test]
+    fn coarse_edits_drop_stale_xform_queries() {
+        assert_edit_clear_rebuilds_declared_type_change(false);
     }
 }

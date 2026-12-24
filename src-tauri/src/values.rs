@@ -831,8 +831,10 @@ pub fn local_transform(prim: &Prim, time: Option<f64>) -> Result<Option<gf::Mat4
 /// One prim's `xformOpOrder` as crate ops, so later time codes reuse each
 /// op's resolved value source (`AttributeQuery`) — the difference between
 /// ~116 ms and a few ms for the first pass over a long clip in dev. The memo
-/// self-invalidates: an edit to the prim rebuilds it, an edit elsewhere
-/// leaves it standing, so this needs no clear of its own.
+/// re-resolves its values when the prim's revision moves, but each stack's
+/// per-op declaration checks are built once: the owner clears its query map on
+/// every committed edit so a declared-type change without an order change is
+/// seen.
 pub(crate) struct XformQuery {
     prim: Prim,
     order: AttributeQuery,
