@@ -838,6 +838,8 @@ pub fn local_transform(prim: &Prim, time: Option<f64>) -> Result<Option<gf::Mat4
 pub(crate) struct XformQuery {
     prim: Prim,
     order: AttributeQuery,
+    /// Whether `order` can vary with time, learned once a stack is cached.
+    order_static: Option<bool>,
     stack: Option<Stack>,
 }
 
@@ -863,6 +865,7 @@ impl XformQuery {
         Self {
             prim: prim.clone(),
             order: prim.attribute("xformOpOrder").query(),
+            order_static: None,
             stack: None,
         }
     }
@@ -874,7 +877,13 @@ impl XformQuery {
         time: Option<f64>,
     ) -> Result<Option<gf::Mat4d>, String> {
         let at = time.map(TimeCode::new);
-        let stack = resolve_stack(&self.prim, &self.order, &mut self.stack, time)?;
+        let stack = resolve_stack(
+            &self.prim,
+            &self.order,
+            &mut self.order_static,
+            &mut self.stack,
+            time,
+        )?;
         if let Some(name) = &stack.dangling {
             log::warn!(
                 "{}",
@@ -934,32 +943,56 @@ impl XformQuery {
 
     /// The order read at `time` and resolved into crate ops.
     fn stack(&mut self, time: Option<f64>) -> Result<&Stack, String> {
-        resolve_stack(&self.prim, &self.order, &mut self.stack, time)
+        resolve_stack(
+            &self.prim,
+            &self.order,
+            &mut self.order_static,
+            &mut self.stack,
+            time,
+        )
     }
 }
 
-/// The order read at `time` and resolved into crate ops. The order is read
-/// every call (its query memoizes the composition walk) and the ops are
-/// rebuilt only where it changed, so an ordered edit is still seen.
+/// The order read at `time` and resolved into crate ops. A non-time-varying
+/// order cannot change without an edit, and every edit clears the owner's
+/// query map, so a cached stack with no dangling entry is returned without
+/// reading the order again.
 fn resolve_stack<'a>(
     prim: &Prim,
     order_query: &AttributeQuery,
+    order_static: &mut Option<bool>,
     slot: &'a mut Option<Stack>,
     time: Option<f64>,
 ) -> Result<&'a Stack, String> {
-    let order = match order_query
-        .get_at::<Value>(time.map(TimeCode::new))
-        .map_err(err)?
-    {
-        Some(Value::TokenVec(order)) => order,
-        _ => Vec::new(),
+    let reuse = match slot.as_ref() {
+        Some(stack) => {
+            let is_static = match *order_static {
+                Some(value) => value,
+                None => {
+                    let value = order_query.might_be_time_varying().map_err(err)?;
+                    *order_static = Some(value);
+                    value
+                }
+            };
+            !is_static && stack.dangling.is_none()
+        }
+        None => false,
     };
-    let stale = match slot.as_ref() {
-        Some(stack) => stack.order != order || gained_attribute(prim, stack)?,
-        None => true,
-    };
-    if stale {
-        *slot = Some(build_stack(prim, order)?);
+    if !reuse {
+        let order = match order_query
+            .get_at::<Value>(time.map(TimeCode::new))
+            .map_err(err)?
+        {
+            Some(Value::TokenVec(order)) => order,
+            _ => Vec::new(),
+        };
+        let stale = match slot.as_ref() {
+            Some(stack) => stack.order != order || gained_attribute(prim, stack)?,
+            None => true,
+        };
+        if stale {
+            *slot = Some(build_stack(prim, order)?);
+        }
     }
     slot.as_ref()
         .ok_or_else(|| "xform stack cache was not built".to_string())
