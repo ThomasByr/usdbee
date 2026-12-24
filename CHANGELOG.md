@@ -8,6 +8,8 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 ## [Unreleased]
 
+## [1.4.3] - 2026-12-24
+
 - Native H.264 MP4 export
 
 ## [1.4.0] - 2026-12-22
