@@ -156,6 +156,7 @@ pub struct FaceVaryingNormals<'a> {
 
 /// Map skinned normals back into the mesh's local space: directions through the
 /// inverse-transpose of the local-to-SkelRoot chain, renormalized.
+#[optimize(speed)]
 fn map_normals_to_local(normals: &[Vec3f], dir_to_local: &Mat4d) -> Vec<Vec3f> {
     normals
         .iter()
@@ -188,6 +189,7 @@ fn map_normals_to_local(normals: &[Vec3f], dir_to_local: &Mat4d) -> Vec<Vec3f> {
 ///
 /// shortcut: blend shapes are not evaluated (skinning only), when real rig
 /// assets need them.
+#[optimize(speed)]
 pub fn skin_mesh(
     prim: &Prim,
     time: Option<f64>,

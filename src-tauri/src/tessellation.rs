@@ -147,6 +147,7 @@ pub fn tessellate_prim_with(
     }
 }
 
+#[optimize(speed)]
 fn mesh_data(
     prim: &Prim,
     time_code: Option<TimeCode>,
@@ -1383,6 +1384,7 @@ fn is_finite_vec3(value: Vec3f) -> bool {
 /// Non-finite positions cannot reach a GPU buffer: such vertices compact
 /// away and survivors remap (the mapping is the original-vertex -> slot
 /// list the primvar scatter consumes).
+#[optimize(speed)]
 fn compact_points(points: &[Vec3f]) -> (Vec<[f32; 3]>, Vec<Option<u32>>) {
     let mut positions = Vec::with_capacity(points.len());
     let mut orig_to_new = Vec::with_capacity(points.len());
@@ -1420,6 +1422,7 @@ fn normalize3(value: [f32; 3]) -> [f32; 3] {
 /// has_colors); then positions f32x3, normals f32x3, uvs f32x2, colors
 /// f32x3 in flag-bit order, then indices u32. Per-vertex arrays must be
 /// `positions.len()` long (tessellate_prim guarantees this).
+#[optimize(speed)]
 pub fn pack_geometry(mesh: &MeshData) -> Vec<u8> {
     const MAGIC: u32 = 0x5553_4442;
     const VERSION: u32 = 1;
@@ -1565,6 +1568,7 @@ impl Fv<'_> {
 /// duplicated), so every stream maps its corners exactly. Returns the
 /// output positions, the primvar scatter bookkeeping, and each corner's
 /// output vertex.
+#[optimize(speed)]
 fn split_face_varying(
     normals: &Option<(Scope, Vec<Vec3f>)>,
     uvs: &Option<(Scope, Vec<Vec2f>)>,
@@ -1705,6 +1709,7 @@ impl Scatter {
 /// accumulated unnormalized); vertices with no valid face normal keep a zero
 /// normal. `orig_copies` merges the accumulators of one original vertex's
 /// faceVarying split copies so generated normals stay smooth across UV seams.
+#[optimize(speed)]
 fn generated_normals(
     positions: &[[f32; 3]],
     indices: &[u32],

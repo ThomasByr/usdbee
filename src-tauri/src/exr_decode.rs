@@ -129,6 +129,7 @@ fn frame_pixel_words(frame: &mut [u8]) -> Option<&mut [u32]> {
     })
 }
 
+#[optimize(speed)]
 fn fill_planar_pixels(planar: &Planar, out_width: usize, out_height: usize, pixels: &mut [u32]) {
     let r = half_bits_slice(&planar.r);
     let g = half_bits_slice(&planar.g);
@@ -206,6 +207,7 @@ fn fill_planar_pixels(planar: &Planar, out_width: usize, out_height: usize, pixe
     }
 }
 
+#[optimize(speed)]
 fn interleave_rows_safe(
     r: &[u16],
     g: &[u16],
@@ -280,6 +282,7 @@ macro_rules! sum_source_range {
     }};
 }
 
+#[optimize(speed)]
 fn shrink_rows_safe(params: &ShrinkParams, oy0: usize, dst: &mut [u32]) {
     let alpha_hi = u32::from(ALPHA_ONE) << 16;
     let r = params.r;
@@ -535,6 +538,7 @@ pub(crate) fn shrink_box(image: &RgbaHalf, out_width: usize, out_height: usize) 
     output
 }
 
+#[optimize(speed)]
 fn shrink_rows_rgba(
     image: &RgbaHalf,
     out_width: usize,
