@@ -30,7 +30,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { save } from "@tauri-apps/plugin-dialog";
-import { runExport, type ExportContext } from "./VideoExporter";
+import { runExport, type ExportContext, type ExportPhase } from "./VideoExporter";
 
 // happy-dom has no 2D context and no asynchronous JPEG encode: stand in for the
 // copy (which is the canvas read) and hand back a tiny blob.
@@ -307,6 +307,34 @@ describe("rust mp4 encoder", () => {
       expect.arrayContaining(["Rendering Frames...", "Encoding MP4...", "Saving File..."]),
     );
     expect(stages[stages.length - 1]).toEqual(["Saving File...", 100]);
+  });
+
+  it("reports rendering up to 100 before the export phase", async () => {
+    const events: Array<[string, number, ExportPhase | undefined]> = [];
+
+    await runExport(
+      makeContext([]),
+      { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.05 } },
+      {
+        onProgress: (stage, percent, phase) => events.push([stage, percent, phase]),
+        onComplete: () => {},
+        onError: (msg) => {
+          throw new Error(msg);
+        },
+      },
+    );
+
+    const render = events.filter(([, , phase]) => phase === "render");
+    expect(render[0]).toEqual(["Preparing Video Engine...", 0, "render"]);
+    expect(render.at(-1)).toEqual(["Rendering Frames...", 100, "render"]);
+    const renderPercents = render.map(([, percent]) => percent);
+    expect(renderPercents).toEqual([...renderPercents].sort((a, b) => a - b));
+    expect(renderPercents.filter((percent) => percent > 50)).toContain(100);
+
+    expect(events.filter(([, , phase]) => phase === "export")).toEqual([
+      ["Encoding MP4...", 100, "export"],
+      ["Saving File...", 100, "export"],
+    ]);
   });
 
   it("rounds capture dimensions to 16 for render, scratch canvas and encoder", async () => {

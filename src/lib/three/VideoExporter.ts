@@ -61,8 +61,10 @@ export interface ExportConfig {
   loop?: boolean;
 }
 
+export type ExportPhase = "render" | "export";
+
 export interface ExportCallbacks {
-  onProgress: (stage: string, percent: number) => void;
+  onProgress: (stage: string, percent: number, phase?: ExportPhase) => void;
   onComplete: () => void;
   onError: (msg: string) => void;
 }
@@ -167,7 +169,7 @@ export async function runExport(
       if (!path) {
         onComplete();
       } else {
-        onProgress("Preparing Video Engine...", 0);
+        onProgress("Preparing Video Engine...", 0, "render");
 
         const startTime = config.mp4Crop ? config.mp4Crop.start : 0;
         const endTime = config.mp4Crop ? config.mp4Crop.end : animationDuration || 2;
@@ -186,7 +188,7 @@ export async function runExport(
             fps,
             quality: config.quality ?? 0.5,
           });
-          onProgress("Rendering Frames...", 0);
+          onProgress("Rendering Frames...", 0, "render");
 
           const scratch = document.createElement("canvas");
           scratch.width = width;
@@ -208,11 +210,12 @@ export async function runExport(
               headers: { "x-usdbee-session": String(sessionId) },
             });
 
-            const pct = Math.floor((i / totalFrames) * 50);
-            onProgress("Rendering Frames...", pct);
+            const pct = Math.floor(((i + 1) / totalFrames) * 100);
+            onProgress("Rendering Frames...", pct, "render");
           }
 
-          onProgress("Encoding MP4...", 50);
+          onProgress("Rendering Frames...", 100, "render");
+          onProgress("Encoding MP4...", 100, "export");
           await invoke(
             "video_encode_finish",
             {},
@@ -226,7 +229,7 @@ export async function runExport(
           );
           finished = true;
 
-          onProgress("Saving File...", 100);
+          onProgress("Saving File...", 100, "export");
           onComplete();
         } catch (e) {
           if (sessionId !== null && !finished) {

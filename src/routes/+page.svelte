@@ -117,6 +117,8 @@
   let isExporting = $state<boolean>(false);
   let exportProgress = $state<number>(0);
   let exportStage = $state<string>("Exporting...");
+  let exportRenderProgress = $state<number>(0);
+  let exportRenderStage = $state<string>("Rendering Frames...");
   let exportAbort: AbortController | null = null;
 
   // Keybindings State
@@ -170,6 +172,8 @@
     isExporting = true;
     exportProgress = 0;
     exportStage = "Exporting...";
+    exportRenderProgress = 0;
+    exportRenderStage = "Rendering Frames...";
     const abort = new AbortController();
     exportAbort = abort;
 
@@ -190,9 +194,14 @@
         },
         detail,
         {
-          onProgress: (stage, percent) => {
-            exportStage = stage;
-            exportProgress = percent;
+          onProgress: (stage, percent, phase) => {
+            if (phase === "render") {
+              exportRenderStage = stage;
+              exportRenderProgress = percent;
+            } else {
+              exportStage = stage;
+              exportProgress = percent;
+            }
             if (
               stage.includes("Video") ||
               stage.includes("Frames") ||
@@ -755,6 +764,8 @@
     {isExporting}
     {exportProgress}
     {exportStage}
+    {exportRenderProgress}
+    {exportRenderStage}
     onExport={handleExport}
   />
 {/if}

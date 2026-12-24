@@ -207,6 +207,47 @@ describe("ExportModal shared keyboard ownership", () => {
     expect(detail!.loop).toBe(true);
   });
 
+  it("shows two progress bars for mp4 and one for png/jpg", async () => {
+    instance = mount(ExportModal, {
+      target: document.body,
+      props: {
+        ...exportProps(() => {}),
+        isExporting: true,
+        hasAnimation: true,
+        exportStage: "Encoding MP4...",
+        exportProgress: 100,
+        renderStage: "Rendering Frames...",
+        renderProgress: 42,
+      },
+    });
+    await tick();
+
+    const footerText = () => document.querySelector(".export-footer")!.textContent!.replace(/\s+/g, " ");
+    expect(document.querySelectorAll(".export-progress-bar")).toHaveLength(1);
+    expect(footerText()).toContain("Encoding MP4... 100%");
+
+    const formatButton = (name: string) =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>(".format-btn")).find(
+        (button) => button.textContent?.trim() === name,
+      )!;
+
+    for (const other of ["jpg", "png"]) {
+      formatButton(other).click();
+      await tick();
+      expect(document.querySelectorAll(".export-progress-bar")).toHaveLength(1);
+    }
+
+    formatButton("mp4").click();
+    await tick();
+    expect(document.querySelectorAll(".export-progress-bar")).toHaveLength(2);
+    expect(footerText()).toContain("Rendering Frames... 42%");
+    expect(footerText()).toContain("Encoding MP4... 100%");
+    const widths = Array.from(document.querySelectorAll<HTMLElement>(".export-progress-bar > div")).map(
+      (bar) => bar.style.width,
+    );
+    expect(widths).toEqual(["42%", "100%"]);
+  });
+
   it("uses a solid theme-aware preview badge", async () => {
     instance = mount(ExportModal, { target: document.body, props: exportProps(() => {}) });
     await tick();

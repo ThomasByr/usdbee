@@ -20,6 +20,8 @@
     isExporting = false,
     exportProgress = 0,
     exportStage = "Exporting...",
+    renderProgress = 0,
+    renderStage = "Rendering Frames...",
     onClose,
     onExport,
   }: {
@@ -33,6 +35,8 @@
     isExporting: boolean;
     exportProgress: number;
     exportStage: string;
+    renderProgress?: number;
+    renderStage?: string;
     onClose: () => void;
     onExport: (detail: ExportRequest) => void;
   } = $props();
@@ -367,20 +371,30 @@
 
   <!-- Footer Actions -->
   <div class="export-footer">
+    {#snippet progressRow(stage: string, progress: number)}
+      <div style="font-size: 0.85rem; margin-bottom: 5px; color: var(--text);">
+        {stage}
+        {progress}%
+      </div>
+      <div
+        class="export-progress-bar"
+        style="background: var(--bg-sunken); height: 8px; border-radius: 4px; overflow: hidden;"
+      >
+        <div
+          style="background: var(--success-strong); height: 100%; width: {progress}%; transition: width 0.1s linear;"
+        ></div>
+      </div>
+    {/snippet}
     {#if isExporting}
       <div class="export-progress-container" style="flex: 1; margin-right: 15px;">
-        <div style="font-size: 0.85rem; margin-bottom: 5px; color: var(--text);">
-          {exportStage}
-          {exportProgress}%
-        </div>
-        <div
-          class="export-progress-bar"
-          style="background: var(--bg-sunken); height: 8px; border-radius: 4px; overflow: hidden;"
-        >
-          <div
-            style="background: var(--success-strong); height: 100%; width: {exportProgress}%; transition: width 0.1s linear;"
-          ></div>
-        </div>
+        {#if format === "mp4"}
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div>{@render progressRow(renderStage, renderProgress)}</div>
+            <div>{@render progressRow(exportStage, exportProgress)}</div>
+          </div>
+        {:else}
+          {@render progressRow(exportStage, exportProgress)}
+        {/if}
       </div>
     {:else}
       <button class="export-btn cancel" onclick={close} disabled={isExporting}>Cancel</button>
