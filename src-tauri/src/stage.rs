@@ -3170,7 +3170,7 @@ fn save_requested_layers(
             )
         };
         let borrowed = layer.try_borrow().map_err(|e| fail(e.to_string()))?;
-        export_via_temp(&borrowed, &request.path).map_err(&fail)?;
+        export_via_temp(&borrowed, &request.path).map_err(fail)?;
         on_saved(&request.identifier);
     }
     Ok(())
