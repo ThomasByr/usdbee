@@ -367,8 +367,10 @@ mod csp_tests {
             tokens.contains(&"'wasm-unsafe-eval'"),
             "script-src: {script_src}"
         );
+        // MaterialX embind glue builds invokers with `new Function`, which
+        // needs 'unsafe-eval'; 'wasm-unsafe-eval' does not cover it.
         assert!(
-            !tokens.contains(&"'unsafe-eval'"),
+            tokens.contains(&"'unsafe-eval'"),
             "script-src: {script_src}"
         );
     }
