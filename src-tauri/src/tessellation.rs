@@ -307,6 +307,7 @@ fn mesh_data(
             &positions,
             &indices,
             &scatter.orig_copies,
+            &scatter.copy_off,
         )),
     };
 
@@ -1346,16 +1347,20 @@ fn points_data(
     // No faces, so no corners and no splits: every surviving original
     // vertex is exactly one output vertex, and uniform/faceVarying values
     // answer None from the scatter (no face-driven slot exists).
-    let mut orig_copies: Vec<Vec<u32>> = vec![Vec::new(); vertex_count];
+    let mut orig_copies: Vec<u32> = Vec::new();
+    let mut copy_off: Vec<u32> = Vec::with_capacity(vertex_count + 1);
     let mut first_corner: Vec<Option<usize>> = Vec::new();
-    for (orig, slot) in orig_to_new.iter().enumerate() {
+    copy_off.push(0);
+    for slot in &orig_to_new {
         if slot.is_some() {
-            orig_copies[orig].push(first_corner.len() as u32);
+            orig_copies.push(first_corner.len() as u32);
             first_corner.push(None);
         }
+        copy_off.push(orig_copies.len() as u32);
     }
     let scatter = Scatter {
         orig_copies,
+        copy_off,
         first_corner,
     };
     let corners: Vec<(u32, usize, usize)> = Vec::new();
@@ -1595,58 +1600,105 @@ fn split_face_varying(
     .filter(|values| values.covers(corners))
     .collect();
 
-    // Per original vertex: distinct corner keys and each key's first
-    // corner, in face-walk order.
-    let mut copy_keys: Vec<Vec<Vec<[u32; 3]>>> = vec![Vec::new(); orig_to_new.len()];
-    let mut copy_corners: Vec<Vec<usize>> = vec![Vec::new(); orig_to_new.len()];
-    let mut corner_copy: Vec<u32> = Vec::with_capacity(corners.len());
-    for (index, &(vertex, slot, _face)) in corners.iter().enumerate() {
-        let key: Vec<[u32; 3]> = streams.iter().map(|stream| stream.key_at(slot)).collect();
-        let keys = &mut copy_keys[vertex as usize];
-        let copy = match keys.iter().position(|other| *other == key) {
-            Some(copy) => copy,
-            None => {
-                keys.push(key);
-                copy_corners[vertex as usize].push(index);
-                keys.len() - 1
-            }
-        };
-        corner_copy.push(copy as u32);
+    let stream_count = streams.len();
+    let vertex_count = orig_to_new.len();
+
+    // Corners grouped per original vertex, stable in face-walk order.
+    let mut corner_off: Vec<u32> = vec![0; vertex_count + 1];
+    for &(vertex, _, _) in corners {
+        corner_off[vertex as usize + 1] += 1;
     }
+    for vertex in 1..=vertex_count {
+        corner_off[vertex] += corner_off[vertex - 1];
+    }
+    let mut by_vertex: Vec<u32> = vec![0; corners.len()];
+    for (index, &(vertex, _, _)) in corners.iter().enumerate().rev() {
+        let end = &mut corner_off[vertex as usize + 1];
+        *end -= 1;
+        by_vertex[*end as usize] = index as u32;
+    }
+
+    // Per original vertex: distinct corner keys and each key's first
+    // corner, in face-walk order. The flat arrays share `copy_off` ranges:
+    // one record per output vertex (corner-less outputs hold placeholders).
+    let mut copy_keys: Vec<[u32; 3]> = Vec::new();
+    let mut copy_corners: Vec<u32> = Vec::new();
+    let mut copy_off: Vec<u32> = Vec::with_capacity(vertex_count + 1);
+    let mut corner_copy: Vec<u32> = vec![0; corners.len()];
+    copy_off.push(0);
 
     // Output vertices in original-vertex order; a finite vertex no usable
     // face references still ships as one corner-less copy (compaction
     // behavior), which no face-driven primvar can map.
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(base_positions.len());
     let mut first_corner: Vec<Option<usize>> = Vec::with_capacity(base_positions.len());
-    let mut orig_copies: Vec<Vec<u32>> = vec![Vec::new(); orig_to_new.len()];
+    let mut orig_copies: Vec<u32> = Vec::with_capacity(base_positions.len());
+    let mut cursor = 0usize;
     for (orig, slot) in orig_to_new.iter().enumerate() {
+        let group_start = cursor;
+        while cursor < by_vertex.len() && corners[by_vertex[cursor] as usize].0 as usize == orig {
+            cursor += 1;
+        }
         let Some(compact) = slot else {
+            copy_off.push(copy_corners.len() as u32);
             continue;
         };
+        let copy_start = copy_corners.len();
+        for &corner_index in &by_vertex[group_start..cursor] {
+            let corner = corner_index as usize;
+            let slot = corners[corner].1;
+            let mut key = [[0u32; 3]; 3];
+            for (stream_index, stream) in streams.iter().enumerate() {
+                key[stream_index] = stream.key_at(slot);
+            }
+            let key = &key[..stream_count];
+            let mut found = None;
+            for copy in 0..copy_corners.len() - copy_start {
+                let base = (copy_start + copy) * stream_count;
+                if &copy_keys[base..base + stream_count] == key {
+                    found = Some(copy);
+                    break;
+                }
+            }
+            let copy = match found {
+                Some(copy) => copy,
+                None => {
+                    copy_keys.extend_from_slice(key);
+                    copy_corners.push(corner as u32);
+                    copy_corners.len() - copy_start - 1
+                }
+            };
+            corner_copy[corner] = copy as u32;
+        }
         let compact = *compact as usize;
-        if copy_keys[orig].is_empty() {
-            orig_copies[orig].push(positions.len() as u32);
+        if copy_corners.len() == copy_start {
+            copy_keys.extend(std::iter::repeat_n([0u32; 3], stream_count));
+            copy_corners.push(u32::MAX);
+            orig_copies.push(positions.len() as u32);
             positions.push(base_positions[compact]);
             first_corner.push(None);
-            continue;
+        } else {
+            for &first in &copy_corners[copy_start..] {
+                orig_copies.push(positions.len() as u32);
+                positions.push(base_positions[compact]);
+                first_corner.push(Some(first as usize));
+            }
         }
-        for first in &copy_corners[orig] {
-            orig_copies[orig].push(positions.len() as u32);
-            positions.push(base_positions[compact]);
-            first_corner.push(Some(*first));
-        }
+        copy_off.push(copy_corners.len() as u32);
     }
     let corner_new = corners
         .iter()
         .zip(corner_copy)
-        .map(|(&(vertex, _, _), copy)| orig_copies[vertex as usize][copy as usize])
+        .map(|(&(vertex, _, _), copy)| {
+            orig_copies[copy_off[vertex as usize] as usize + copy as usize]
+        })
         .collect();
 
     (
         positions,
         Scatter {
             orig_copies,
+            copy_off,
             first_corner,
         },
         corner_new,
@@ -1654,11 +1706,13 @@ fn split_face_varying(
 }
 
 /// Primvar scatter bookkeeping over the split output vertices:
-/// `orig_copies[orig]` lists the output-vertex ids the original vertex was
-/// split into, and `first_corner[out]` is each output vertex's first
-/// (face-walk order) corner — None for vertices no usable face references.
+/// `orig_copies[copy_off[orig]..copy_off[orig + 1]]` lists the output-vertex
+/// ids the original vertex was split into, and `first_corner[out]` is each
+/// output vertex's first (face-walk order) corner — None for vertices no
+/// usable face references.
 struct Scatter {
-    orig_copies: Vec<Vec<u32>>,
+    orig_copies: Vec<u32>,
+    copy_off: Vec<u32>,
     first_corner: Vec<Option<usize>>,
 }
 
@@ -1680,7 +1734,8 @@ impl Scatter {
             Scope::Constant => Some(vec![values.into_iter().next()?; out_count]),
             Scope::Vertex => {
                 let mut out = Vec::with_capacity(out_count);
-                for (orig, copies) in self.orig_copies.iter().enumerate() {
+                for (orig, range) in self.copy_off.windows(2).enumerate() {
+                    let copies = &self.orig_copies[range[0] as usize..range[1] as usize];
                     if copies.is_empty() {
                         continue;
                     }
@@ -1713,7 +1768,8 @@ impl Scatter {
 fn generated_normals(
     positions: &[[f32; 3]],
     indices: &[u32],
-    orig_copies: &[Vec<u32>],
+    orig_copies: &[u32],
+    copy_off: &[u32],
 ) -> Vec<[f32; 3]> {
     let mut accumulators = vec![[0.0f32; 3]; positions.len()];
     for triangle in indices.as_chunks::<3>().0 {
@@ -1739,7 +1795,8 @@ fn generated_normals(
     // Split copies of one original vertex share the area-weighted sum over
     // ALL its faces; all copies share a position, so the face normals are
     // identical to the unsplit vertex's.
-    for copies in orig_copies {
+    for range in copy_off.windows(2) {
+        let copies = &orig_copies[range[0] as usize..range[1] as usize];
         let mut merged = [0.0f32; 3];
         for &out in copies {
             for axis in 0..3 {
