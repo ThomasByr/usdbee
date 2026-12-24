@@ -843,10 +843,17 @@ pub(crate) struct XformQuery {
 struct Stack {
     /// The `xformOpOrder` the ops were built from, so an edit is seen.
     order: Vec<Token>,
-    ops: Vec<XformOp>,
+    ops: Vec<StackOp>,
     resets: bool,
     /// An order entry naming no attribute on the prim.
     dangling: Option<String>,
+}
+
+/// One op of the stack with its declaration check done at build time.
+struct StackOp {
+    op: XformOp,
+    /// Whether the declared value type fits the op's kind and precision.
+    holds: bool,
 }
 
 impl XformQuery {
@@ -864,37 +871,39 @@ impl XformQuery {
         &mut self,
         time: Option<f64>,
     ) -> Result<Option<gf::Mat4d>, String> {
-        let path = self.prim.path().to_string();
         let at = time.map(TimeCode::new);
-        let stack = self.stack(time)?;
+        let stack = resolve_stack(&self.prim, &self.order, &mut self.stack, time)?;
         if let Some(name) = &stack.dangling {
-            log::warn!("{}", xform_warning(name, &path, "names no attribute"));
+            log::warn!(
+                "{}",
+                xform_warning(name, &self.prim.path().to_string(), "names no attribute")
+            );
             return Ok(None);
         }
         let mut acc = gf::Mat4d::IDENTITY;
-        for op in &stack.ops {
+        for StackOp { op, holds } in &stack.ops {
             let Some(kind) = op.kind() else {
-                log::warn!("{}", xform_warning(op.name(), &path, "is not supported"));
+                log::warn!(
+                    "{}",
+                    xform_warning(op.name(), &self.prim.path().to_string(), "is not supported")
+                );
                 return Ok(None);
             };
-            // The crate answers a value of a type its kind does not take with
-            // the identity (C++ errors instead); this module reports no
-            // transform, so the declaration is checked before the read.
-            let holds = match (
-                op.attribute().type_name().map_err(err)?,
-                op.precision().map_err(err)?,
-            ) {
-                (Some(declared), Some(precision)) => kind.value_type(precision) == declared,
-                _ => false,
-            };
-            if !holds {
-                log::warn!("{}", xform_warning(op.name(), &path, "is not supported"));
+            if !*holds {
+                log::warn!(
+                    "{}",
+                    xform_warning(op.name(), &self.prim.path().to_string(), "is not supported")
+                );
                 return Ok(None);
             }
             let Some(value) = op.query().get_at::<Value>(at).map_err(err)? else {
                 log::warn!(
                     "{}",
-                    xform_warning(op.name(), &path, "has no value at the requested time")
+                    xform_warning(
+                        op.name(),
+                        &self.prim.path().to_string(),
+                        "has no value at the requested time"
+                    )
                 );
                 return Ok(None);
             };
@@ -903,7 +912,11 @@ impl XformQuery {
             let Some(matrix) = kind.matrix(value, op.is_inverse()) else {
                 log::warn!(
                     "{}",
-                    xform_warning(op.name(), &path, "is singular and cannot be inverted")
+                    xform_warning(
+                        op.name(),
+                        &self.prim.path().to_string(),
+                        "is singular and cannot be inverted"
+                    )
                 );
                 return Ok(None);
             };
@@ -917,37 +930,45 @@ impl XformQuery {
         Ok(self.stack(time)?.resets)
     }
 
-    /// The order read at `time` and resolved into crate ops. The order is read
-    /// every call (its query memoizes the composition walk) and the ops are
-    /// rebuilt only where it changed, so an ordered edit is still seen.
+    /// The order read at `time` and resolved into crate ops.
     fn stack(&mut self, time: Option<f64>) -> Result<&Stack, String> {
-        let order = match self
-            .order
-            .get_at::<Value>(time.map(TimeCode::new))
-            .map_err(err)?
-        {
-            Some(Value::TokenVec(order)) => order,
-            _ => Vec::new(),
-        };
-        let stale = match self.stack.as_ref() {
-            Some(stack) => stack.order != order || self.gained_attribute(stack)?,
-            None => true,
-        };
-        if stale {
-            self.stack = Some(build_stack(&self.prim, order)?);
-        }
-        self.stack
-            .as_ref()
-            .ok_or_else(|| "xform stack cache was not built".to_string())
+        resolve_stack(&self.prim, &self.order, &mut self.stack, time)
     }
+}
 
-    /// Whether an order entry that named no attribute now names one, so the
-    /// ops cached from that order are stale. Only the broken case pays for it.
-    fn gained_attribute(&self, stack: &Stack) -> Result<bool, String> {
-        match &stack.dangling {
-            Some(name) => self.prim.attribute(name).is_defined().map_err(err),
-            None => Ok(false),
-        }
+/// The order read at `time` and resolved into crate ops. The order is read
+/// every call (its query memoizes the composition walk) and the ops are
+/// rebuilt only where it changed, so an ordered edit is still seen.
+fn resolve_stack<'a>(
+    prim: &Prim,
+    order_query: &AttributeQuery,
+    slot: &'a mut Option<Stack>,
+    time: Option<f64>,
+) -> Result<&'a Stack, String> {
+    let order = match order_query
+        .get_at::<Value>(time.map(TimeCode::new))
+        .map_err(err)?
+    {
+        Some(Value::TokenVec(order)) => order,
+        _ => Vec::new(),
+    };
+    let stale = match slot.as_ref() {
+        Some(stack) => stack.order != order || gained_attribute(prim, stack)?,
+        None => true,
+    };
+    if stale {
+        *slot = Some(build_stack(prim, order)?);
+    }
+    slot.as_ref()
+        .ok_or_else(|| "xform stack cache was not built".to_string())
+}
+
+/// Whether an order entry that named no attribute now names one, so the ops
+/// cached from that order are stale. Only the broken case pays for it.
+fn gained_attribute(prim: &Prim, stack: &Stack) -> Result<bool, String> {
+    match &stack.dangling {
+        Some(name) => prim.attribute(name).is_defined().map_err(err),
+        None => Ok(false),
     }
 }
 
@@ -972,7 +993,21 @@ fn build_stack(prim: &Prim, order: Vec<Token>) -> Result<Stack, String> {
             dangling.get_or_insert_with(|| name.to_string());
             continue;
         }
-        ops.push(XformOp::new(&attribute, inverse));
+        let op = XformOp::new(&attribute, inverse);
+        // The crate answers a value of a type its kind does not take with the
+        // identity (C++ errors instead); this module reports no transform, so
+        // the declaration is checked once here, before the per-time reads.
+        let holds = match op.kind() {
+            Some(kind) => match (
+                attribute.type_name().map_err(err)?,
+                op.precision().map_err(err)?,
+            ) {
+                (Some(declared), Some(precision)) => kind.value_type(precision) == declared,
+                _ => false,
+            },
+            None => false,
+        };
+        ops.push(StackOp { op, holds });
     }
     Ok(Stack {
         order,
@@ -1474,6 +1509,24 @@ mod tests {
             query.local_transform(None).unwrap(),
             Some(gf::Mat4d::translation([1.0, 2.0, 3.0]))
         );
+    }
+
+    #[test]
+    fn a_declared_type_change_without_an_order_change_is_seen_by_a_rebuilt_stack() {
+        let stage = xforms_stage();
+        let prim = stage
+            .prim("/World/FloatRotate")
+            .unwrap_or_else(|e| panic!("/World/FloatRotate resolvable: {e}"));
+        assert!(local_transform(&prim, None).unwrap().is_some());
+        // Redeclare the op's attribute at a type the rotate kind does not
+        // hold, with xformOpOrder untouched; a rebuilt stack must recompute
+        // whether the op's declaration holds.
+        prim.attribute("xformOp:rotateY")
+            .clear()
+            .expect("clearing the op value")
+            .set_type_name(scalar("token"))
+            .expect("redeclaring the op attribute's type");
+        assert!(local_transform(&prim, None).unwrap().is_none());
     }
 
     #[test]
