@@ -130,6 +130,9 @@ export class RendererKit {
 
   constructor() {
     this.timer = new THREE.Timer();
+    if (import.meta.env.DEV && typeof window !== "undefined") {
+      (window as any).__usdbeeKit = this;
+    }
   }
 
   public init(canvas: HTMLCanvasElement) {
