@@ -923,7 +923,13 @@ export const renderState = $state({
         const charge = !chargedTextures.has(filePath);
         chargedTextures.add(filePath);
         const load = loadRenderTexture(filePath, onError, charge);
-        return textureTracker ? textureTracker.begin(load) : load;
+        // A failed decode is evicted from the texture cache; leave the path
+        // uncharged so a retry in this load pays its upload too.
+        const settled = load.catch((error) => {
+          if (charge) chargedTextures.delete(filePath);
+          throw error;
+        });
+        return textureTracker ? textureTracker.begin(settled) : settled;
       },
     };
     // A new scene invalidates every looked-ahead pose (other stage, other

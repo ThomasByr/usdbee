@@ -2071,6 +2071,42 @@ describe("texture dedup", () => {
     }
   });
 
+  it("leaves a failed texture uncharged so a same-load retry pays the pacer", async () => {
+    const firstFrame = deferred<ArrayBuffer>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const exrCalls = () => mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_exr_texture");
+    const prims = [meshNode("/Scene/A", "/Scene/Looks/A"), meshNode("/Scene/B", "/Scene/Looks/B")];
+    let exrAttempts = 0;
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") return prims;
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+      if (cmd === "get_material_data") {
+        if (args.path === "/Scene/Looks/B") {
+          firstFrame.reject(new Error("decode failed"));
+          await flushTextures();
+        }
+        return exrTexturedMaterial(args.path);
+      }
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_exr_texture") {
+        exrAttempts += 1;
+        return exrAttempts === 1 ? firstFrame.promise : exrFrame(2, 2);
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+    try {
+      const group = await renderState.loadRenderScene();
+      expect(group).toBeTruthy();
+      await flushTextures();
+      expect(exrCalls()).toHaveLength(2);
+      expect(waitSpy).toHaveBeenCalledTimes(1);
+      expect(waitSpy).toHaveBeenCalledWith(32);
+    } finally {
+      clearRenderCaches();
+      waitSpy.mockRestore();
+    }
+  });
+
   it("decodes a file shared by two materials once", async () => {
     // The bike references 92 texture inputs across 10 files: the same image
     // must not be decoded and uploaded once per material.
