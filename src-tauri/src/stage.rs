@@ -5086,7 +5086,7 @@ fn synthetic_prototype(path: &sdf::Path) -> Result<Option<(usize, sdf::Path)>, S
 /// map lookups instead of recomposed prim walks (0.4 ms measured each); Ok
 /// results only — a failed request keeps its readable error every time.
 struct ResolveMemo {
-    by_path: HashMap<String, String>,
+    by_path: HashMap<String, sdf::Path>,
     /// The material arms' resolved UDIM tile lists (see materials::UdimMemo).
     udim: crate::materials::UdimMemo,
     /// Document declaration scans for MaterialX source lookups (cleared per
@@ -5123,11 +5123,10 @@ fn resolved_render_path(
     path: &str,
 ) -> Result<sdf::Path, String> {
     match memo.by_path.get(path) {
-        Some(resolved) => sdf::try_into_path(resolved.as_str())
-            .map_err(|e| format!("invalid memoized path '{}': {}", resolved, e)),
+        Some(resolved) => Ok(resolved.clone()),
         None => {
             let resolved = resolve_render_path(stage, path)?;
-            memo.by_path.insert(path.to_owned(), resolved.to_string());
+            memo.by_path.insert(path.to_owned(), resolved.clone());
             Ok(resolved)
         }
     }
