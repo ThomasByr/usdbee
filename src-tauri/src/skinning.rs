@@ -255,7 +255,18 @@ pub fn skin_mesh(
                 .enumerate()
             {
                 if let Some(skeleton_index) = target {
-                    locals[*skeleton_index] = anim_locals[anim_index];
+                    let Some(local) = locals.get_mut(*skeleton_index) else {
+                        return Err(format!(
+                            "skel animation joint index {skeleton_index} is out of range for {joint_count} joints on {path}"
+                        ));
+                    };
+                    let Some(anim_local) = anim_locals.get(anim_index) else {
+                        return Err(format!(
+                            "skel animation returned {} joint transforms, expected index {anim_index} for {anim_path} on {path}",
+                            anim_locals.len()
+                        ));
+                    };
+                    *local = *anim_local;
                 }
             }
             locals

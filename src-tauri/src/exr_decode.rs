@@ -137,18 +137,33 @@ fn fill_planar_pixels(planar: &Planar, out_width: usize, out_height: usize, pixe
     let rows_per_thread = out_height.div_ceil(threads);
 
     if out_width == planar.width && out_height == planar.height {
-        let mut rest = pixels;
-        let mut y0 = 0_usize;
-        std::thread::scope(|scope| {
-            while !rest.is_empty() {
-                let rows = rows_per_thread.min(out_height - y0);
-                let (chunk, tail) = rest.split_at_mut(rows * out_width * 2);
-                let height = planar.height;
-                scope.spawn(move || interleave_rows_safe(r, g, b, out_width, height, y0, chunk));
-                rest = tail;
-                y0 += rows;
-            }
-        });
+        let mut spawn_failed = false;
+        {
+            let mut rest = &mut *pixels;
+            let mut y0 = 0_usize;
+            std::thread::scope(|scope| {
+                while !rest.is_empty() {
+                    let rows = rows_per_thread.min(out_height - y0);
+                    let (chunk, tail) = rest.split_at_mut(rows * out_width * 2);
+                    let height = planar.height;
+                    let spawned = std::thread::Builder::new()
+                        .name(format!("exr-interleave-{y0}"))
+                        .spawn_scoped(scope, move || {
+                            interleave_rows_safe(r, g, b, out_width, height, y0, chunk)
+                        });
+                    if spawned.is_err() {
+                        spawn_failed = true;
+                        break;
+                    }
+                    rest = tail;
+                    y0 += rows;
+                }
+            });
+        }
+        // If the OS refused a worker thread, finish all rows on this thread.
+        if spawn_failed {
+            interleave_rows_safe(r, g, b, out_width, planar.height, 0, pixels);
+        }
     } else {
         let xs = axis_ranges(planar.width, out_width);
         let ys = axis_ranges(planar.height, out_height);
@@ -164,17 +179,30 @@ fn fill_planar_pixels(planar: &Planar, out_width: usize, out_height: usize, pixe
             ys: &ys,
         };
         let params = &params;
-        let mut rest = pixels;
-        let mut oy0 = 0_usize;
-        std::thread::scope(|scope| {
-            while !rest.is_empty() {
-                let rows = rows_per_thread.min(out_height - oy0);
-                let (chunk, tail) = rest.split_at_mut(rows * out_width * 2);
-                scope.spawn(move || shrink_rows_safe(params, oy0, chunk));
-                rest = tail;
-                oy0 += rows;
-            }
-        });
+        let mut spawn_failed = false;
+        {
+            let mut rest = &mut *pixels;
+            let mut oy0 = 0_usize;
+            std::thread::scope(|scope| {
+                while !rest.is_empty() {
+                    let rows = rows_per_thread.min(out_height - oy0);
+                    let (chunk, tail) = rest.split_at_mut(rows * out_width * 2);
+                    let spawned = std::thread::Builder::new()
+                        .name(format!("exr-shrink-{oy0}"))
+                        .spawn_scoped(scope, move || shrink_rows_safe(params, oy0, chunk));
+                    if spawned.is_err() {
+                        spawn_failed = true;
+                        break;
+                    }
+                    rest = tail;
+                    oy0 += rows;
+                }
+            });
+        }
+        // If the OS refused a worker thread, finish all rows on this thread.
+        if spawn_failed {
+            shrink_rows_safe(params, 0, pixels);
+        }
     }
 }
 
@@ -476,19 +504,34 @@ pub(crate) fn shrink_box(image: &RgbaHalf, out_width: usize, out_height: usize) 
     let ys = axis_ranges(image.height, out_height);
     let threads = worker_count(out_height);
     let rows_per_thread = out_height.div_ceil(threads);
-    let mut rest = output.as_mut_slice();
-    let mut oy0 = 0_usize;
-    std::thread::scope(|scope| {
-        while !rest.is_empty() {
-            let rows = rows_per_thread.min(out_height - oy0);
-            let (chunk, tail) = rest.split_at_mut(rows * out_width);
-            let xs = &xs;
-            let ys = &ys;
-            scope.spawn(move || shrink_rows_rgba(image, out_width, oy0, chunk, xs, ys));
-            rest = tail;
-            oy0 += rows;
-        }
-    });
+    let mut spawn_failed = false;
+    {
+        let mut rest = output.as_mut_slice();
+        let mut oy0 = 0_usize;
+        std::thread::scope(|scope| {
+            while !rest.is_empty() {
+                let rows = rows_per_thread.min(out_height - oy0);
+                let (chunk, tail) = rest.split_at_mut(rows * out_width);
+                let xs = &xs;
+                let ys = &ys;
+                let spawned = std::thread::Builder::new()
+                    .name(format!("exr-shrink-rgba-{oy0}"))
+                    .spawn_scoped(scope, move || {
+                        shrink_rows_rgba(image, out_width, oy0, chunk, xs, ys)
+                    });
+                if spawned.is_err() {
+                    spawn_failed = true;
+                    break;
+                }
+                rest = tail;
+                oy0 += rows;
+            }
+        });
+    }
+    // If the OS refused a worker thread, finish all rows on this thread.
+    if spawn_failed {
+        shrink_rows_rgba(image, out_width, 0, &mut output, &xs, &ys);
+    }
     output
 }
 

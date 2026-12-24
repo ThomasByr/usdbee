@@ -936,7 +936,9 @@ impl XformQuery {
         if stale {
             self.stack = Some(build_stack(&self.prim, order)?);
         }
-        Ok(self.stack.as_ref().expect("built above"))
+        self.stack
+            .as_ref()
+            .ok_or_else(|| "xform stack cache was not built".to_string())
     }
 
     /// Whether an order entry that named no attribute now names one, so the

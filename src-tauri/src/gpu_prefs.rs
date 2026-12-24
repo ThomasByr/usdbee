@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 const ENV_VAR: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 const CONFIG_DIR: &str = "com.tbyr.usdbee";
 const PREFS_FILE: &str = "gpu.json";
+const HIGH_GPU_SWITCH: &str = "--force_high_performance_gpu";
+const LOW_GPU_SWITCH: &str = "--force_low_power_gpu";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -55,8 +57,8 @@ impl GpuMode {
 pub fn switch_for(mode: GpuMode) -> Option<&'static str> {
     match mode {
         GpuMode::Auto => None,
-        GpuMode::High => Some("--force_high_performance_gpu"),
-        GpuMode::Low => Some("--force_low_power_gpu"),
+        GpuMode::High => Some(HIGH_GPU_SWITCH),
+        GpuMode::Low => Some(LOW_GPU_SWITCH),
     }
 }
 
@@ -66,12 +68,10 @@ pub fn switch_for(mode: GpuMode) -> Option<&'static str> {
 // not be set (or should be removed when it existed).
 pub fn browser_arg_value(existing: Option<&str>, mode: GpuMode) -> Option<String> {
     let trimmed = existing.map(str::trim).filter(|value| !value.is_empty());
-    let high_switch = switch_for(GpuMode::High).unwrap();
-    let low_switch = switch_for(GpuMode::Low).unwrap();
     let kept = trimmed
         .map(|text| {
             text.split_whitespace()
-                .filter(|token| *token != high_switch && *token != low_switch)
+                .filter(|token| *token != HIGH_GPU_SWITCH && *token != LOW_GPU_SWITCH)
                 .collect::<Vec<_>>()
                 .join(" ")
         })

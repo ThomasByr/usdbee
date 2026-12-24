@@ -258,6 +258,15 @@ impl VideoEncoder {
 
     pub fn push_jpeg(&mut self, jpeg: &[u8]) -> Result<(), String> {
         let (width, height, rgb_len) = self.decode_frame_into(jpeg)?;
+        let expected_rgb_len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|pixels| pixels.checked_mul(3))
+            .ok_or_else(|| format!("frame size {width}x{height} overflows a byte count"))?;
+        if rgb_len != expected_rgb_len {
+            return Err(format!(
+                "decoded frame has {rgb_len} bytes, expected {expected_rgb_len} for {width}x{height} RGB"
+            ));
+        }
         let rgb_source = RgbSliceU8::new(&self.rgb[..rgb_len], (width as usize, height as usize));
         self.yuv.read_rgb8(rgb_source);
         let bitstream = self

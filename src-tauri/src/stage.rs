@@ -324,12 +324,13 @@ impl LayerLedger {
         {
             return &mut self.entries[index];
         }
+        let index = self.entries.len();
         self.entries.push(LayerCounts {
             identifier: identifier.to_owned(),
             applied: 0,
             saved: 0,
         });
-        self.entries.last_mut().expect("just pushed")
+        &mut self.entries[index]
     }
 
     /// A mutation (or redo) applied one more unsaved change to the layer.
@@ -1549,7 +1550,10 @@ fn spawn_stage_owner_for(
                                 // the entry back so it stays redoable. One entry
                                 // never spans more than its single target layer,
                                 // so a failed redo applies nothing (atomic).
-                                let entry = redo_stack.pop().expect("the empty case matched above");
+                                let Some(entry) = redo_stack.pop() else {
+                                    let _ = reply.send(Ok(false));
+                                    continue;
+                                };
                                 let layer = entry.layer.clone();
                                 let diffs = entry.diffs.clone();
                                 let result = catch_unwind(AssertUnwindSafe(|| {
@@ -2927,7 +2931,10 @@ fn import_layer_text_impl(stage: &Stage, identifier: &str, text: &str) -> Result
         .map_err(|e| format!("failed to import into {}: {}", canonical, e))?;
     stage
         .batch_edit(&[canonical.as_str()], |edits| {
-            replace_layer_content(edits[0].data_mut(), parsed.data())
+            let Some(edit) = edits.first_mut() else {
+                return Ok(());
+            };
+            replace_layer_content(edit.data_mut(), parsed.data())
                 .map_err(StageAuthoringError::Layer)
         })
         .map_err(|e| format!("failed to import into {}: {}", canonical, e))?;

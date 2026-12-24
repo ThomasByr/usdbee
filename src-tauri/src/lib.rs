@@ -26,6 +26,7 @@ pub mod video_encode;
 pub mod webkit_compat;
 mod window_state;
 
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Emitter;
 use tauri::{
@@ -150,24 +151,40 @@ pub fn run() {
     // Must run before Tauri creates the webview: WebView2 reads the arguments at spawn.
     let gpu_report = gpu_prefs::init();
     const CACHE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
-    let evicted = fetcher::evict_cache_older_than(std::time::SystemTime::now() - CACHE_MAX_AGE);
+    let evicted = match std::time::SystemTime::now().checked_sub(CACHE_MAX_AGE) {
+        Some(cutoff) => fetcher::evict_cache_older_than(cutoff),
+        None => 0,
+    };
     if evicted > 0 {
         log::info!("Evicted {} stale cache files", evicted);
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = match std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string())
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(args) => args,
+        Err(_) => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "usdbee: command-line arguments must be valid UTF-8"
+            );
+            std::process::exit(1);
+        }
+    };
     if cli::wants_help(&args) {
-        println!("{}", cli::USAGE);
+        let _ = writeln!(std::io::stdout().lock(), "{}", cli::USAGE);
         std::process::exit(0);
     }
     let launch_options = match cli::parse_launch_args(&args) {
         Ok(options) => options,
         Err(message) => {
-            eprintln!("{message}");
+            let _ = writeln!(std::io::stderr().lock(), "{message}");
             std::process::exit(1);
         }
     };
 
-    let app = tauri::Builder::default()
+    let app = match tauri::Builder::default()
         .plugin(logging::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -315,7 +332,16 @@ pub fn run() {
             video_encode::video_encode_abort
         ])
         .build(tauri::generate_context!())
-        .expect("error while running tauri application");
+    {
+        Ok(app) => app,
+        Err(error) => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "usdbee: failed to start the application: {error}"
+            );
+            std::process::exit(1);
+        }
+    };
     app.run(|app_handle, event| match event {
         tauri::RunEvent::MainEventsCleared => window_state::commit_pending(app_handle),
         tauri::RunEvent::Exit => {
