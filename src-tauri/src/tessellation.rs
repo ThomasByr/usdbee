@@ -1642,6 +1642,10 @@ fn split_face_varying(
             cursor += 1;
         }
         let Some(compact) = slot else {
+            debug_assert!(
+                group_start == cursor,
+                "corner references a compacted-away vertex"
+            );
             copy_off.push(copy_corners.len() as u32);
             continue;
         };
