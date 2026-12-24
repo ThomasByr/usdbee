@@ -151,16 +151,18 @@ pub fn run() {
     // Must run before Tauri creates the webview: WebView2 reads the arguments at spawn.
     let gpu_report = gpu_prefs::init();
     const CACHE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
-    // Detached janitor: best effort, retried on next boot.
-    std::thread::spawn(move || {
-        let evicted = match std::time::SystemTime::now().checked_sub(CACHE_MAX_AGE) {
-            Some(cutoff) => fetcher::evict_cache_older_than(cutoff),
-            None => 0,
-        };
-        if evicted > 0 {
-            log::info!("Evicted {} stale cache files", evicted);
-        }
-    });
+    // Detached janitor: best effort, retried on next boot; a refused thread spawn skips cleanup this session.
+    let _ = std::thread::Builder::new()
+        .name("cache-evict".into())
+        .spawn(move || {
+            let evicted = match std::time::SystemTime::now().checked_sub(CACHE_MAX_AGE) {
+                Some(cutoff) => fetcher::evict_cache_older_than(cutoff),
+                None => 0,
+            };
+            if evicted > 0 {
+                log::info!("Evicted {} stale cache files", evicted);
+            }
+        });
     let args: Vec<String> = match std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_string())
