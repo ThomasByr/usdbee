@@ -18,6 +18,7 @@ function makeKit(playing: boolean, controlsChanged = false) {
   const kit = new RendererKit();
   const node = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
   kit.scene = new THREE.Scene();
+  kit.camera = new THREE.PerspectiveCamera();
   // `shadowDraws` records what the shadow pass saw at each render: three.js
   // clears needsUpdate itself once it has drawn the map.
   const shadowDraws: boolean[] = [];
@@ -292,6 +293,20 @@ describe("unchanged frames", () => {
     const { kit } = makeKit(false);
     kit.controls = { update: vi.fn(() => true) } as unknown as RendererKit["controls"];
 
+    frame(kit);
+
+    expect(kit.renderer.render).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders when a pointer drag moved the camera before the loop's update", () => {
+    // OrbitControls consumes the drag delta in its pointermove handler, so
+    // its next update() in the loop reports no change while the pose moved.
+    const { kit } = makeKit(false);
+    frame(kit); // first frame: adopts the camera pose
+    (kit.renderer.render as unknown as ReturnType<typeof vi.fn>).mockClear();
+
+    kit.camera.rotateY(0.01);
+    kit.controls = { update: vi.fn(() => false) } as unknown as RendererKit["controls"];
     frame(kit);
 
     expect(kit.renderer.render).toHaveBeenCalledTimes(1);

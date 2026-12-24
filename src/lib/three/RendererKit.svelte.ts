@@ -20,6 +20,9 @@ import { configureTextureSupport } from "#lib/render/textureLoaders.js";
 import type { CameraInfo, LightInfo } from "#lib/stage/types.js";
 import { gpuNameFromRenderer } from "#lib/three/gpuName.js";
 
+// Same threshold as OrbitControls' motion check, so its per-frame lookAt / spherical round-trip noise does not count as movement.
+const CAMERA_POSE_EPSILON = 1e-6;
+
 export class RendererKit {
   canvas: HTMLCanvasElement | null = null;
   renderer = $state.raw<THREE.WebGLRenderer>() as THREE.WebGLRenderer;
@@ -107,6 +110,8 @@ export class RendererKit {
   private lastFrameTime = 0;
   private lastNavTime = performance.now();
   private lastRenderCamera: THREE.Camera | null = null;
+  private lastRenderPosition = new THREE.Vector3();
+  private lastRenderQuaternion = new THREE.Quaternion();
   private wasExportParked = false;
   // Previous play state, for the play -> pause snapshot edge.
   private wasPlaying = false;
@@ -400,14 +405,19 @@ export class RendererKit {
     if (!this.scene) return;
     const cameraChanged = this.lastRenderCamera !== renderCam;
     this.lastRenderCamera = renderCam;
+    const cameraMoved =
+      renderCam.position.distanceToSquared(this.lastRenderPosition) > CAMERA_POSE_EPSILON ||
+      8 * (1 - Math.abs(renderCam.quaternion.dot(this.lastRenderQuaternion))) > CAMERA_POSE_EPSILON;
     const shadowUpdate = consumeShadowUpdate();
-    if (shadowUpdate || controlsChanged || cameraChanged) {
+    if (shadowUpdate || controlsChanged || cameraChanged || cameraMoved) {
       // The diag keeps two clocks on purpose. onRaf above stamps the rAF
       // timestamp (scheduler jitter); the render ring takes the same sample the
       // gate decided on, so renderFps measures the cadence the cap produces
       // rather than the clock the gate stopped trusting.
       frameDiag.onRender(now);
       renderWithShadowUpdate(this.renderer, this.scene, renderCam as THREE.Camera, shadowUpdate);
+      this.lastRenderPosition.copy(renderCam.position);
+      this.lastRenderQuaternion.copy(renderCam.quaternion);
     }
 
     if (!this.hasShownWindow) {
