@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use mp4::{
     AvcConfig, FourCC, MediaConfig, Mp4Config, Mp4Sample, Mp4Writer, TrackConfig, TrackType,
 };
-use openh264::encoder::{BitRate, Complexity, Encoder, EncoderConfig, FrameRate, RateControlMode};
+use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
 use openh264::formats::{RgbSliceU8, YUVBuffer};
 use openh264::OpenH264API;
 use tauri::ipc::{InvokeBody, Request};
@@ -31,7 +31,6 @@ const BPPPF_SLOPE: f64 = 0.2;
 // Keep tiny sessions above the rate controller's useful range.
 const MIN_BITRATE_BPS: u32 = 100_000;
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-const MAX_SLICE_LEN: u32 = 1200;
 // OpenH264 logs startup warnings during InitializeExt, before the crate applies
 // its quiet default. Set the same quiet trace level first; these are expected
 // configuration warnings, not encode failures.
@@ -464,9 +463,9 @@ fn encoder_config(params: &EncodeParams) -> EncoderConfig {
         .skip_frames(false)
         .max_frame_rate(FrameRate::from_hz(params.fps as f32))
         .bitrate(BitRate::from_bps(bitrate))
+        // Keep single-slice Medium: OpenH264's multi-slice threading can
+        // corrupt frames, and low complexity loses quality.
         .rate_control_mode(RateControlMode::Bitrate)
-        .complexity(Complexity::Low)
-        .max_slice_len(MAX_SLICE_LEN)
 }
 
 fn prune_idle_sessions(sessions: &mut HashMap<u32, EncodeSession>, now: Instant) {
