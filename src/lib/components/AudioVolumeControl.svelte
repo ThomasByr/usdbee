@@ -32,7 +32,11 @@
     hideTimer = setTimeout(() => (revealed = false), HIDE_DELAY_MS);
   }
 
-  function toggleMute(): void {
+  function toggleMute(event: MouseEvent): void {
+    // A mouse click must not leave focus on the icon: Space is the
+    // viewport's camera-up key, and a focused button would double-act
+    // (detail 0 = keyboard activation, which keeps focus).
+    if (event.detail > 0) (event.currentTarget as HTMLButtonElement).blur();
     const muted = !playbackState.muted;
     setMuted(muted);
     getAudioManager()?.setMuted(muted);
@@ -45,7 +49,9 @@
   }
 
   // Restores the master volume only; the muted flag is a separate control.
-  function resetVolume(): void {
+  // Mouse clicks blur (same Space-stealing rationale as the mute button).
+  function resetVolume(event: MouseEvent): void {
+    if (event.detail > 0) (event.currentTarget as HTMLButtonElement).blur();
     setMasterVolume(100);
     getAudioManager()?.setMasterVolume(1);
   }

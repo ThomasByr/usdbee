@@ -175,4 +175,26 @@ describe("AudioVolumeControl", () => {
     expect(renderedIcon()).toBe("volumeMuted");
     expect(manager.setMasterVolume).toHaveBeenLastCalledWith(0);
   });
+
+  it("drops focus after a mouse click so Space stays with the viewport", async () => {
+    await mountControl();
+
+    const button = iconButton();
+    button.focus();
+    expect(document.activeElement).toBe(button);
+
+    // detail 1 = mouse activation: the button must blur itself.
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await tick();
+    expect(playbackState.muted).toBe(true);
+    expect(document.activeElement).not.toBe(button);
+
+    // detail 0 = keyboard activation: focus stays for keyboard users.
+    const reset = resetButton();
+    reset.focus();
+    reset.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    await tick();
+    expect(playbackState.masterVolume).toBe(100);
+    expect(document.activeElement).toBe(reset);
+  });
 });
