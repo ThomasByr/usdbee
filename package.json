@@ -1,6 +1,6 @@
 {
   "name": "usdbee",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "description": "Lightweight USD viewer built with Tauri, and Three.js",
   "type": "module",
   "scripts": {
