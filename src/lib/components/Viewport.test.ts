@@ -24,6 +24,7 @@ const dev = vi.hoisted(() => ({
 const state = vi.hoisted(() => ({
   status: "idle",
   scrubInFlight: false,
+  hasAudio: false,
   times: null as null | {
     get(key: string): number | null | undefined;
     set(key: string, value: number | null): void;
@@ -56,6 +57,9 @@ vi.mock("#lib/render/renderState.svelte.js", async () => {
       get time() {
         return state.times!.get("time") ?? null;
       },
+      get hasAudio() {
+        return state.hasAudio;
+      },
     },
     snapToTimeCodes: (time: number) => time,
     toAbsoluteTime: (offset: number, start: number) => offset + start,
@@ -75,6 +79,7 @@ vi.mock("#lib/render/sceneIntegration.js", () => ({
   sceneLightsActive: vi.fn(() => false),
   syncAudio: vi.fn(),
   disposeAudioManager: vi.fn(),
+  getAudioManager: () => null,
 }));
 vi.mock("#lib/render/gizmoCommit.svelte.js", () => ({
   disposeGizmo: vi.fn(),
@@ -146,6 +151,7 @@ beforeEach(() => {
   scene.installPlaybackDriver.mockClear();
   state.status = "idle";
   state.scrubInFlight = false;
+  state.hasAudio = false;
   state.setTime(null);
   localStorage.clear();
 });
@@ -199,6 +205,50 @@ describe("timeline bar", () => {
     slider.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     slider.dispatchEvent(new FocusEvent("blur"));
     expect(kit.isDraggingAnim).toBe(false);
+  });
+});
+
+describe("timeline bar gating", () => {
+  function mountKit(hasAnimation: boolean, hasAudio: boolean) {
+    const kit = viewer();
+    kit.hasAnimation = hasAnimation;
+    state.hasAudio = hasAudio;
+    instance = mount(Viewport, {
+      target: document.body,
+      props: { viewer: kit, lightAzimuth: 0, lightElevation: 0, gizmoMode: "translate" },
+    });
+  }
+
+  it("hides the bar with neither animation nor audio", async () => {
+    mountKit(false, false);
+    await tick();
+
+    expect(document.querySelector(".timeline-overlay")).toBeNull();
+  });
+
+  it("shows the bar, play button and volume control for an audio-only stage", async () => {
+    mountKit(false, true);
+    await tick();
+
+    expect(document.querySelector(".timeline-overlay")).not.toBeNull();
+    expect(document.querySelector(".timeline-overlay .icon-btn")).not.toBeNull();
+    expect(document.querySelector(".timeline-overlay .volume-control")).not.toBeNull();
+  });
+
+  it("shows the bar without a volume control when the stage has no audio", async () => {
+    mountKit(true, false);
+    await tick();
+
+    expect(document.querySelector(".timeline-overlay")).not.toBeNull();
+    expect(document.querySelector(".volume-control")).toBeNull();
+  });
+
+  it("shows the bar and volume control when the stage has both", async () => {
+    mountKit(true, true);
+    await tick();
+
+    expect(document.querySelector(".timeline-overlay")).not.toBeNull();
+    expect(document.querySelector(".volume-control")).not.toBeNull();
   });
 });
 

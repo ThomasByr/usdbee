@@ -42,6 +42,7 @@
   import { formatTimeline, formatTimelineEnd, playbackState } from "#lib/state/playbackState.svelte.js";
   import * as THREE from "three";
   import Toolbar from "./Toolbar.svelte";
+  import AudioVolumeControl from "./AudioVolumeControl.svelte";
   import CameraNotice from "./CameraNotice.svelte";
   import CompatNotice from "./CompatNotice.svelte";
 
@@ -312,7 +313,7 @@
 
   <canvas bind:this={canvas} class="webgl-canvas" class:visible={!!loadOrchestrator.rootFile}></canvas>
 
-  {#if viewer.hasAnimation}
+  {#if viewer.hasAnimation || renderState.hasAudio}
     <div class="timeline-overlay">
       <button
         class="icon-btn"
@@ -358,6 +359,7 @@
         onblur={() => (viewer.isDraggingAnim = false)}
       />
       <span class="timeline-time" title={`${timeCodesPerSecond} fps`}>{timelineCurrent} / {timelineEnd}</span>
+      {#if renderState.hasAudio}<AudioVolumeControl />{/if}
     </div>
   {/if}
 
