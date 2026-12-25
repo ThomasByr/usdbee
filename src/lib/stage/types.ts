@@ -97,6 +97,22 @@ export interface RenderNode {
   children: RenderNode[];
 }
 
+// Rust audio.rs::AudioSourceInfo — one audio prim as get_audio_sources
+// reports it. Audio prims stay out of the RenderNode manifest.
+export interface AudioSourceInfo {
+  path: string;
+  name: string;
+  type_name: string;
+  file_path: string | null;
+  gain: number;
+  aural_mode: string;
+  playback_mode: string;
+  start_time: number;
+  end_time: number;
+  media_offset: number;
+  transform: number[];
+}
+
 // Rust tessellation.rs::pack_geometry header — first 20 bytes of the
 // get_geometry_data payload, little-endian. flags: bit0 has_normals,
 // bit1 has_uvs, bit2 has_colors.

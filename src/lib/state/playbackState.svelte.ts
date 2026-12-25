@@ -1,6 +1,6 @@
 // Playback preferences (Task 13): the persisted `usdbee_playback` store.
-// Currently just the timeline's unit display; follow the controlsState
-// merge-spread load pattern so future fields migrate cleanly.
+// Holds the timeline's unit display plus the master volume/mute multiplier;
+// follow the controlsState merge-spread load pattern so fields migrate cleanly.
 
 export type TimelineUnits = "frames-seconds" | "frames" | "seconds";
 
@@ -9,15 +9,39 @@ const VALID_UNITS: TimelineUnits[] = ["frames-seconds", "frames", "seconds"];
 
 export const playbackState = $state({
   timelineUnits: "frames-seconds" as TimelineUnits,
+  masterVolume: 100,
+  muted: false,
 });
 
-export function setTimelineUnits(units: TimelineUnits): void {
-  playbackState.timelineUnits = units;
+function persistPlaybackState(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ timelineUnits: units }));
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        timelineUnits: playbackState.timelineUnits,
+        masterVolume: playbackState.masterVolume,
+        muted: playbackState.muted,
+      }),
+    );
   } catch (e) {
     console.warn("Failed to persist playback preferences", e);
   }
+}
+
+export function setTimelineUnits(units: TimelineUnits): void {
+  playbackState.timelineUnits = units;
+  persistPlaybackState();
+}
+
+export function setMasterVolume(volume: number): void {
+  if (!Number.isFinite(volume)) return;
+  playbackState.masterVolume = Math.min(100, Math.max(0, volume));
+  persistPlaybackState();
+}
+
+export function setMuted(muted: boolean): void {
+  playbackState.muted = muted;
+  persistPlaybackState();
 }
 
 // Migration-safe load: a missing, corrupt or invalid stored value keeps the
@@ -32,8 +56,21 @@ export function loadPlaybackState(): void {
   if (!saved) return;
   try {
     const parsed = JSON.parse(saved);
-    if (typeof parsed === "object" && parsed !== null && VALID_UNITS.includes(parsed.timelineUnits)) {
-      playbackState.timelineUnits = parsed.timelineUnits;
+    if (typeof parsed === "object" && parsed !== null) {
+      if (VALID_UNITS.includes(parsed.timelineUnits)) {
+        playbackState.timelineUnits = parsed.timelineUnits;
+      }
+      if (
+        typeof parsed.masterVolume === "number" &&
+        Number.isFinite(parsed.masterVolume) &&
+        parsed.masterVolume >= 0 &&
+        parsed.masterVolume <= 100
+      ) {
+        playbackState.masterVolume = parsed.masterVolume;
+      }
+      if (typeof parsed.muted === "boolean") {
+        playbackState.muted = parsed.muted;
+      }
     }
   } catch (e) {
     console.warn("Failed to load playback preferences", e);

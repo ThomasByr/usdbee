@@ -34,7 +34,7 @@ import {
 import { POSE_PREFETCH, poseCoverage, invalidatePoseBuffer } from "./posePrefetch";
 import * as frameDiag from "../perf/frameDiag";
 import { disposeScene, GEOMETRY_BATCH_SIZE } from "./sceneBuilder";
-import type { MaterialInfo, RenderNode } from "../stage/types";
+import type { AudioSourceInfo, MaterialInfo, RenderNode } from "../stage/types";
 import { stageState } from "../stage/stageState.svelte";
 import { notificationStore } from "../notifications/notificationStore.svelte";
 import { consumeShadowUpdate } from "../three/shadowMapUpdate";
@@ -58,6 +58,8 @@ beforeEach(() => {
   mockedInvoke.mockReset();
   renderState.time = null;
   renderState.timeCodes = [];
+  renderState.audioSources = [];
+  renderState.hasAudio = false;
   notificationStore.clearAll();
   consumeShadowUpdate();
 });
@@ -302,6 +304,7 @@ function mockIpc(manifest: () => RenderNode[] | Promise<RenderNode[]>) {
       return poseBatch(args.times.map(() => frame));
     }
     if (cmd === "get_time_codes") return [];
+    if (cmd === "get_audio_sources") return [];
     if (cmd === "get_geometry_data") return packedGeometry();
     if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
     if (cmd === "get_material_data") return { name: "Mat", surface: null };
@@ -3107,5 +3110,106 @@ describe("renderState MaterialX notice", () => {
       }),
     ]);
     warn.mockRestore();
+  });
+});
+
+describe("renderState audio sources", () => {
+  function audioSource(over: Partial<AudioSourceInfo>): AudioSourceInfo {
+    return {
+      path: "/Scene/Audio",
+      name: "Audio",
+      type_name: "SpatialAudio",
+      file_path: "/tmp/audio.wav",
+      gain: 1,
+      aural_mode: "spatial",
+      playback_mode: "onceFromStart",
+      start_time: 0,
+      end_time: 0,
+      media_offset: 0,
+      transform: IDENTITY,
+      ...over,
+    };
+  }
+
+  it("loads audio sources and drops missing files with a warning", async () => {
+    const present = audioSource({});
+    const missing = audioSource({
+      path: "/Scene/Missing",
+      name: "Missing",
+      file_path: null,
+    });
+    mockedInvoke.mockImplementation((async (cmd: string) => {
+      if (cmd === "get_scene_manifest") return [];
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_audio_sources") return [present, missing];
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+
+    const group = await renderState.loadRenderScene();
+
+    expect(group).toBeTruthy();
+    expect(mockedInvoke).toHaveBeenCalledWith("get_audio_sources", {
+      stageId: stageState.activeStageId,
+    });
+    expect(renderState.audioSources).toEqual([present]);
+    expect(renderState.hasAudio).toBe(true);
+    expect(notificationStore.history).toEqual([
+      expect.objectContaining({
+        kind: "warning",
+        text: "Audio file not found: Missing",
+        id: "audio:warning:/Scene/Missing",
+      }),
+    ]);
+  });
+
+  it("stays ready with no audio when the audio source fetch fails", async () => {
+    mockedInvoke.mockImplementation((async (cmd: string) => {
+      if (cmd === "get_scene_manifest") return [];
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_audio_sources") throw new Error("audio failed");
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const group = await renderState.loadRenderScene();
+
+    expect(group).toBeTruthy();
+    expect(renderState.status).toBe("ready");
+    expect(renderState.audioSources).toEqual([]);
+    expect(renderState.hasAudio).toBe(false);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("refreshes audio sources on an edit refresh", async () => {
+    const shape = node({
+      path: "/Scene/Shape",
+      name: "Shape",
+      type_name: "Mesh",
+      has_geometry: true,
+    });
+    const before = audioSource({});
+    const after = audioSource({ path: "/Scene/Audio2", name: "Audio2" });
+    let current = before;
+    const calls: string[] = [];
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      calls.push(cmd);
+      if (cmd === "get_scene_manifest") return [shape];
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_audio_sources") return [current];
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+      if (cmd === "get_material_data") return { name: "Mat", surface: null };
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+
+    await renderState.loadRenderScene();
+    expect(renderState.audioSources).toEqual([before]);
+
+    current = after;
+    calls.length = 0;
+    await renderState.refreshAfterEdit(["/Scene/Shape"]);
+    expect(renderState.error).toBeNull();
+    expect(calls).toContain("get_audio_sources");
+    expect(renderState.audioSources).toEqual([after]);
   });
 });

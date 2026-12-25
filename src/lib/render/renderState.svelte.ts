@@ -11,7 +11,7 @@
 // rebuilt.
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import * as THREE from "three";
-import type { CameraInfo, MaterialInfo, LightInfo, RenderNode } from "../stage/types";
+import type { AudioSourceInfo, CameraInfo, MaterialInfo, LightInfo, RenderNode } from "../stage/types";
 import { stageState } from "../stage/stageState.svelte";
 import { decodeGeometry, decodeGeometryBatch, decodeMaterialBatch } from "./geometryDecoder";
 import { decodeAnimatedPose } from "./poseDecoder";
@@ -87,6 +87,8 @@ let queuedVerdict: ReturnType<typeof Promise.withResolvers<boolean>> | null = nu
 export function clearRenderCaches(): void {
   // Close/reset drops load-scoped replies and texture progress still in flight.
   sceneLoadId++;
+  renderState.audioSources = [];
+  renderState.hasAudio = false;
   // No closed stage's group may drive a pose fetch off the leftover paths.
   currentGroup = null;
   currentPaths = new Map();
@@ -153,6 +155,37 @@ export async function getStageCameras(stageId: number): Promise<CameraInfo[]> {
     console.warn("usdbee: stage cameras unavailable; the look-through picker is empty:", e);
     return [];
   }
+}
+
+// Audio prims are loaded separately from the manifest. A failed read is
+// fail-soft; a missing file drops the source with a stable warning notice.
+async function refreshAudioSources(stageId: number, isCurrent: () => boolean): Promise<void> {
+  let sources: AudioSourceInfo[];
+  try {
+    const reply = await invoke<AudioSourceInfo[]>("get_audio_sources", { stageId });
+    if (!isCurrent()) return;
+    sources = Array.isArray(reply) ? reply : [];
+  } catch (e) {
+    if (!isCurrent()) return;
+    renderState.audioSources = [];
+    renderState.hasAudio = false;
+    console.warn("usdbee: audio sources unavailable:", e);
+    return;
+  }
+  const usable: AudioSourceInfo[] = [];
+  for (const source of sources) {
+    if (source.file_path === null) {
+      notificationStore.push({
+        kind: "warning",
+        text: `Audio file not found: ${source.name}`,
+        id: `audio:warning:${source.path}`,
+      });
+    } else {
+      usable.push(source);
+    }
+  }
+  renderState.audioSources = usable;
+  renderState.hasAudio = usable.length > 0;
 }
 
 // One MaterialX resolution pass: one read and parse per document, cached in
@@ -851,6 +884,9 @@ export const renderState = $state({
   // Authored time-sample times of the open stage, refetched per load;
   // empty until the fetch lands (times stay continuous until then).
   timeCodes: [] as number[],
+  // Audio prims of the open stage (null file_path entries already dropped).
+  audioSources: [] as AudioSourceInfo[],
+  hasAudio: false,
   status: "idle" as "idle" | "loading" | "ready" | "error",
   error: null as string | null,
   // The code the last setStageTime request was HELD on (null when it wrote or
@@ -944,6 +980,8 @@ export const renderState = $state({
     this.time = startTime;
     this.heldTime = null;
     this.timeCodes = [];
+    this.audioSources = [];
+    this.hasAudio = false;
     this.onTimeChange?.(startTime);
     this.status = "loading";
     this.error = null;
@@ -992,6 +1030,16 @@ export const renderState = $state({
           // Codes unavailable: times stay continuous.
         }
       })();
+      await refreshAudioSources(stageState.activeStageId, () => generation === loadGeneration);
+      if (generation !== loadGeneration) {
+        if (currentGroup === group) {
+          currentGroup = null;
+          currentPaths = new Map();
+          currentFallbacks = {};
+        }
+        disposeScene(group);
+        return null;
+      }
       sceneLoading = false;
       const pending = takeQueuedTime();
       if (pending !== null) {
@@ -1168,6 +1216,8 @@ export const renderState = $state({
     const generation = ++loadGeneration;
     const group = currentGroup;
     if (!group) return Promise.resolve(false);
+    this.audioSources = [];
+    this.hasAudio = false;
     // An edit changes geometry: buffered poses carry the pre-edit prims.
     frameDiag.onInvalidate("edit");
     invalidatePoseBuffer();
@@ -1197,6 +1247,7 @@ export const renderState = $state({
           );
           if (isStale()) return true;
         }
+        await refreshAudioSources(stageState.activeStageId, () => !isStale());
         return structural;
       } catch (e) {
         // Keep the last good scene on screen; surface why. A failed

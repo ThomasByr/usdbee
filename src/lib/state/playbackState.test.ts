@@ -90,6 +90,79 @@ describe("playbackState persistence", () => {
     setTimelineUnits("frames");
 
     expect(playbackState.timelineUnits).toBe("frames");
-    expect(localStorage.getItem("usdbee_playback")).toBe(JSON.stringify({ timelineUnits: "frames" }));
+    expect(JSON.parse(localStorage.getItem("usdbee_playback")!)).toEqual({
+      timelineUnits: "frames",
+      masterVolume: 100,
+      muted: false,
+    });
+  });
+
+  it("defaults master volume to 100 and unmuted", async () => {
+    const { playbackState } = await freshPlaybackModule();
+    expect(playbackState.masterVolume).toBe(100);
+    expect(playbackState.muted).toBe(false);
+  });
+
+  it("round-trips volume and mute through the playback store", async () => {
+    const first = await freshPlaybackModule();
+    first.setTimelineUnits("seconds");
+    first.setMasterVolume(42);
+    first.setMuted(true);
+
+    expect(JSON.parse(localStorage.getItem("usdbee_playback")!)).toEqual({
+      timelineUnits: "seconds",
+      masterVolume: 42,
+      muted: true,
+    });
+
+    const second = await freshPlaybackModule();
+    second.loadPlaybackState();
+    expect(second.playbackState.timelineUnits).toBe("seconds");
+    expect(second.playbackState.masterVolume).toBe(42);
+    expect(second.playbackState.muted).toBe(true);
+  });
+
+  it("clamps master volume to 0..100", async () => {
+    const { playbackState, setMasterVolume } = await freshPlaybackModule();
+
+    setMasterVolume(-5);
+    expect(playbackState.masterVolume).toBe(0);
+    setMasterVolume(150);
+    expect(playbackState.masterVolume).toBe(100);
+    setMasterVolume(37);
+    expect(playbackState.masterVolume).toBe(37);
+    expect(JSON.parse(localStorage.getItem("usdbee_playback")!).masterVolume).toBe(37);
+  });
+
+  it("ignores out-of-range or corrupt saved volume and mute values", async () => {
+    localStorage.setItem(
+      "usdbee_playback",
+      JSON.stringify({ timelineUnits: "frames", masterVolume: 150, muted: "yes" }),
+    );
+    const first = await freshPlaybackModule();
+    first.loadPlaybackState();
+    expect(first.playbackState.timelineUnits).toBe("frames");
+    expect(first.playbackState.masterVolume).toBe(100);
+    expect(first.playbackState.muted).toBe(false);
+
+    localStorage.setItem(
+      "usdbee_playback",
+      JSON.stringify({ timelineUnits: "frames", masterVolume: -1, muted: true }),
+    );
+    const second = await freshPlaybackModule();
+    second.loadPlaybackState();
+    expect(second.playbackState.masterVolume).toBe(100);
+    expect(second.playbackState.muted).toBe(true);
+  });
+
+  it("keeps defaults when loading a legacy payload without volume keys", async () => {
+    localStorage.setItem("usdbee_playback", JSON.stringify({ timelineUnits: "seconds" }));
+    const { playbackState, loadPlaybackState } = await freshPlaybackModule();
+
+    loadPlaybackState();
+
+    expect(playbackState.timelineUnits).toBe("seconds");
+    expect(playbackState.masterVolume).toBe(100);
+    expect(playbackState.muted).toBe(false);
   });
 });
