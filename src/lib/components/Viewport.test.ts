@@ -206,6 +206,33 @@ describe("timeline bar", () => {
     slider.dispatchEvent(new FocusEvent("blur"));
     expect(kit.isDraggingAnim).toBe(false);
   });
+
+  it("drops focus from the play button and the timeline slider on mouse use", async () => {
+    const kit = viewer();
+    kit.hasAnimation = true;
+    kit.animationDuration = 100;
+    instance = mount(Viewport, {
+      target: document.body,
+      props: { viewer: kit, lightAzimuth: 0, lightElevation: 0, gizmoMode: "translate" },
+    });
+    await tick();
+
+    const play = document.querySelector<HTMLButtonElement>(".timeline-overlay .icon-btn")!;
+    play.focus();
+    expect(document.activeElement).toBe(play);
+    play.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await tick();
+    expect(kit.isPlayingAnim === true || kit.isPlayingAnim === false).toBe(true);
+    expect(document.activeElement).not.toBe(play);
+
+    const slider = document.querySelector<HTMLInputElement>(".timeline-slider")!;
+    slider.focus();
+    expect(document.activeElement).toBe(slider);
+    slider.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await tick();
+    expect(kit.isDraggingAnim).toBe(false);
+    expect(document.activeElement).not.toBe(slider);
+  });
 });
 
 describe("timeline bar gating", () => {

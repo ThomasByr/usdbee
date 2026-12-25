@@ -43,6 +43,7 @@
   import * as THREE from "three";
   import Toolbar from "./Toolbar.svelte";
   import AudioVolumeControl from "./AudioVolumeControl.svelte";
+  import { blurAfterMouseActivation, blurAfterPointerDrag } from "./focus.js";
   import CameraNotice from "./CameraNotice.svelte";
   import CompatNotice from "./CompatNotice.svelte";
 
@@ -75,6 +76,13 @@
   // setStageTime speaks. (The page keeps its own copy for export ranges.)
   function startTimeCode(): number {
     return stageState.stageInfo?.start_time_code ?? 0;
+  }
+
+  // Mouse clicks must not leave focus on the play button (Space = camera-up
+  // would double-act); keyboard activation keeps it (focus.ts rationale).
+  function togglePlay(event: MouseEvent): void {
+    blurAfterMouseActivation(event);
+    viewer.isPlayingAnim = !viewer.isPlayingAnim;
   }
 
   // The backend reports 24 when a stage has no authored rate.
@@ -319,7 +327,7 @@
         <button
           class="icon-btn"
           style="color: var(--overlay-text)"
-          onclick={() => (viewer.isPlayingAnim = !viewer.isPlayingAnim)}
+          onclick={togglePlay}
           title={viewer.isPlayingAnim ? "Pause" : "Play"}
         >
           <!-- Drawn rather than typed: the ▶/⏸ glyphs differ in both advance
@@ -357,7 +365,10 @@
             viewer.refreshSelectionBox();
           }}
           onmousedown={() => (viewer.isDraggingAnim = true)}
-          onmouseup={() => (viewer.isDraggingAnim = false)}
+          onmouseup={(e) => {
+            viewer.isDraggingAnim = false;
+            blurAfterPointerDrag(e);
+          }}
           onchange={() => (viewer.isDraggingAnim = false)}
           onpointercancel={() => (viewer.isDraggingAnim = false)}
           onblur={() => (viewer.isDraggingAnim = false)}

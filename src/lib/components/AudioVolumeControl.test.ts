@@ -196,5 +196,13 @@ describe("AudioVolumeControl", () => {
     await tick();
     expect(playbackState.masterVolume).toBe(100);
     expect(document.activeElement).toBe(reset);
+
+    // The volume slider blurs on mouseup (drag release), never on keys.
+    const input = slider();
+    input.focus();
+    expect(document.activeElement).toBe(input);
+    input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await tick();
+    expect(document.activeElement).not.toBe(input);
   });
 });

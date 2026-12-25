@@ -3,6 +3,8 @@
   import { playbackState, setMasterVolume, setMuted } from "#lib/state/playbackState.svelte.js";
   import { getAudioManager } from "#lib/render/sceneIntegration.js";
 
+  import { blurAfterMouseActivation, blurAfterPointerDrag } from "./focus.js";
+
   const HIDE_DELAY_MS = 200;
   const LOW_THRESHOLD = 40;
   const MID_THRESHOLD = 75;
@@ -33,10 +35,7 @@
   }
 
   function toggleMute(event: MouseEvent): void {
-    // A mouse click must not leave focus on the icon: Space is the
-    // viewport's camera-up key, and a focused button would double-act
-    // (detail 0 = keyboard activation, which keeps focus).
-    if (event.detail > 0) (event.currentTarget as HTMLButtonElement).blur();
+    blurAfterMouseActivation(event);
     const muted = !playbackState.muted;
     setMuted(muted);
     getAudioManager()?.setMuted(muted);
@@ -49,9 +48,8 @@
   }
 
   // Restores the master volume only; the muted flag is a separate control.
-  // Mouse clicks blur (same Space-stealing rationale as the mute button).
   function resetVolume(event: MouseEvent): void {
-    if (event.detail > 0) (event.currentTarget as HTMLButtonElement).blur();
+    blurAfterMouseActivation(event);
     setMasterVolume(100);
     getAudioManager()?.setMasterVolume(1);
   }
@@ -73,6 +71,7 @@
       step="1"
       value={playbackState.masterVolume}
       oninput={onVolumeInput}
+      onmouseup={blurAfterPointerDrag}
     />
     <button
       type="button"
