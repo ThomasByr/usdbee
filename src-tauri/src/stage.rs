@@ -24,6 +24,8 @@ use openusd_schemas::shade::nodes::{PreviewSurface, UVTexture};
 use openusd_schemas::shade::{BindingCache, Connectable, Material, MaterialBindingAPI};
 use serde::{Deserialize, Serialize};
 
+use crate::audio::serialize_audio_sources;
+pub use crate::audio::AudioSourceInfo;
 use crate::cameras::{stage_cameras, CameraInfo};
 use crate::fetcher::get_usdbee_cache_dir;
 use crate::lights::{stage_lights, LightInfo};
@@ -86,6 +88,11 @@ pub enum StageRequest {
     GetManifest {
         time: Option<f64>,
         reply: mpsc::Sender<Result<Vec<RenderNode>, String>>,
+    },
+    // Audio prims in the open stage, rebuilt per request so generic
+    // attribute edits are seen without cache invalidation.
+    GetAudioSources {
+        reply: mpsc::Sender<Result<Vec<AudioSourceInfo>, String>>,
     },
     // Time-delta manifest (playback/scrub): ONLY the time-dependent nodes
     // at `time` — sampled xformOps, geometry attrs, visibility or
@@ -924,6 +931,16 @@ fn spawn_stage_owner_for(
                                 )
                             }))
                             .unwrap_or_else(panic_reply),
+                            None => Err("no stage open".to_string()),
+                        };
+                        let _ = reply.send(response);
+                    }
+                    StageRequest::GetAudioSources { reply } => {
+                        let response = match current_stage {
+                            Some(ref stage) => {
+                                catch_unwind(AssertUnwindSafe(|| serialize_audio_sources(stage)))
+                                    .unwrap_or_else(panic_reply)
+                            }
                             None => Err("no stage open".to_string()),
                         };
                         let _ = reply.send(response);
@@ -5574,6 +5591,28 @@ pub fn request_scene_manifest(
     let (reply, response) = mpsc::channel();
     sender
         .send(StageRequest::GetManifest { time, reply })
+        .map_err(|_| "stage service unavailable".to_string())?;
+    response
+        .recv()
+        .map_err(|_| "stage service unavailable".to_string())?
+}
+
+// Async command so Tauri runs it off the main thread; the body stays
+// synchronous and blocks its runtime worker until the stage owner replies.
+#[tauri::command]
+pub async fn get_audio_sources(
+    stage_id: u64,
+    state: tauri::State<'_, StageState>,
+) -> Result<Vec<AudioSourceInfo>, String> {
+    request_audio_sources(&state.sender(stage_id)?)
+}
+
+pub fn request_audio_sources(
+    sender: &mpsc::Sender<StageRequest>,
+) -> Result<Vec<AudioSourceInfo>, String> {
+    let (reply, response) = mpsc::channel();
+    sender
+        .send(StageRequest::GetAudioSources { reply })
         .map_err(|_| "stage service unavailable".to_string())?;
     response
         .recv()

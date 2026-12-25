@@ -1,0 +1,61 @@
+#usda 1.0
+(
+    endTimeCode = 2400
+    startTimeCode = 0
+    timeCodesPerSecond = 24
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Xform "Speaker" (kind = "component")
+    {
+        double3 xformOp:translate = (2, 5, -2)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def SpatialAudio "Full"
+        {
+            uniform asset filePath = @./tone.wav@
+            double gain = 0.5
+            uniform token auralMode = "nonSpatial"
+            uniform token playbackMode = "loopFromStartToEnd"
+            uniform timecode startTime = 240
+            uniform timecode endTime = 960
+            uniform double mediaOffset = 3.0
+        }
+        def SpatialAudio "Minimal"
+        {
+            uniform asset filePath = @./tone.wav@
+        }
+        def SpatialAudio "MissingFile"
+        {
+            uniform asset filePath = @./does_not_exist.mp3@
+        }
+        def CharacterAudioSource "Legacy"
+        {
+            uniform asset filePath = @./tone.wav@
+        }
+        def AudioSource "LegacyPlain"
+        {
+            uniform asset filePath = @./tone.wav@
+            double gain = 2.0
+        }
+        def FancySoundSource "Vendor"
+        {
+            uniform asset filePath = @./tone.wav@
+        }
+        def SoundBank "Trap"
+        {
+            uniform asset filePath = @./checker.png@
+        }
+        def AudioMixer "NoFile"
+        {
+        }
+        def SpatialAudio "BadMode"
+        {
+            uniform asset filePath = @./tone.wav@
+            uniform token auralMode = "surround"
+            uniform token playbackMode = "whenever"
+        }
+    }
+}
