@@ -8,6 +8,10 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 ## [Unreleased]
 
+## [1.4.5] - 2026-12-25
+
+- UsdAudio support
+
 ## [1.4.4] - 2026-12-25
 
 - Lower idle CPU/GPU usage
