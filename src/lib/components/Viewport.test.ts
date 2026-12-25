@@ -226,13 +226,14 @@ describe("timeline bar gating", () => {
     expect(document.querySelector(".timeline-overlay")).toBeNull();
   });
 
-  it("shows the bar, play button and volume control for an audio-only stage", async () => {
+  it("shows the bar, play button and a detached volume chip for an audio-only stage", async () => {
     mountKit(false, true);
     await tick();
 
     expect(document.querySelector(".timeline-overlay")).not.toBeNull();
     expect(document.querySelector(".timeline-overlay .icon-btn")).not.toBeNull();
-    expect(document.querySelector(".timeline-overlay .volume-control")).not.toBeNull();
+    expect(document.querySelector(".timeline-overlay .volume-control")).toBeNull();
+    expect(document.querySelector(".viewport > .volume-control")).not.toBeNull();
   });
 
   it("shows the bar without a volume control when the stage has no audio", async () => {
@@ -243,12 +244,13 @@ describe("timeline bar gating", () => {
     expect(document.querySelector(".volume-control")).toBeNull();
   });
 
-  it("shows the bar and volume control when the stage has both", async () => {
+  it("shows the bar and detached volume chip when the stage has both", async () => {
     mountKit(true, true);
     await tick();
 
     expect(document.querySelector(".timeline-overlay")).not.toBeNull();
-    expect(document.querySelector(".volume-control")).not.toBeNull();
+    expect(document.querySelector(".timeline-overlay .volume-control")).toBeNull();
+    expect(document.querySelector(".viewport > .volume-control")).not.toBeNull();
   });
 });
 

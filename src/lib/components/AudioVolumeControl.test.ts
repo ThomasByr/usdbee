@@ -31,6 +31,7 @@ afterEach(() => {
   if (instance !== null) unmount(instance);
   instance = null;
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
 
 async function mountControl(): Promise<void> {
@@ -41,6 +42,7 @@ async function mountControl(): Promise<void> {
 const iconButton = () => document.querySelector<HTMLButtonElement>(".volume-btn")!;
 const slider = () => document.querySelector<HTMLInputElement>(".volume-control .slider")!;
 const resetButton = () => document.querySelector<HTMLButtonElement>(".volume-reset")!;
+const controls = () => document.querySelector<HTMLDivElement>(".volume-controls")!;
 
 // The icon map holds raw self-closing markup; the DOM serializes elements with
 // closing tags. Normalise both so the rendered icon can be matched to its name.
@@ -137,6 +139,27 @@ describe("AudioVolumeControl", () => {
     expect(manager.setMasterVolume).toHaveBeenLastCalledWith(1);
     expect(playbackState.muted).toBe(true);
     expect(renderedIcon()).toBe("volumeMuted");
+  });
+
+  it("collapses the slider so the hidden state reserves no layout", async () => {
+    await mountControl();
+
+    expect(controls().classList.contains("revealed")).toBe(false);
+  });
+
+  it("reveals on mouseenter and hides after the leave delay", async () => {
+    vi.useFakeTimers();
+    await mountControl();
+    const root = document.querySelector<HTMLDivElement>(".volume-control")!;
+
+    root.dispatchEvent(new MouseEvent("mouseenter"));
+    await tick();
+    expect(controls().classList.contains("revealed")).toBe(true);
+
+    root.dispatchEvent(new MouseEvent("mouseleave"));
+    await vi.advanceTimersByTimeAsync(250);
+    await tick();
+    expect(controls().classList.contains("revealed")).toBe(false);
   });
 
   it("treats volume 0 as the muted icon without setting the muted flag", async () => {

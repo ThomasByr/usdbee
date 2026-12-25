@@ -82,10 +82,18 @@
 
 <style>
   .volume-control {
+    position: absolute;
+    right: 20px;
+    bottom: 20px;
+    z-index: 10;
     display: flex;
     align-items: center;
     gap: 6px;
-    flex: none;
+    padding: 6px;
+    background: var(--overlay-strong);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    backdrop-filter: blur(4px);
   }
 
   .volume-btn,
@@ -117,18 +125,24 @@
   }
 
   .volume-controls {
-    display: flex;
+    display: none;
     align-items: center;
     gap: 4px;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 120ms ease;
   }
 
   .volume-controls.revealed,
   .volume-control:focus-within .volume-controls {
-    opacity: 1;
-    pointer-events: auto;
+    display: flex;
+    animation: fade-in 120ms ease;
+  }
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
   }
 
   .volume-slider {

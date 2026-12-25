@@ -359,9 +359,10 @@
         onblur={() => (viewer.isDraggingAnim = false)}
       />
       <span class="timeline-time" title={`${timeCodesPerSecond} fps`}>{timelineCurrent} / {timelineEnd}</span>
-      {#if renderState.hasAudio}<AudioVolumeControl />{/if}
     </div>
   {/if}
+
+  {#if renderState.hasAudio}<AudioVolumeControl />{/if}
 
   {#if !loadOrchestrator.rootFile}
     <div class="empty-state">
