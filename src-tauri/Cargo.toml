@@ -1,6 +1,6 @@
 [package]
 name = "usdbee"
-version = "1.4.3"
+version = "1.4.4"
 description = "Lightweight USD viewer built with Tauri, and Three.js"
 authors = ["ThomasByr"]
 edition = "2021"
