@@ -105,9 +105,22 @@
     selectGizmo(gizmoModes[next].mode);
     gizmoSegments?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
   }
+
+  // Mouse clicks on any toolbar button must not leave focus behind: the
+  // viewport's global keys would act on it instead (reset-view re-fires on
+  // Space). Keyboard activation (detail 0) keeps focus — the gizmo radios
+  // rely on it for roving-tabindex navigation. An action, not an onclick
+  // attribute, so the non-interactive container stays non-interactive.
+  function releaseMouseFocus(node: HTMLElement) {
+    const onClick = (event: MouseEvent) => {
+      if (event.detail > 0) (event.target as HTMLElement).closest("button")?.blur();
+    };
+    node.addEventListener("click", onClick);
+    return { destroy: () => node.removeEventListener("click", onClick) };
+  }
 </script>
 
-<div class="top-toolbar" class:disabled inert={disabled}>
+<div class="top-toolbar" class:disabled inert={disabled} use:releaseMouseFocus>
   <button
     class="tool-btn bar-icon-btn"
     disabled={!editState.canUndo}

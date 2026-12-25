@@ -673,3 +673,28 @@ describe("Toolbar compact labels", () => {
     expect(text.replace(/\s+/g, " ").trim()).toBe("View Gizmo 4.2K");
   });
 });
+
+describe("Toolbar focus release", () => {
+  it("drops focus from toolbar buttons on mouse clicks but not keyboard activation", async () => {
+    render();
+    await tick();
+
+    const undo = document.querySelector<HTMLButtonElement>('[aria-label="Undo"]')!;
+    undo.disabled = false;
+    undo.focus();
+    expect(document.activeElement).toBe(undo);
+
+    // detail 1 = mouse click: the button blurs itself after acting.
+    undo.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
+    await tick();
+    expect(document.activeElement).not.toBe(undo);
+
+    // detail 0 = keyboard activation: focus stays (roving-tabindex radios
+    // and keyboard users rely on it).
+    const radioBtn = radio("Move");
+    radioBtn.focus();
+    radioBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 }));
+    await tick();
+    expect(document.activeElement).toBe(radioBtn);
+  });
+});
