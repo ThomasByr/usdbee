@@ -160,7 +160,7 @@ export function createAudioManager(context: AudioManagerContext): AudioManager {
     audio.setBuffer(entry.buffer);
     audio.setVolume(effectiveVolume(entry.info.gain));
     audio.offset = offsetSeconds;
-    audio.loop = isLoopingMode(entry.info.playback_mode);
+    audio.setLoop(isLoopingMode(entry.info.playback_mode));
     audio.play();
     const ctx = listener?.context;
     entry.startedAt = ctx ? ctx.currentTime : 0;
