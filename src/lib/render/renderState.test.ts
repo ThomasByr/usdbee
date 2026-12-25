@@ -3212,4 +3212,53 @@ describe("renderState audio sources", () => {
     expect(calls).toContain("get_audio_sources");
     expect(renderState.audioSources).toEqual([after]);
   });
+
+  it("keeps a superseding load's fallback colors when an older audio fetch settles stale", async () => {
+    const shape = node({
+      path: "/Scene/Shape",
+      name: "Shape",
+      type_name: "Mesh",
+      has_geometry: true,
+    });
+    const staleAudio = deferred<AudioSourceInfo[]>();
+    const supersedingGeometry = deferred<ArrayBuffer>();
+    let audioCalls = 0;
+    let geometryCalls = 0;
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") return [shape];
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_audio_sources") {
+        audioCalls += 1;
+        return audioCalls === 1 ? staleAudio.promise : [];
+      }
+      if (cmd === "get_geometry_batch") {
+        geometryCalls += 1;
+        return geometryCalls === 2 ? supersedingGeometry.promise : packedBatchGeometry(1, args.paths.length);
+      }
+      if (cmd === "get_material_batch") return packedBatchMaterials(args.paths.length);
+      if (cmd === "get_material_data") return { name: "Mat", surface: null };
+      if (cmd === "get_geometry_data") return packedGeometry();
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+
+    const staleLoad = renderState.loadRenderScene(0, {
+      "/Textures/Shape.png": { fallback_color: "#0000ff" },
+    });
+    while (audioCalls < 1) await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const supersedingLoad = renderState.loadRenderScene(0, {
+      "/Textures/Shape.png": { fallback_color: "#00ff00" },
+    });
+    while (geometryCalls < 2) await new Promise((resolve) => setTimeout(resolve, 0));
+
+    staleAudio.resolve([]);
+    expect(await staleLoad).toBeNull();
+    supersedingGeometry.resolve(packedBatchGeometry(1, 1));
+    expect(await supersedingLoad).toBeTruthy();
+
+    mockedInvoke.mockClear();
+    const refreshed = await renderState.refreshAnimated();
+    const material = findMesh(refreshed!).material as THREE.MeshPhysicalMaterial;
+    expect(material.color.getHex()).toBe(new THREE.Color("#00ff00").getHex());
+  });
 });

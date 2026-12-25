@@ -1032,11 +1032,6 @@ export const renderState = $state({
       })();
       await refreshAudioSources(stageState.activeStageId, () => generation === loadGeneration);
       if (generation !== loadGeneration) {
-        if (currentGroup === group) {
-          currentGroup = null;
-          currentPaths = new Map();
-          currentFallbacks = {};
-        }
         disposeScene(group);
         return null;
       }
