@@ -7,7 +7,10 @@ mod common;
 
 use common::spawn_stage_owner;
 use usdbee_lib::audio::serialize_audio_sources;
-use usdbee_lib::stage::{open_stage, request_audio_sources, AudioSourceInfo};
+use usdbee_lib::stage::{
+    open_stage, request_audio_sources, request_stage_details, request_stage_tree, AudioSourceInfo,
+    PrimNode,
+};
 
 fn fixture() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -161,4 +164,66 @@ fn owner_thread_serves_the_same_sources() {
         assert_eq!(source.file_path, expected.file_path);
         assert_eq!(source.transform, expected.transform);
     }
+}
+
+fn tree_node<'a>(nodes: &'a [PrimNode], path: &str) -> Option<&'a PrimNode> {
+    for node in nodes {
+        if node.path == path {
+            return Some(node);
+        }
+        if let Some(found) = tree_node(&node.children, path) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+#[test]
+fn inspector_tree_and_details_include_audio_prims() {
+    let owner = spawn_stage_owner();
+    owner.open(&fixture());
+
+    let tree = request_stage_tree(&owner.sender()).expect("tree should serialize");
+    let full = tree_node(&tree, "/World/Speaker/Full")
+        .expect("/World/Speaker/Full should appear in the stage tree");
+    assert_eq!(full.type_name, "SpatialAudio");
+    assert!(
+        tree_node(&tree, "/World/Speaker/Legacy").is_some(),
+        "legacy audio prim should appear in the stage tree"
+    );
+
+    let details = request_stage_details(&owner.sender(), "/World/Speaker/Full", None)
+        .expect("audio prim details should serialize");
+    assert_eq!(details.type_name, "SpatialAudio");
+    let attr = |name: &str| {
+        details
+            .attributes
+            .iter()
+            .find(|a| a.name == name)
+            .unwrap_or_else(|| panic!("expected attribute {name} in {:?}", details.attributes))
+    };
+    let file_path = attr("filePath");
+    assert_eq!(file_path.value.r#type, "assetpath");
+    assert!(
+        file_path
+            .value
+            .data
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("tone.wav"),
+        "unexpected filePath {:?}",
+        file_path.value.data
+    );
+    assert_eq!(attr("gain").value.data, serde_json::json!(0.5));
+    assert_eq!(
+        attr("auralMode").value.data,
+        serde_json::json!("nonSpatial")
+    );
+    assert_eq!(
+        attr("playbackMode").value.data,
+        serde_json::json!("loopFromStartToEnd")
+    );
+    assert_eq!(attr("startTime").value.data, serde_json::json!(240.0));
+    assert_eq!(attr("endTime").value.data, serde_json::json!(960.0));
+    assert_eq!(attr("mediaOffset").value.data, serde_json::json!(3.0));
 }
