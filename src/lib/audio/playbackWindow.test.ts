@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AudioSourceInfo } from "../stage/types";
 import { sourcePlaybackAt, type PlaybackClock } from "./playbackWindow";
 
-const CLOCK: PlaybackClock = { stageStart: 0, stageEnd: 2400, tcps: 24 };
+const CLOCK: Omit<PlaybackClock, "time"> = { stageStart: 0, stageEnd: 2400, tcps: 24 };
 
 function at(time: number, over: Partial<PlaybackClock> = {}): PlaybackClock {
   return { ...CLOCK, ...over, time };

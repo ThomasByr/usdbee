@@ -13,12 +13,14 @@
   } from "#lib/render/renderState.svelte.js";
   import {
     clearSceneLights,
+    disposeAudioManager,
     integrateScene,
     loadRustScene,
     installPlaybackDriver,
     refreshSceneAfterEdit,
     resetLoadedScene,
     sceneLightsActive,
+    syncAudio,
     syncGraphicsSettings,
     syncLightRig,
     syncSceneLights,
@@ -122,7 +124,10 @@
   // continuous value between writes, so a held pose keeps the bar moving.
   $effect(() => {
     const time = renderState.time;
-    if (time !== null) viewer.animationProgress = toPlayheadOffset(time, startTimeCode());
+    if (time !== null) {
+      viewer.animationProgress = toPlayheadOffset(time, startTimeCode());
+      syncAudio(viewer, time);
+    }
   });
 
   // The graphics-sync bodies live in sceneIntegration.ts; the reads inside
@@ -286,6 +291,7 @@
       stopKeepAlive?.();
       unlisteners.forEach((u) => u.then((f) => f()));
       disposeGizmo();
+      disposeAudioManager();
       viewer.dispose();
     };
   });

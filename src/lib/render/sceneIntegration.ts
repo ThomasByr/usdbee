@@ -30,6 +30,8 @@ import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 import type { LightInfo } from "#lib/stage/types.js";
 import { usdLightIntensity, type LightUnits } from "#lib/render/lightUnits.js";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { createAudioManager, type AudioManager } from "#lib/audio/audioManager.js";
+import { playbackState } from "#lib/state/playbackState.svelte.js";
 
 export { usdLightIntensity };
 
@@ -66,6 +68,8 @@ export function bindSelectionBox(viewer: SelectionTarget, node: THREE.Object3D |
 export function resetLoadedScene(viewer: RendererKit, options: { keepCaches?: boolean } = {}) {
   // The cleared viewport must be drawn even if the next load never arrives.
   requestShadowUpdate();
+  // No source of the dropped scene may keep sounding.
+  disposeAudioManager();
   if (viewer.loadedGroup && viewer.scene) {
     viewer.scene.remove(viewer.loadedGroup);
     disposeScene(viewer.loadedGroup);
@@ -91,6 +95,59 @@ export function resetLoadedScene(viewer: RendererKit, options: { keepCaches?: bo
   // Same for its cameras: a closed stage must not answer the look-through
   // picker with prims that are gone.
   viewer.stageCameras = [];
+}
+
+// ---- Audio sources -------------------------------------------------------
+
+let audioManager: AudioManager | null = null;
+let audioIndex = new Map<string, THREE.Object3D>();
+let audioRoot: THREE.Object3D | null = null;
+
+// The active viewer's manager; Task 4's volume widget drives it through this.
+export function getAudioManager(): AudioManager | null {
+  return audioManager;
+}
+
+export function disposeAudioManager(): void {
+  audioManager?.dispose();
+  audioManager = null;
+  audioIndex = new Map();
+  audioRoot = null;
+}
+
+function indexScenePaths(root: THREE.Object3D): Map<string, THREE.Object3D> {
+  // Object names are exact prim paths, as in renderState's indexByPath.
+  const byPath = new Map<string, THREE.Object3D>();
+  root.traverse((object) => {
+    if (object.name) byPath.set(object.name, object);
+  });
+  return byPath;
+}
+
+function audioPlaying(viewer: RendererKit): boolean {
+  return !!viewer.isPlayingAnim && !viewer.isDraggingAnim && renderState.status === "ready";
+}
+
+// Applies the audio state for one stage time. External time writes (scrub,
+// frame step, load) land here so a paused state stops sounding immediately.
+export function syncAudio(viewer: RendererKit, time: number | null = renderState.time): void {
+  const now = time ?? stageState.stageInfo?.start_time_code ?? 0;
+  audioManager?.update(now, audioPlaying(viewer));
+}
+
+function setupAudio(viewer: RendererKit, group: THREE.Group): void {
+  disposeAudioManager();
+  audioRoot = group;
+  audioIndex = indexScenePaths(group);
+  audioManager = createAudioManager({
+    getCamera: () => viewer.camera ?? null,
+    getRoot: () => audioRoot,
+    getIndex: () => audioIndex,
+  });
+  audioManager.setMasterVolume(playbackState.masterVolume / 100);
+  audioManager.setMuted(playbackState.muted);
+  audioManager.setSources(renderState.audioSources);
+  syncAudio(viewer);
 }
 
 // A zero-thickness surface sits at its own shadow-map depth, so the texel size,
@@ -218,6 +275,7 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
   }
 
   viewer.scene!.add(group);
+  setupAudio(viewer, group);
 
   // F4/F5: one light and camera fetch per load, whatever the lighting
   // source: "auto" needs the list to decide, so fetching per mode would only
@@ -466,6 +524,7 @@ export function installPlaybackDriver(viewer: RendererKit) {
           : 0,
     );
     void renderState.setStageTime(next, true);
+    syncAudio(viewer, next);
     // After the call: a played hold is already recorded by then, and only the
     // diag waits on it.
     if (next !== presented && renderState.heldTime !== next) {

@@ -73,6 +73,8 @@ vi.mock("#lib/render/sceneIntegration.js", () => ({
   syncSceneLights: vi.fn(),
   clearSceneLights: vi.fn(),
   sceneLightsActive: vi.fn(() => false),
+  syncAudio: vi.fn(),
+  disposeAudioManager: vi.fn(),
 }));
 vi.mock("#lib/render/gizmoCommit.svelte.js", () => ({
   disposeGizmo: vi.fn(),
