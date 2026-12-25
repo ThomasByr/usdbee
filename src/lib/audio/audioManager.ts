@@ -3,7 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import type { AudioSourceInfo } from "../stage/types";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { applyTransform } from "#lib/render/sceneBuilder.js";
-import type { PlaybackClock } from "./playbackWindow";
+import { isLoopingMode, type PlaybackClock } from "./playbackWindow";
 import { planAudioActions } from "./planActions";
 
 export { planAudioActions };
@@ -32,10 +32,6 @@ interface SourceEntry {
   buffer: AudioBuffer | null;
   startedAt: number;
   startOffset: number;
-}
-
-function isLoopingMode(mode: string): boolean {
-  return mode === "loopFromStart" || mode === "loopFromStartToEnd" || mode === "loopFromStage";
 }
 
 export function createAudioManager(context: AudioManagerContext): AudioManager {
@@ -164,6 +160,7 @@ export function createAudioManager(context: AudioManagerContext): AudioManager {
     audio.setBuffer(entry.buffer);
     audio.setVolume(effectiveVolume(entry.info.gain));
     audio.offset = offsetSeconds;
+    audio.loop = isLoopingMode(entry.info.playback_mode);
     audio.play();
     const ctx = listener?.context;
     entry.startedAt = ctx ? ctx.currentTime : 0;

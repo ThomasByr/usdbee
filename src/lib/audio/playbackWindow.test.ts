@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AudioSourceInfo } from "../stage/types";
-import { sourcePlaybackAt, type PlaybackClock } from "./playbackWindow";
+import { isLoopingMode, sourcePlaybackAt, type PlaybackClock } from "./playbackWindow";
 
 const CLOCK: Omit<PlaybackClock, "time"> = { stageStart: 0, stageEnd: 2400, tcps: 24 };
 
@@ -130,5 +130,16 @@ describe("sourcePlaybackAt", () => {
     const source = src({ playback_mode: "loopFromStart", start_time: 0 });
     expect(sourcePlaybackAt(source, at(100, { stageStart: 100, stageEnd: 100 }), 10).active).toBe(false);
     expect(sourcePlaybackAt(source, at(50, { stageStart: 100, stageEnd: 90 }), 10).active).toBe(false);
+  });
+});
+
+describe("isLoopingMode", () => {
+  it("matches only the three loop playback modes", () => {
+    expect(isLoopingMode("loopFromStart")).toBe(true);
+    expect(isLoopingMode("loopFromStartToEnd")).toBe(true);
+    expect(isLoopingMode("loopFromStage")).toBe(true);
+    expect(isLoopingMode("onceFromStart")).toBe(false);
+    expect(isLoopingMode("onceFromStartToEnd")).toBe(false);
+    expect(isLoopingMode("vendorLoop")).toBe(false);
   });
 });

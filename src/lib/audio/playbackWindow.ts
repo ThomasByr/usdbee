@@ -14,13 +14,12 @@ export interface SourcePlayback {
   offsetSeconds: number;
 }
 
-const KNOWN_MODES = new Set([
-  "onceFromStart",
-  "onceFromStartToEnd",
-  "loopFromStart",
-  "loopFromStartToEnd",
-  "loopFromStage",
-]);
+const LOOP_MODES = new Set(["loopFromStart", "loopFromStartToEnd", "loopFromStage"]);
+const KNOWN_MODES = new Set(["onceFromStart", "onceFromStartToEnd", ...LOOP_MODES]);
+
+export function isLoopingMode(mode: string): boolean {
+  return LOOP_MODES.has(mode);
+}
 
 export function sourcePlaybackAt(
   source: AudioSourceInfo,
@@ -64,7 +63,7 @@ function playbackWindow(
   clock: PlaybackClock,
   mode: string,
 ): { start: number; end: number; looping: boolean } {
-  const looping = mode.startsWith("loop");
+  const looping = isLoopingMode(mode);
   let start = mode === "loopFromStage" ? clock.stageStart : source.start_time;
   let end = Infinity;
   if (mode === "onceFromStartToEnd" || mode === "loopFromStartToEnd") end = source.end_time;
