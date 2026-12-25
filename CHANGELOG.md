@@ -8,6 +8,11 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 ## [Unreleased]
 
+## [1.4.4] - 2026-12-25
+
+- Lower idle CPU/GPU usage
+- Faster scene loading, lower memory
+
 ## [1.4.3] - 2026-12-24
 
 - Native H.264 MP4 export
