@@ -82,9 +82,15 @@
 
 <style>
   .volume-control {
+    /* Anchored inside .timeline-row (the positioned wrapper): 8px right of
+       the bar's edge, vertically centered on it; the reveal grows RIGHTWARD
+       (familiar icon-then-slider) so the icon never moves under the cursor.
+       shortcut: the revealed chip can clip the viewport's right edge below
+       ~710px width; re-anchor or cap the slider if that ever matters. */
     position: absolute;
-    right: 20px;
-    bottom: 20px;
+    left: calc(100% + 8px);
+    top: 50%;
+    transform: translateY(-50%);
     z-index: 10;
     display: flex;
     align-items: center;
@@ -130,8 +136,11 @@
     gap: 4px;
   }
 
+  /* :has(:focus-visible), not :focus-within: a mouse CLICK on the mute
+     button focuses it without :focus-visible, so the slider hides on mouse
+     leave as expected; only keyboard Tab/Enter focus keeps it revealed. */
   .volume-controls.revealed,
-  .volume-control:focus-within .volume-controls {
+  .volume-control:has(:focus-visible) .volume-controls {
     display: flex;
     animation: fade-in 120ms ease;
   }

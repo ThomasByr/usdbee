@@ -233,7 +233,7 @@ describe("timeline bar gating", () => {
     expect(document.querySelector(".timeline-overlay")).not.toBeNull();
     expect(document.querySelector(".timeline-overlay .icon-btn")).not.toBeNull();
     expect(document.querySelector(".timeline-overlay .volume-control")).toBeNull();
-    expect(document.querySelector(".viewport > .volume-control")).not.toBeNull();
+    expect(document.querySelector(".timeline-row > .volume-control")).not.toBeNull();
   });
 
   it("shows the bar without a volume control when the stage has no audio", async () => {
@@ -250,7 +250,7 @@ describe("timeline bar gating", () => {
 
     expect(document.querySelector(".timeline-overlay")).not.toBeNull();
     expect(document.querySelector(".timeline-overlay .volume-control")).toBeNull();
-    expect(document.querySelector(".viewport > .volume-control")).not.toBeNull();
+    expect(document.querySelector(".timeline-row > .volume-control")).not.toBeNull();
   });
 });
 

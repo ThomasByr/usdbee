@@ -314,55 +314,61 @@
   <canvas bind:this={canvas} class="webgl-canvas" class:visible={!!loadOrchestrator.rootFile}></canvas>
 
   {#if viewer.hasAnimation || renderState.hasAudio}
-    <div class="timeline-overlay">
-      <button
-        class="icon-btn"
-        style="color: var(--overlay-text)"
-        onclick={() => (viewer.isPlayingAnim = !viewer.isPlayingAnim)}
-        title={viewer.isPlayingAnim ? "Pause" : "Play"}
-      >
-        <!-- Drawn rather than typed: the ▶/⏸ glyphs differ in both advance
+    <div class="timeline-row">
+      <div class="timeline-overlay">
+        <button
+          class="icon-btn"
+          style="color: var(--overlay-text)"
+          onclick={() => (viewer.isPlayingAnim = !viewer.isPlayingAnim)}
+          title={viewer.isPlayingAnim ? "Pause" : "Play"}
+        >
+          <!-- Drawn rather than typed: the ▶/⏸ glyphs differ in both advance
              width and inner weight, so the bar moved and the pause bars
              looked undersized next to the triangle. -->
-        {#if viewer.isPlayingAnim}
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <rect x="3" y="2" width="3.5" height="12" fill="currentColor" />
-            <rect x="9.5" y="2" width="3.5" height="12" fill="currentColor" />
-          </svg>
-        {:else}
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-            <path d="M4 2 L13.5 8 L4 14 Z" fill="currentColor" />
-          </svg>
-        {/if}
-      </button>
-      <!-- Keyboard scrubs never set isDraggingAnim, so they refresh per input by design. -->
-      <input
-        type="range"
-        class="timeline-slider slider"
-        min="0"
-        max={viewer.animationDuration}
-        step="0.01"
-        value={viewer.frozenProgress ?? viewer.animationProgress}
-        oninput={(e) => {
-          viewer.animationProgress = parseFloat(e.currentTarget.value);
-          void renderState.setStageTime(
-            snapToTimeCodes(toAbsoluteTime(viewer.animationProgress, startTimeCode()), renderState.timeCodes),
-          );
-          if (viewer.showBoundingBox && viewer.loadedGroup)
-            viewer.sceneBox.setFromObject(viewer.loadedGroup, true);
-          viewer.refreshSelectionBox();
-        }}
-        onmousedown={() => (viewer.isDraggingAnim = true)}
-        onmouseup={() => (viewer.isDraggingAnim = false)}
-        onchange={() => (viewer.isDraggingAnim = false)}
-        onpointercancel={() => (viewer.isDraggingAnim = false)}
-        onblur={() => (viewer.isDraggingAnim = false)}
-      />
-      <span class="timeline-time" title={`${timeCodesPerSecond} fps`}>{timelineCurrent} / {timelineEnd}</span>
+          {#if viewer.isPlayingAnim}
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <rect x="3" y="2" width="3.5" height="12" fill="currentColor" />
+              <rect x="9.5" y="2" width="3.5" height="12" fill="currentColor" />
+            </svg>
+          {:else}
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M4 2 L13.5 8 L4 14 Z" fill="currentColor" />
+            </svg>
+          {/if}
+        </button>
+        <!-- Keyboard scrubs never set isDraggingAnim, so they refresh per input by design. -->
+        <input
+          type="range"
+          class="timeline-slider slider"
+          min="0"
+          max={viewer.animationDuration}
+          step="0.01"
+          value={viewer.frozenProgress ?? viewer.animationProgress}
+          oninput={(e) => {
+            viewer.animationProgress = parseFloat(e.currentTarget.value);
+            void renderState.setStageTime(
+              snapToTimeCodes(
+                toAbsoluteTime(viewer.animationProgress, startTimeCode()),
+                renderState.timeCodes,
+              ),
+            );
+            if (viewer.showBoundingBox && viewer.loadedGroup)
+              viewer.sceneBox.setFromObject(viewer.loadedGroup, true);
+            viewer.refreshSelectionBox();
+          }}
+          onmousedown={() => (viewer.isDraggingAnim = true)}
+          onmouseup={() => (viewer.isDraggingAnim = false)}
+          onchange={() => (viewer.isDraggingAnim = false)}
+          onpointercancel={() => (viewer.isDraggingAnim = false)}
+          onblur={() => (viewer.isDraggingAnim = false)}
+        />
+        <span class="timeline-time" title={`${timeCodesPerSecond} fps`}
+          >{timelineCurrent} / {timelineEnd}</span
+        >
+      </div>
+      {#if renderState.hasAudio}<AudioVolumeControl />{/if}
     </div>
   {/if}
-
-  {#if renderState.hasAudio}<AudioVolumeControl />{/if}
 
   {#if !loadOrchestrator.rootFile}
     <div class="empty-state">
@@ -414,20 +420,28 @@
     display: block;
   }
 
-  .timeline-overlay {
+  .timeline-row {
     position: absolute;
     bottom: 20px;
     left: 50%;
     transform: translateX(-50%);
+    width: 50%;
+    min-width: 300px;
+    z-index: 10;
+  }
+
+  .timeline-overlay {
     background: var(--overlay-strong);
     padding: 10px 20px;
     border-radius: 8px;
-    z-index: 10;
     display: flex;
     align-items: center;
     gap: 12px;
-    width: 60%;
-    min-width: 300px;
+    /* border-box keeps the bar exactly the wrapper's width: content-box
+       would add 42px of padding+border past it, which the volume chip
+       (anchored at the wrapper's right edge) then overlaps. */
+    box-sizing: border-box;
+    width: 100%;
     backdrop-filter: blur(4px);
     border: 1px solid var(--border);
   }
