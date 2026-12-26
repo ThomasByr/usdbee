@@ -1,3 +1,24 @@
+<script module lang="ts">
+  export const RESOLUTION_TIERS = [
+    { label: "480p", height: 480 },
+    { label: "720p", height: 720 },
+    { label: "1080p", height: 1080 },
+    { label: "1440p", height: 1440 },
+    { label: "2160p", height: 2160 },
+  ];
+
+  export const ASPECT_RATIOS = [
+    { label: "1:1", num: 1, den: 1 },
+    { label: "5:4", num: 5, den: 4 },
+    { label: "4:3", num: 4, den: 3 },
+    { label: "16:10", num: 16, den: 10 },
+    { label: "16:9", num: 16, den: 9 },
+    { label: "2:1", num: 2, den: 1 },
+    { label: "24:9", num: 24, den: 9 },
+    { label: "32:9", num: 32, den: 9 },
+  ];
+</script>
+
 <script lang="ts">
   import type { WebGLRenderer, PerspectiveCamera, Scene } from "three";
   import * as THREE from "three";
@@ -47,10 +68,19 @@
   let mp4Quality = $state(0.5);
   let loop = $state(false);
   let exportSound = $state(true);
-  let resolution = $state("1920x1080");
+  let exportVertical = $state(1080);
+  let exportAspect = $state("16:9");
   let bgTransparent = $state(true);
   let previewUrl = $state<string | null>(null);
   let previewGeneration = $state(0);
+
+  const exportResolution = $derived.by(() => {
+    const ratio = ASPECT_RATIOS.find((r) => r.label === exportAspect) ?? { num: 16, den: 9 };
+    return {
+      width: Math.round((exportVertical * ratio.num) / ratio.den),
+      height: exportVertical,
+    };
+  });
 
   let exportTime = $state(0);
   let crop = $state(false);
@@ -64,14 +94,6 @@
     }
   });
 
-  const resolutions = [
-    { label: "480p (4:3)", value: "640x480", width: 640, height: 480 },
-    { label: "720p (16:9)", value: "1280x720", width: 1280, height: 720 },
-    { label: "1080p (16:9)", value: "1920x1080", width: 1920, height: 1080 },
-    { label: "1440p (16:9)", value: "2560x1440", width: 2560, height: 1440 },
-    { label: "4K (16:9)", value: "3840x2160", width: 3840, height: 2160 },
-  ];
-
   function close() {
     onClose();
   }
@@ -83,8 +105,7 @@
       return;
     }
 
-    const res = resolutions.find((r) => r.value === resolution);
-    if (!res) return;
+    const res = exportResolution;
 
     try {
       if (hasAnimation && previewAt) {
@@ -148,7 +169,7 @@
 
   $effect(() => {
     format;
-    resolution;
+    exportResolution;
     quality;
     bgTransparent;
     exportTime;
@@ -160,13 +181,12 @@
   });
 
   async function doExport() {
-    const res = resolutions.find((r) => r.value === resolution);
-    if (!res || !renderer || !scene || !camera) return;
+    if (!renderer || !scene || !camera) return;
 
     const data = {
       format,
       quality: format === "jpg" ? quality : format === "mp4" ? mp4Quality : undefined,
-      resolution: { width: res.width, height: res.height },
+      resolution: { width: exportResolution.width, height: exportResolution.height },
       bgTransparent: format === "png" && bgTransparent,
       timestamp: (format === "jpg" || format === "png") && hasAnimation ? exportTime : undefined,
       mp4Crop: format === "mp4" && crop ? { start: exportStartTime, end: exportEndTime } : undefined,
@@ -206,15 +226,29 @@
       <!-- Resolution -->
       <div class="setting-group">
         <div style="font-size: 0.9rem; font-weight: 500;">Resolution & Aspect Ratio</div>
-        <Dropdown
-          value={resolution}
-          options={resolutions.map((res) => ({
-            value: res.value,
-            label: `${res.label} (${res.width}x${res.height})`,
-          }))}
-          onchange={(v) => (resolution = v as string)}
-          ariaLabel="Resolution & Aspect Ratio"
-        />
+        <div class="resolution-row">
+          <Dropdown
+            value={exportVertical}
+            options={RESOLUTION_TIERS.map((tier) => ({
+              value: tier.height,
+              label: tier.label,
+            }))}
+            onchange={(v) => (exportVertical = v as number)}
+            ariaLabel="Resolution"
+          />
+          <Dropdown
+            value={exportAspect}
+            options={ASPECT_RATIOS.map((ratio) => ({
+              value: ratio.label,
+              label: ratio.label,
+            }))}
+            onchange={(v) => (exportAspect = v as string)}
+            ariaLabel="Aspect Ratio"
+          />
+        </div>
+        <p class="resolution-note">
+          Exports at {exportResolution.width} × {exportResolution.height}
+        </p>
       </div>
 
       <!-- Format-specific options -->
@@ -492,6 +526,17 @@
   .setting-group label {
     font-size: 0.9rem;
     font-weight: 500;
+  }
+
+  .resolution-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .resolution-note {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-mid);
   }
 
   .format-options {

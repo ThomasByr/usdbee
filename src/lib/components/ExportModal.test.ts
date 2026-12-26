@@ -345,3 +345,173 @@ describe("export sound checkbox", () => {
     expect(detail!.exportSound).toBe(false);
   });
 });
+
+describe("export resolution and aspect ratio", () => {
+  function createHarness() {
+    const sizes: Array<[number, number]> = [];
+    const aspects: number[] = [];
+    const renderer = {
+      domElement: { toDataURL: () => "data:image/png;base64,AA==" },
+      shadowMap: { autoUpdate: false, needsUpdate: false },
+      render: (_scene: unknown, camera: { aspect: number }) => aspects.push(camera.aspect),
+      getSize: (target: { set: (x: number, y: number) => void }) => target.set(100, 100),
+      setSize: (x: number, y: number) => sizes.push([x, y]),
+      getClearAlpha: () => 1,
+      getClearColor: (target: unknown) => target,
+      setClearAlpha: () => {},
+      setClearColor: () => {},
+    };
+    let detail: Record<string, unknown> | null = null;
+    instance = mount(ExportModal, {
+      target: document.body,
+      props: {
+        ...exportProps(() => {}),
+        renderer: renderer as never,
+        scene: new THREE.Scene(),
+        camera: new THREE.PerspectiveCamera(),
+        hasAnimation: true,
+        onExport: (request: Record<string, unknown>) => (detail = request),
+      },
+    });
+    return { sizes, aspects, detail: () => detail };
+  }
+
+  function trigger(label: string): HTMLButtonElement {
+    const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    expect(button).not.toBeNull();
+    return button!;
+  }
+
+  async function selectOption(label: string, value: string): Promise<void> {
+    trigger(label).click();
+    await tick();
+    const option = document.querySelector<HTMLButtonElement>(`[role="option"][data-value="${value}"]`);
+    expect(option).not.toBeNull();
+    option!.click();
+    await tick();
+  }
+
+  function noteText(): string {
+    const note = document.querySelector<HTMLElement>(".resolution-note");
+    expect(note).not.toBeNull();
+    return note!.textContent!.replace(/\s+/g, " ").trim();
+  }
+
+  it("renders 1080p and 16:9 by default with the computed note", async () => {
+    createHarness();
+    await tick();
+
+    expect(trigger("Resolution").textContent).toContain("1080p");
+    expect(trigger("Aspect Ratio").textContent).toContain("16:9");
+    expect(noteText()).toBe("Exports at 1920 × 1080");
+  });
+
+  it("sends the default 1920x1080 pair to the export start call", async () => {
+    const harness = createHarness();
+    await tick();
+
+    document.querySelector<HTMLButtonElement>(".export-btn.confirm")!.click();
+    await tick();
+    expect(harness.detail()!.resolution).toEqual({ width: 1920, height: 1080 });
+  });
+
+  it("computes width for every ratio at 1080p", async () => {
+    createHarness();
+    await tick();
+
+    const expected: Array<[string, number]> = [
+      ["1:1", 1080],
+      ["5:4", 1350],
+      ["4:3", 1440],
+      ["16:10", 1728],
+      ["16:9", 1920],
+      ["2:1", 2160],
+      ["24:9", 2880],
+      ["32:9", 3840],
+    ];
+    for (const [ratio, width] of expected) {
+      await selectOption("Aspect Ratio", ratio);
+      expect(noteText()).toBe(`Exports at ${width} × 1080`);
+    }
+  });
+
+  it("updates the note for 1440p at 24:9", async () => {
+    createHarness();
+    await tick();
+
+    await selectOption("Resolution", "1440");
+    await selectOption("Aspect Ratio", "24:9");
+    expect(noteText()).toBe("Exports at 3840 × 1440");
+  });
+
+  it("rounds 480 at 32:9 to a 1707 width", async () => {
+    createHarness();
+    await tick();
+
+    await selectOption("Resolution", "480");
+    await selectOption("Aspect Ratio", "32:9");
+    expect(noteText()).toBe("Exports at 1707 × 480");
+  });
+
+  it("feeds the same computed pair to preview and export", async () => {
+    const harness = createHarness();
+    await tick();
+
+    await selectOption("Resolution", "1440");
+    await selectOption("Aspect Ratio", "4:3");
+    harness.sizes.length = 0;
+    harness.aspects.length = 0;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(harness.sizes).toContainEqual([1920, 1440]);
+    expect(harness.aspects).toContain(1920 / 1440);
+
+    document.querySelector<HTMLButtonElement>(".export-btn.confirm")!.click();
+    await tick();
+    expect(harness.detail()!.resolution).toEqual({ width: 1920, height: 1440 });
+  });
+
+  it("uses the same pair for jpg, png and mp4", async () => {
+    const harness = createHarness();
+    await tick();
+
+    await selectOption("Resolution", "1440");
+    await selectOption("Aspect Ratio", "1:1");
+
+    for (const format of ["jpg", "png", "mp4"]) {
+      const button = Array.from(document.querySelectorAll<HTMLButtonElement>(".format-btn")).find(
+        (candidate) => candidate.textContent?.trim() === format,
+      );
+      expect(button).not.toBeUndefined();
+      button!.click();
+      await tick();
+
+      document.querySelector<HTMLButtonElement>(".export-btn.confirm")!.click();
+      await tick();
+      expect(harness.detail()!.format).toBe(format);
+      expect(harness.detail()!.resolution).toEqual({ width: 1440, height: 1440 });
+    }
+  });
+
+  it("removes the old fixed-pair resolution options", async () => {
+    createHarness();
+    await tick();
+
+    trigger("Resolution").click();
+    await tick();
+    const resolutionValues = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).map(
+      (option) => option.dataset.value,
+    );
+    expect(resolutionValues).toEqual(["480", "720", "1080", "1440", "2160"]);
+    expect(document.querySelector('[data-value="2560x1440"]')).toBeNull();
+    trigger("Resolution").click();
+    await tick();
+
+    trigger("Aspect Ratio").click();
+    await tick();
+    const ratioLabels = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).map(
+      (option) => option.textContent?.trim(),
+    );
+    expect(ratioLabels).toEqual(["1:1", "5:4", "4:3", "16:10", "16:9", "2:1", "24:9", "32:9"]);
+  });
+});
