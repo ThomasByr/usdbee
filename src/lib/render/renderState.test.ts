@@ -2165,6 +2165,80 @@ describe("texture dedup", () => {
       waitSpy.mockRestore();
     }
   });
+
+  it("requests a presentation when a paced texture wait resolves", async () => {
+    const loadSpy = vi
+      .spyOn(THREE.TextureLoader.prototype, "load")
+      .mockImplementation((_url, onLoad?: (texture: THREE.Texture<HTMLImageElement>) => void) => {
+        const texture = new THREE.Texture<HTMLImageElement>();
+        onLoad?.(texture);
+        return texture;
+      });
+    const gate = deferred<void>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockReturnValue(gate.promise);
+    try {
+      const prims = [meshNode("/Scene/A", "/Scene/Looks/A")];
+      mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+        if (cmd === "get_scene_manifest") return prims;
+        if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+        if (cmd === "get_material_data") return texturedMaterial(args.path);
+        if (cmd === "get_time_codes") return [];
+        throw new Error(`unexpected command: ${cmd}`);
+      }) as any);
+
+      await renderState.loadRenderScene();
+      expect(waitSpy).toHaveBeenCalledTimes(1);
+      consumeShadowUpdate();
+
+      gate.resolve();
+      await Promise.resolve();
+
+      // The pacer release itself presents, before the material attach lands.
+      expect(consumeShadowUpdate()).toBe(true);
+    } finally {
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("presents the uncharged clone of a shared source without a second pacer charge", async () => {
+    const loadSpy = vi
+      .spyOn(THREE.TextureLoader.prototype, "load")
+      .mockImplementation((_url, onLoad?: (texture: THREE.Texture<HTMLImageElement>) => void) => {
+        const texture = new THREE.Texture<HTMLImageElement>();
+        onLoad?.(texture);
+        return texture;
+      });
+    const gate = deferred<void>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockReturnValue(gate.promise);
+    try {
+      const prims = [meshNode("/Scene/A", "/Scene/Looks/A"), meshNode("/Scene/B", "/Scene/Looks/B")];
+      mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+        if (cmd === "get_scene_manifest") return prims;
+        if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+        if (cmd === "get_material_data") return texturedMaterial(args.path);
+        if (cmd === "get_time_codes") return [];
+        throw new Error(`unexpected command: ${cmd}`);
+      }) as any);
+
+      await renderState.loadRenderScene();
+      await flushTextures();
+      expect(waitSpy).toHaveBeenCalledTimes(1);
+      // Both resolutions collapse into one pending presentation.
+      expect(consumeShadowUpdate()).toBe(true);
+      expect(consumeShadowUpdate()).toBe(false);
+
+      gate.resolve();
+      await flushTextures();
+      expect(consumeShadowUpdate()).toBe(true);
+      expect(consumeShadowUpdate()).toBe(false);
+    } finally {
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
 });
 
 function exrFrame(width = 2, height = 2): ArrayBuffer {
