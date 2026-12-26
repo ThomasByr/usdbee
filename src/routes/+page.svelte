@@ -16,6 +16,7 @@
   import ConfirmModal from "#lib/components/ConfirmModal.svelte";
   import SaveDialog from "#lib/components/SaveDialog.svelte";
   import { runExport } from "#lib/three/VideoExporter.js";
+  import { exportContext } from "#lib/three/exportContext.js";
   import {
     viewerSettings,
     loadGraphicsPreferences,
@@ -178,50 +179,34 @@
     exportAbort = abort;
 
     try {
-      await runExport(
-        {
-          renderer: viewer.renderer,
-          scene: viewer.scene!,
-          camera: viewer.camera,
-          animationDuration: viewer.animationDuration,
-          animationProgress: viewer.animationProgress,
-          // Task 6: the exporter steps USD time codes — the rate is
-          // time_codes_per_second and each frame re-fetches animated geometry
-          // through setStageTime.
-          playbackRate: stageState.stageInfo?.time_codes_per_second ?? 24,
-          onBeforeFrame: (t: number) => renderState.setStageTime(toAbsoluteTime(t, startTimeCode())),
-          signal: abort.signal,
+      await runExport({ ...exportContext(viewer), signal: abort.signal }, detail, {
+        onProgress: (stage, percent, phase) => {
+          if (phase === "render") {
+            exportRenderStage = stage;
+            exportRenderProgress = percent;
+          } else {
+            exportStage = stage;
+            exportProgress = percent;
+          }
+          if (
+            stage.includes("Video") ||
+            stage.includes("Frames") ||
+            stage.includes("Encoding") ||
+            stage.includes("Saving")
+          ) {
+            loadOrchestrator.loadingProgress = { stage, percent };
+          }
         },
-        detail,
-        {
-          onProgress: (stage, percent, phase) => {
-            if (phase === "render") {
-              exportRenderStage = stage;
-              exportRenderProgress = percent;
-            } else {
-              exportStage = stage;
-              exportProgress = percent;
-            }
-            if (
-              stage.includes("Video") ||
-              stage.includes("Frames") ||
-              stage.includes("Encoding") ||
-              stage.includes("Saving")
-            ) {
-              loadOrchestrator.loadingProgress = { stage, percent };
-            }
-          },
-          onComplete: () => {
-            isExporting = false;
-            loadOrchestrator.loadingProgress = null;
-          },
-          onError: (msg) => {
-            loadOrchestrator.openErrorModal(msg);
-            isExporting = false;
-            loadOrchestrator.loadingProgress = null;
-          },
+        onComplete: () => {
+          isExporting = false;
+          loadOrchestrator.loadingProgress = null;
         },
-      );
+        onError: (msg) => {
+          loadOrchestrator.openErrorModal(msg);
+          isExporting = false;
+          loadOrchestrator.loadingProgress = null;
+        },
+      });
     } finally {
       // Success, error and throw all leave through the same restore.
       if (exportAbort === abort) exportAbort = null;

@@ -27,7 +27,6 @@ const CAPTURE_JPEG_QUALITY = 0.85;
 // Prime the next pose window when this many frames remain in the current one:
 // the batch latency then hides behind their capture and encode work.
 const POSE_WINDOW_LEAD_FRAMES = 2;
-
 // The rust encoder takes 16-pixel multiples (openh264 macroblocks) and rejects
 // anything else; 1080 rounds down to 1072. Render, capture and encode all use
 // the same rounded size so every frame matches the session dimensions.
