@@ -146,6 +146,197 @@ describe("convertMaterial", () => {
     expect(consumeShadowUpdate()).toBe(true);
   });
 
+  // Every texture-consuming slot, mapped from its authored input name to the
+  // three.js material field it fills.
+  const SLOT_MATRIX = [
+    ["diffuseColor", "map"],
+    ["normal", "normalMap"],
+    ["roughness", "roughnessMap"],
+    ["metallic", "metalnessMap"],
+    ["opacity", "alphaMap"],
+    ["emissiveColor", "emissiveMap"],
+    ["specularColor", "specularColorMap"],
+    ["clearcoat", "clearcoatMap"],
+    ["clearcoatRoughness", "clearcoatRoughnessMap"],
+    ["occlusion", "aoMap"],
+  ] as const;
+
+  // Loader the test resolves by hand: every load stays pending until told.
+  function deferredLoader() {
+    const pending = new Map<string, (texture: THREE.Texture) => void>();
+    const load: MaterialTextureLoader = (path) =>
+      new Promise<THREE.Texture>((resolve) => {
+        pending.set(path, resolve);
+      });
+    return { load, pending };
+  }
+
+  it("ships fallbacks and info-derived settings while every slot load is pending", () => {
+    const defer = deferredLoader();
+    const material = convertMaterial(
+      {
+        name: "CheckerFloor",
+        surface: surface({
+          diffuse_color: { type: "color3f", data: [0.8, 0.2, 0.2] },
+          roughness: 0.35,
+          metallic: 0.9,
+          clearcoat: 0.7,
+          clearcoat_roughness: 0.25,
+          textures: SLOT_MATRIX.map(([input]) =>
+            textureInput({
+              input,
+              file_path: input === "diffuseColor" ? "/cache/checker.png" : `/cache/${input}.png`,
+            }),
+          ),
+        }),
+        displacement: { scale: 0.2, file_path: "/cache/disp.png", st_primvar: "st" },
+      },
+      "#ff0000",
+      defer.load,
+    );
+
+    // Fired, not awaited: every load is in flight and no slot holds a texture yet.
+    expect(defer.pending.size).toBe(SLOT_MATRIX.length + 1);
+    for (const [, slot] of SLOT_MATRIX) expect(material[slot]).toBeNull();
+    expect(material.displacementMap).toBeNull();
+    // The fallback color and the info-derived settings are on the shipped material.
+    expect(material.color.r).toBeCloseTo(1.0);
+    expect(material.color.g).toBe(0);
+    expect(material.roughness).toBe(0.35);
+    expect(material.metalness).toBe(0.9);
+    expect(material.clearcoat).toBe(0.7);
+    expect(material.clearcoatRoughness).toBe(0.25);
+    expect(material.displacementScale).toBe(0.2);
+  });
+
+  it("attaches each resolved slot, bumps needsUpdate and requests a render", async () => {
+    consumeShadowUpdate();
+    for (const [input, slot] of SLOT_MATRIX) {
+      const defer = deferredLoader();
+      const path = `/cache/${input}.png`;
+      const material = convertMaterial(
+        { name: "Matrix", surface: surface({ textures: [textureInput({ input, file_path: path })] }) },
+        null,
+        defer.load,
+      );
+      const version = material.version;
+      const texture = new THREE.Texture();
+      defer.pending.get(path)!(texture);
+      await flush();
+
+      expect(material[slot]).toBe(texture);
+      expect(material.version).toBeGreaterThan(version);
+      expect(consumeShadowUpdate()).toBe(true);
+    }
+  });
+
+  it("attaches a displacement map non-blocking and requests a render", async () => {
+    const defer = deferredLoader();
+    consumeShadowUpdate();
+    const material = convertMaterial(
+      {
+        name: "Bumpy",
+        surface: null,
+        displacement: { scale: 0.2, file_path: "/cache/disp.png", st_primvar: "st" },
+      },
+      null,
+      defer.load,
+    );
+    expect(material.displacementMap).toBeNull();
+    expect(material.displacementScale).toBe(0.2);
+
+    const version = material.version;
+    const texture = new THREE.Texture();
+    defer.pending.get("/cache/disp.png")!(texture);
+    await flush();
+
+    expect(material.displacementMap).toBe(texture);
+    expect(texture.colorSpace).toBe(THREE.NoColorSpace);
+    expect(material.version).toBeGreaterThan(version);
+    expect(consumeShadowUpdate()).toBe(true);
+  });
+
+  it("keeps the authored displacement scale when the load rejects", async () => {
+    const material = convertMaterial(
+      {
+        name: "Bumpy",
+        surface: null,
+        displacement: { scale: 0.2, file_path: "/cache/missing.png", st_primvar: "st" },
+      },
+      null,
+      loader,
+    );
+    await flush();
+
+    expect(material.displacementMap).toBeNull();
+    expect(material.displacementScale).toBe(0.2);
+  });
+
+  it("drops a late attach into a disposed material", async () => {
+    const defer = deferredLoader();
+    consumeShadowUpdate();
+    const material = convertMaterial(
+      {
+        name: "Gone",
+        surface: surface({
+          textures: [
+            textureInput({ file_path: "/cache/map.png" }),
+            textureInput({ input: "normal", file_path: "/cache/normal.png" }),
+          ],
+        }),
+        displacement: { scale: null, file_path: "/cache/disp.png", st_primvar: "st" },
+      },
+      null,
+      defer.load,
+    );
+    material.userData.disposed = true;
+    const version = material.version;
+    const disposed = [...defer.pending.values()].map((resolve) => {
+      const texture = new THREE.Texture();
+      const dispose = vi.spyOn(texture, "dispose");
+      resolve(texture);
+      return dispose;
+    });
+    await flush();
+
+    expect(disposed).toHaveLength(3);
+    for (const dispose of disposed) expect(dispose).toHaveBeenCalledTimes(1);
+    expect(material.map).toBeNull();
+    expect(material.normalMap).toBeNull();
+    expect(material.displacementMap).toBeNull();
+    expect(material.version).toBe(version);
+    expect(consumeShadowUpdate()).toBe(false);
+  });
+
+  it("drops a late atlas build into a disposed material", async () => {
+    const defer = deferredLoader();
+    consumeShadowUpdate();
+    const material = convertMaterial(
+      {
+        name: "Udim",
+        surface: surface({
+          textures: [
+            textureInput({
+              file_path: "/cache/tex.<UDIM>.png",
+              udim_tiles: [{ tile: 1001, file_path: "/cache/tex.1001.png" }],
+            }),
+          ],
+        }),
+      },
+      null,
+      defer.load,
+    );
+    material.userData.disposed = true;
+    const tile = pixelTile(255, 0, 0);
+    const dispose = vi.spyOn(tile, "dispose");
+    defer.pending.get("/cache/tex.1001.png")!(tile);
+    await flush();
+
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(material.map).toBeNull();
+    expect(consumeShadowUpdate()).toBe(false);
+  });
+
   it("keeps the good slot's texture when a second slot on the same image fails", async () => {
     // Two slots share one file; the first slot's load rejects. Clones are per
     // slot, so the failure must not cost the good slot its texture.

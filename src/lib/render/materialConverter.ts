@@ -266,6 +266,8 @@ function applyDisplacement(
         loaded.colorSpace = THREE.NoColorSpace;
         material.displacementMap = loaded;
         material.needsUpdate = true;
+        // A late displacement map changes the drawn silhouette after the load already rendered.
+        requestShadowUpdate();
       })
       .catch(() => {});
   }
