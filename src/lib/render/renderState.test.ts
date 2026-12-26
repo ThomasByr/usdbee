@@ -2063,7 +2063,8 @@ describe("texture dedup", () => {
         throw new Error(`unexpected command: ${cmd}`);
       }) as any);
 
-      await renderState.loadRenderScene();
+      const group = await renderState.loadRenderScene();
+      releaseTextureAttaches(group!);
       await flushTextures();
 
       expect(waitSpy).toHaveBeenCalledTimes(1);
@@ -2101,6 +2102,7 @@ describe("texture dedup", () => {
     try {
       const group = await renderState.loadRenderScene();
       expect(group).toBeTruthy();
+      releaseTextureAttaches(group!);
       await flushTextures();
       expect(exrCalls()).toHaveLength(2);
       expect(waitSpy).toHaveBeenCalledTimes(1);
@@ -2222,11 +2224,14 @@ describe("texture loading integration", () => {
         maxSize: 4096,
       });
       await flushTextures();
+      // The gate holds the pacer wait until the scene is presented.
+      expect(waitSpy).not.toHaveBeenCalled();
+      releaseTextureAttaches(group!);
+      await flushTextures();
       // 2x2 RGBA16F: 2 * 2 * 4 channels * 2 bytes.
       expect(waitSpy).toHaveBeenCalledWith(32);
       // The attach waits on the pacer frame before resolving the texture promise.
       expect((findMesh(group!).material as THREE.MeshPhysicalMaterial).map).toBeNull();
-      releaseTextureAttaches(group!);
       gate.resolve();
       await flushTextures();
       expect((findMesh(group!).material as THREE.MeshPhysicalMaterial).map).toBeTruthy();
@@ -2405,9 +2410,10 @@ describe("texture attach gate", () => {
     return materials;
   }
 
-  it("holds a charged texture attach until the gate opens, then attaches it", async () => {
+  it("holds a charged texture attach through the gate, then the pacer release", async () => {
     const loadSpy = stubTextureLoader();
-    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const pacer = deferred<void>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockReturnValue(pacer.promise);
     mockedInvoke.mockImplementation(
       texturedIpc([meshNode("/Scene/Ball", "/Scene/Looks/Ball")], texturedMaterial) as any,
     );
@@ -2417,11 +2423,19 @@ describe("texture attach gate", () => {
       const material = findMesh(group!).material as THREE.MeshPhysicalMaterial;
       const version = material.version;
 
-      // The decode and the pacer wait are done; the attach waits for the gate.
+      // The decode is done during the build; the gate holds the pacer wait.
+      expect(waitSpy).not.toHaveBeenCalled();
       expect(material.map).toBeNull();
       expect(consumeShadowUpdate()).toBe(false);
 
       releaseTextureAttaches(group!);
+      await flushTextures();
+      // Gate open, but the pacer still holds the attach until its release.
+      expect(waitSpy).toHaveBeenCalledWith(1);
+      expect(material.map).toBeNull();
+      expect(consumeShadowUpdate()).toBe(false);
+
+      pacer.resolve();
       await flushTextures();
 
       expect(material.map).toBeTruthy();
@@ -2429,6 +2443,59 @@ describe("texture attach gate", () => {
       expect(consumeShadowUpdate()).toBe(true);
     } finally {
       consumeShadowUpdate();
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("attaches two charged textures on successive pacer releases", async () => {
+    const loadSpy = stubTextureLoader();
+    const releases: ReturnType<typeof deferred<void>>[] = [];
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockImplementation(() => {
+      const release = deferred<void>();
+      releases.push(release);
+      return release.promise;
+    });
+    const prims = [meshNode("/Scene/A", "/Scene/Looks/A"), meshNode("/Scene/B", "/Scene/Looks/B")];
+    const perMaterial = (path: string): MaterialInfo => ({
+      name: path,
+      surface: {
+        diffuse_color: null,
+        roughness: null,
+        metallic: null,
+        opacity: null,
+        normal: null,
+        textures: [
+          {
+            input: "diffuseColor",
+            file_path: `/Textures/${path.split("/").pop()}.png`,
+            st_primvar: "st",
+          },
+        ],
+      },
+    });
+    mockedInvoke.mockImplementation(texturedIpc(prims, perMaterial) as any);
+    try {
+      const group = await renderState.loadRenderScene();
+      await flushTextures();
+      const materials = materialMaps(group!);
+      expect(materials).toHaveLength(2);
+
+      releaseTextureAttaches(group!);
+      await flushTextures();
+      expect(releases).toHaveLength(2);
+      expect(materials[0]!.map).toBeNull();
+      expect(materials[1]!.map).toBeNull();
+
+      releases[0]!.resolve();
+      await flushTextures();
+      expect(materials.filter((material) => material.map !== null)).toHaveLength(1);
+
+      releases[1]!.resolve();
+      await flushTextures();
+      expect(materials.every((material) => material.map !== null)).toBe(true);
+    } finally {
       clearRenderCaches();
       loadSpy.mockRestore();
       waitSpy.mockRestore();
@@ -2578,6 +2645,71 @@ describe("texture attach gate", () => {
       expect((findMesh(current!).material as THREE.MeshPhysicalMaterial).map).toBeNull();
     } finally {
       clearRenderCaches();
+      disposeSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("drops a superseded load's pending pacer wait on the disposed material", async () => {
+    const loadSpy = stubTextureLoader();
+    const staleGeometry = deferred<ArrayBuffer>();
+    const release = deferred<void>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockReturnValue(release.promise);
+    const disposeSpy = vi.spyOn(THREE.Texture.prototype, "dispose");
+    let geometryBatches = 0;
+    let materialCalls = 0;
+    const perMaterial = (path: string): MaterialInfo => ({
+      name: path,
+      surface: {
+        diffuse_color: null,
+        roughness: null,
+        metallic: null,
+        opacity: null,
+        normal: null,
+        textures: [
+          {
+            input: "diffuseColor",
+            file_path: `/Textures/${path.split("/").pop()}.png`,
+            st_primvar: "st",
+          },
+        ],
+      },
+    });
+    const prims = [meshNode("/Scene/Ball", "/Scene/Looks/Ball")];
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") return prims;
+      if (cmd === "get_geometry_batch") {
+        geometryBatches += 1;
+        return geometryBatches === 1 ? staleGeometry.promise : packedBatchGeometry(1, args.paths.length);
+      }
+      if (cmd === "get_material_data") {
+        materialCalls += 1;
+        return perMaterial(`/Scene/Looks/${materialCalls === 1 ? "Stale" : "Live"}`);
+      }
+      if (cmd === "get_time_codes") return [];
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+    try {
+      // The stale load stalls in its build; the newer load supersedes it.
+      const staleLoad = renderState.loadRenderScene();
+      await flushTextures();
+      const current = await renderState.loadRenderScene();
+      expect(current).toBeTruthy();
+
+      staleGeometry.resolve(packedBatchGeometry(1, 1));
+      expect(await staleLoad).toBeNull();
+      await flushTextures();
+      // The stale gate settled on supersede, so its attach reached the pacer.
+      expect(waitSpy).toHaveBeenCalled();
+
+      release.resolve();
+      await flushTextures();
+
+      expect(disposeSpy).toHaveBeenCalled();
+      expect((findMesh(current!).material as THREE.MeshPhysicalMaterial).map).toBeNull();
+    } finally {
+      clearRenderCaches();
+      loadSpy.mockRestore();
       disposeSpy.mockRestore();
       waitSpy.mockRestore();
     }

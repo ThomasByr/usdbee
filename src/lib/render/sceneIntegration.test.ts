@@ -2876,6 +2876,7 @@ describe("texture attach gate", () => {
       });
       // Built and decoded, but not attached before the scene is integrated.
       expect(material!.map).toBeNull();
+      expect(waitSpy).not.toHaveBeenCalled();
 
       const kit = integrateKit();
       integrateScene(kit, group!);
@@ -2886,6 +2887,7 @@ describe("texture attach gate", () => {
       // The first drawn frame presents the fallback scene and opens the gate.
       drawFrame();
       await flush();
+      expect(waitSpy).toHaveBeenCalledTimes(1);
       expect(material!.map).toBeTruthy();
     } finally {
       clearRenderCaches();

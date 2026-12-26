@@ -248,13 +248,11 @@ function publishMtlxNotices(ignored: MtlxIgnoredEntry[], failed: string[]): void
 // from the invoke).
 // One texture source load: the shared cache decodes once per file, and the
 // first consumer of a source pays its attach pacing (the pacer charges one
-// upload per unique source).
-async function loadRenderTexture(
-  filePath: string,
-  onError: () => void,
-  charge: boolean,
-): Promise<THREE.Texture> {
-  const texture = await loadCachedTexture(filePath, onError, (onLoad, onImageError) => {
+// upload per unique source). The wait belongs to the caller: the load path
+// paces after the attach gate opens so the frames after the first draw
+// spread the attaches out.
+async function loadRenderTexture(filePath: string, onError: () => void): Promise<THREE.Texture> {
+  return loadCachedTexture(filePath, onError, (onLoad, onImageError) => {
     try {
       if (isExrPath(filePath)) {
         return loadRustExrTexture(
@@ -270,8 +268,6 @@ async function loadRenderTexture(
       return null;
     }
   });
-  if (charge) await textureAttachPacer.wait(textureUploadBytes(texture));
-  return texture;
 }
 
 const fetchers: SceneFetchers = {
@@ -329,7 +325,11 @@ const fetchers: SceneFetchers = {
   // loader on the first reference and clones for every later one. Material
   // EXRs decode in Rust; the rest picks by extension (KTX2 needs the GPU's
   // transcode target). The clone attaches on a paced frame.
-  loadTexture: (filePath: string, onError: () => void) => loadRenderTexture(filePath, onError, true),
+  loadTexture: async (filePath: string, onError: () => void) => {
+    const texture = await loadRenderTexture(filePath, onError);
+    await textureAttachPacer.wait(textureUploadBytes(texture));
+    return texture;
+  },
 };
 
 // Spec §8 pin: the seconds -> time-code conversion lives ONLY in this
@@ -993,10 +993,12 @@ export const renderState = $state({
         const charge = !chargedTextures.has(filePath);
         chargedTextures.add(filePath);
         // The gate holds the attach (slot assignment + needsUpdate + render
-        // request) until the scene is presented; decodes and pacer waits run
-        // first. Clones ride the same path, so both are gated.
-        const load = loadRenderTexture(filePath, onError, charge).then(async (texture) => {
+        // request) until the scene is presented; decodes run first, and the
+        // pacer wait follows the gate so the uploads spread across the frames
+        // after the first draw. Clones ride the same path, so both are gated.
+        const load = loadRenderTexture(filePath, onError).then(async (texture) => {
           await gate.promise;
+          if (charge) await textureAttachPacer.wait(textureUploadBytes(texture));
           return texture;
         });
         // A failed decode is evicted from the texture cache; leave the path
