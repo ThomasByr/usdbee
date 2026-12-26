@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use mp4::{
-    AvcConfig, FourCC, MediaConfig, Mp4Config, Mp4Sample, Mp4Writer, TrackConfig, TrackType,
+    AacConfig, AudioObjectType, AvcConfig, ChannelConfig, FourCC, MediaConfig, Mp4Config,
+    Mp4Sample, Mp4Writer, SampleFreqIndex, TrackConfig, TrackType,
 };
 use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, RateControlMode};
 use openh264::formats::{RgbSliceU8, YUVBuffer};
@@ -22,6 +23,7 @@ const TICKS_PER_FRAME: u32 = 1000;
 const SESSION_HEADER: &str = "x-usdbee-session";
 const PATH_HEADER: &str = "x-usdbee-path";
 const LOOP_HEADER: &str = "x-usdbee-loop";
+const AUDIO_HEADER: &str = "x-usdbee-audio";
 const DEFAULT_QUALITY: f32 = 0.5;
 const MIN_QUALITY: f32 = 0.1;
 const MAX_QUALITY: f32 = 1.0;
@@ -40,6 +42,24 @@ const WELS_LOG_QUIET: std::os::raw::c_int = 0;
 struct EncodeSession {
     encoder: VideoEncoder,
     last_used: Instant,
+    audio: Option<AudioTrack>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct AudioTrackConfig {
+    sample_rate: u32,
+    channels: u32,
+    bitrate: u32,
+}
+
+struct AudioFrame {
+    bytes: Vec<u8>,
+    samples: u32,
+}
+
+struct AudioTrack {
+    config: AudioTrackConfig,
+    frames: Vec<AudioFrame>,
 }
 
 pub struct VideoEncodeState {
@@ -117,6 +137,126 @@ fn loop_playback(request: &Request) -> Result<bool, String> {
     parse_loop_playback(value)
 }
 
+fn parse_audio_config(value: &str) -> Result<AudioTrackConfig, String> {
+    let parts: Vec<&str> = value.split('/').collect();
+    if parts.len() != 3 {
+        return Err(format!(
+            "invalid {AUDIO_HEADER} header {value}: expected sample_rate/channels/bitrate"
+        ));
+    }
+    let sample_rate = parts[0]
+        .parse::<u32>()
+        .map_err(|_| format!("invalid {AUDIO_HEADER} sample rate: {}", parts[0]))?;
+    let channels = parts[1]
+        .parse::<u32>()
+        .map_err(|_| format!("invalid {AUDIO_HEADER} channel count: {}", parts[1]))?;
+    let bitrate = parts[2]
+        .parse::<u32>()
+        .map_err(|_| format!("invalid {AUDIO_HEADER} bitrate: {}", parts[2]))?;
+    let config = audio_track_config(sample_rate, channels, bitrate)
+        .map_err(|msg| format!("invalid {AUDIO_HEADER} header: {msg}"))?;
+    Ok(config)
+}
+
+fn audio_track_config(
+    sample_rate: u32,
+    channels: u32,
+    bitrate: u32,
+) -> Result<AudioTrackConfig, String> {
+    audio_freq_index(sample_rate)?;
+    audio_channel_config(channels)?;
+    if bitrate == 0 {
+        return Err("bitrate must be non-zero".into());
+    }
+    Ok(AudioTrackConfig {
+        sample_rate,
+        channels,
+        bitrate,
+    })
+}
+
+fn audio_freq_index(sample_rate: u32) -> Result<SampleFreqIndex, String> {
+    match sample_rate {
+        48000 => Ok(SampleFreqIndex::Freq48000),
+        other => Err(format!(
+            "unsupported audio sample rate {other}: only 48000 Hz is supported"
+        )),
+    }
+}
+
+fn audio_channel_config(channels: u32) -> Result<ChannelConfig, String> {
+    match channels {
+        1 => Ok(ChannelConfig::Mono),
+        2 => Ok(ChannelConfig::Stereo),
+        other => Err(format!(
+            "unsupported audio channel count {other}: only mono and stereo are supported"
+        )),
+    }
+}
+
+fn audio_config_header(request: &Request) -> Result<Option<AudioTrackConfig>, String> {
+    match request.headers().get(AUDIO_HEADER) {
+        None => Ok(None),
+        Some(raw) => {
+            let value = raw
+                .to_str()
+                .map_err(|_| format!("{AUDIO_HEADER} header is not ASCII"))?;
+            parse_audio_config(value).map(Some)
+        }
+    }
+}
+
+fn read_audio_u32(bytes: &[u8], offset: &mut usize, what: &str) -> Result<u32, String> {
+    let end = offset
+        .checked_add(4)
+        .ok_or_else(|| format!("audio body offset overflows reading {what}"))?;
+    let slice = bytes
+        .get(*offset..end)
+        .ok_or_else(|| format!("audio body is truncated reading {what}"))?;
+    *offset = end;
+    Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+}
+
+fn parse_audio_frames(body: &[u8]) -> Result<Vec<AudioFrame>, String> {
+    let mut offset = 0usize;
+    let frame_count = read_audio_u32(body, &mut offset, "the frame count")?;
+    if frame_count == 0 {
+        return Err("audio body contains no frames".into());
+    }
+    let mut frames = Vec::new();
+    for index in 0..frame_count {
+        let bytes_len = read_audio_u32(body, &mut offset, "a frame header")?;
+        let samples = read_audio_u32(body, &mut offset, "a frame header")?;
+        if bytes_len == 0 {
+            return Err(format!("audio frame {index} has zero bytes"));
+        }
+        if samples == 0 {
+            return Err(format!("audio frame {index} has zero samples"));
+        }
+        let end = offset
+            .checked_add(bytes_len as usize)
+            .ok_or_else(|| format!("audio frame {index} length overflows"))?;
+        let bytes = body
+            .get(offset..end)
+            .ok_or_else(|| {
+                format!(
+                    "audio frame {index} is truncated: needs {bytes_len} bytes, {} remain",
+                    body.len() - offset
+                )
+            })?
+            .to_vec();
+        frames.push(AudioFrame { bytes, samples });
+        offset = end;
+    }
+    if offset != body.len() {
+        return Err(format!(
+            "audio body has {} trailing bytes after {frame_count} frames",
+            body.len() - offset
+        ));
+    }
+    Ok(frames)
+}
+
 #[tauri::command]
 pub fn video_encode_start(
     width: u32,
@@ -140,6 +280,7 @@ pub fn video_encode_start(
         EncodeSession {
             encoder,
             last_used: now,
+            audio: None,
         },
     );
     Ok(id)
@@ -165,6 +306,43 @@ pub fn video_encode_frame(
 }
 
 #[tauri::command]
+pub fn video_encode_audio(
+    request: Request<'_>,
+    state: State<'_, VideoEncodeState>,
+) -> Result<(), String> {
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes,
+        InvokeBody::Json(_) => return Err("video_encode_audio requires a raw body".into()),
+    };
+    let id = session_id(&request)?;
+    let config = audio_config_header(&request)?;
+    let frames = parse_audio_frames(bytes)?;
+    let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+    let session = sessions
+        .get_mut(&id)
+        .ok_or_else(|| format!("no encode session with id {id}"))?;
+    match &mut session.audio {
+        Some(audio) => {
+            if let Some(config) = config {
+                if config != audio.config {
+                    return Err(format!(
+                        "{AUDIO_HEADER} header conflicts with the session audio config"
+                    ));
+                }
+            }
+            audio.frames.extend(frames);
+        }
+        None => {
+            let config = config
+                .ok_or_else(|| format!("missing {AUDIO_HEADER} header on the first audio call"))?;
+            session.audio = Some(AudioTrack { config, frames });
+        }
+    }
+    session.last_used = Instant::now();
+    Ok(())
+}
+
+#[tauri::command]
 pub fn video_encode_finish(
     request: Request<'_>,
     state: State<'_, VideoEncodeState>,
@@ -178,7 +356,8 @@ pub fn video_encode_finish(
         .remove(&id)
         .ok_or_else(|| format!("no encode session with id {id}"))?;
     let path = percent_decode(header_str(&request, PATH_HEADER)?);
-    let bytes = session.encoder.finish(loop_enabled)?;
+    let EncodeSession { encoder, audio, .. } = session;
+    let bytes = encoder.finish_with_audio(loop_enabled, audio)?;
     crate::commands::validate_export(&path, &bytes)?;
     std::fs::write(&path, &bytes).map_err(|e| format!("failed to write {path}: {e}"))?;
     Ok(bytes.len() as u64)
@@ -341,6 +520,14 @@ impl VideoEncoder {
     }
 
     pub fn finish(self, loop_playback: bool) -> Result<Vec<u8>, String> {
+        self.finish_with_audio(loop_playback, None)
+    }
+
+    fn finish_with_audio(
+        self,
+        loop_playback: bool,
+        audio: Option<AudioTrack>,
+    ) -> Result<Vec<u8>, String> {
         if self.samples.is_empty() {
             return Err("cannot finish video with no frames".into());
         }
@@ -386,6 +573,34 @@ impl VideoEncoder {
                 bytes: sample_bytes.bytes.into(),
             };
             writer.write_sample(1, &sample).map_err(mp4_err)?;
+        }
+        if let Some(audio) = audio {
+            let config = TrackConfig {
+                track_type: TrackType::Audio,
+                timescale: audio.config.sample_rate,
+                language: "und".into(),
+                media_conf: MediaConfig::AacConfig(AacConfig {
+                    bitrate: audio.config.bitrate,
+                    profile: AudioObjectType::AacLowComplexity,
+                    freq_index: audio_freq_index(audio.config.sample_rate)?,
+                    chan_conf: audio_channel_config(audio.config.channels)?,
+                }),
+            };
+            writer.add_track(&config).map_err(mp4_err)?;
+            let mut start_time = 0u64;
+            for frame in audio.frames {
+                let sample = Mp4Sample {
+                    start_time,
+                    duration: frame.samples,
+                    rendering_offset: 0,
+                    is_sync: true,
+                    bytes: frame.bytes.into(),
+                };
+                writer.write_sample(2, &sample).map_err(mp4_err)?;
+                start_time = start_time
+                    .checked_add(u64::from(frame.samples))
+                    .ok_or("audio track duration overflows")?;
+            }
         }
         writer.write_end().map_err(mp4_err)?;
         let bytes = writer.into_writer().into_inner();
@@ -715,6 +930,7 @@ mod tests {
             .invoke_handler(tauri::generate_handler![
                 video_encode_start,
                 video_encode_frame,
+                video_encode_audio,
                 video_encode_finish,
                 video_encode_abort
             ])
@@ -1220,6 +1436,306 @@ mod tests {
         assert!(err.contains("999"), "names session id: {err}");
     }
 
+    fn audio_body(frames: &[(u32, &[u8])]) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&(frames.len() as u32).to_be_bytes());
+        for (samples, bytes) in frames {
+            body.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            body.extend_from_slice(&samples.to_be_bytes());
+            body.extend_from_slice(bytes);
+        }
+        body
+    }
+
+    fn call_audio(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        body: tauri::ipc::InvokeBody,
+        session: Option<u32>,
+        audio_header: Option<&str>,
+    ) -> Result<tauri::ipc::InvokeResponseBody, String> {
+        let mut headers = tauri::http::HeaderMap::new();
+        if let Some(id) = session {
+            headers.insert(
+                SESSION_HEADER,
+                id.to_string().parse().expect("header value"),
+            );
+        }
+        if let Some(value) = audio_header {
+            headers.insert(AUDIO_HEADER, value.parse().expect("audio header value"));
+        }
+        tauri::test::get_ipc_response(
+            webview,
+            tauri::webview::InvokeRequest {
+                cmd: "video_encode_audio".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(any(windows, target_os = "android")) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .expect("url"),
+                body,
+                headers,
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map_err(|value| match value {
+            serde_json::Value::String(message) => message,
+            other => other.to_string(),
+        })
+    }
+
+    fn finish_to_bytes(
+        webview: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        id: u32,
+        name: &str,
+    ) -> Vec<u8> {
+        call(
+            webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(id),
+            None,
+            None,
+        )
+        .expect("push fixture frame");
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join(name);
+        call(
+            webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(path.to_string_lossy().as_ref()),
+            Some("0"),
+        )
+        .expect("finish should succeed");
+        std::fs::read(&path).expect("read mp4")
+    }
+
+    fn audio_track_info(bytes: Vec<u8>) -> (u32, u32, usize) {
+        let size = bytes.len() as u64;
+        let reader = mp4::Mp4Reader::read_header(Cursor::new(bytes), size).expect("parse mp4");
+        let audio = reader
+            .tracks()
+            .values()
+            .find(|track| track.track_type().expect("track type") == mp4::TrackType::Audio)
+            .expect("audio track");
+        (audio.track_id(), audio.timescale(), reader.tracks().len())
+    }
+
+    #[test]
+    fn audio_session_muxes_aac_track() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let id = start_session(&webview, 16, 16, 30, None);
+        let body = audio_body(&[
+            (1024, b"frame-0".as_slice()),
+            (1024, b"frame-1".as_slice()),
+            (512, b"frame-2".as_slice()),
+        ]);
+        call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(body),
+            Some(id),
+            Some("48000/2/192000"),
+        )
+        .expect("push audio frames");
+        let bytes = finish_to_bytes(&webview, id, "audio.mp4");
+
+        let size = bytes.len() as u64;
+        let mut reader = mp4::Mp4Reader::read_header(Cursor::new(bytes), size).expect("parse mp4");
+        assert_eq!(reader.tracks().len(), 2);
+        let audio = reader
+            .tracks()
+            .values()
+            .find(|track| track.track_type().expect("track type") == mp4::TrackType::Audio)
+            .expect("audio track");
+        let audio_id = audio.track_id();
+        assert_eq!(audio.timescale(), 48000);
+        assert_eq!(reader.sample_count(audio_id).expect("sample count"), 3);
+
+        let expected = [
+            (1024u32, b"frame-0".as_slice(), 0u64),
+            (1024, b"frame-1".as_slice(), 1024),
+            (512, b"frame-2".as_slice(), 2048),
+        ];
+        for (index, (samples, expected_bytes, start_time)) in expected.into_iter().enumerate() {
+            let sample = reader
+                .read_sample(audio_id, index as u32 + 1)
+                .expect("read audio sample")
+                .expect("audio sample exists");
+            assert!(sample.is_sync);
+            assert_eq!(sample.start_time, start_time);
+            assert_eq!(sample.duration, samples);
+            assert_eq!(sample.bytes.as_ref(), expected_bytes);
+            assert_eq!(sample.rendering_offset, 0);
+        }
+        let last = reader
+            .read_sample(audio_id, 3)
+            .expect("read last sample")
+            .expect("last sample");
+        assert_eq!(last.start_time + u64::from(last.duration), 2560);
+    }
+
+    #[test]
+    fn audio_command_requires_valid_config_header() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let id = start_session(&webview, 16, 16, 30, None);
+        let body = || audio_body(&[(1024, b"frame-0".as_slice())]);
+
+        let err = call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(body()),
+            Some(id),
+            None,
+        )
+        .expect_err("missing audio header must fail");
+        assert!(err.contains(AUDIO_HEADER), "names header: {err}");
+
+        for bad in [
+            "48000/2",
+            "44100/2/192000",
+            "48000/3/192000",
+            "48000/2/0",
+            "48000/2/abc",
+        ] {
+            let err = call_audio(
+                &webview,
+                tauri::ipc::InvokeBody::Raw(body()),
+                Some(id),
+                Some(bad),
+            )
+            .expect_err("invalid audio header must fail");
+            assert!(err.contains(AUDIO_HEADER), "names header for {bad}: {err}");
+        }
+
+        let err = call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some("48000/2/192000"),
+        )
+        .expect_err("non-raw audio body must fail");
+        assert!(err.contains("raw"), "readable error: {err}");
+
+        let err = call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(vec![0, 0, 0, 1, 0, 0]),
+            Some(id),
+            Some("48000/2/192000"),
+        )
+        .expect_err("truncated audio body must fail");
+        assert!(err.contains("truncated"), "readable error: {err}");
+
+        let mut trailing = body();
+        trailing.push(0);
+        let err = call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(trailing),
+            Some(id),
+            Some("48000/2/192000"),
+        )
+        .expect_err("trailing bytes must fail");
+        assert!(err.contains("trailing"), "readable error: {err}");
+
+        let bytes = finish_to_bytes(&webview, id, "video-only.mp4");
+        let size = bytes.len() as u64;
+        let reader = mp4::Mp4Reader::read_header(Cursor::new(bytes), size).expect("parse mp4");
+        assert_eq!(
+            reader.tracks().len(),
+            1,
+            "failed audio calls must not add a track"
+        );
+    }
+
+    #[test]
+    fn audio_command_rejects_conflicting_config() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let id = start_session(&webview, 16, 16, 30, None);
+        call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(audio_body(&[(1024, b"frame-0".as_slice())])),
+            Some(id),
+            Some("48000/2/192000"),
+        )
+        .expect("first audio call");
+        call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(audio_body(&[(1024, b"frame-1".as_slice())])),
+            Some(id),
+            None,
+        )
+        .expect("later call without config header");
+        call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(audio_body(&[(512, b"frame-2".as_slice())])),
+            Some(id),
+            Some("48000/2/192000"),
+        )
+        .expect("same config header");
+        let err = call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(audio_body(&[(512, b"frame-3".as_slice())])),
+            Some(id),
+            Some("48000/2/128000"),
+        )
+        .expect_err("conflicting config must fail");
+        assert!(err.contains(AUDIO_HEADER), "names header: {err}");
+
+        let bytes = finish_to_bytes(&webview, id, "conflict.mp4");
+        let (audio_id, _, track_count) = audio_track_info(bytes.clone());
+        assert_eq!(track_count, 2);
+        let size = bytes.len() as u64;
+        let reader = mp4::Mp4Reader::read_header(Cursor::new(bytes), size).expect("parse mp4");
+        assert_eq!(reader.sample_count(audio_id).expect("sample count"), 3);
+    }
+
+    #[test]
+    fn audio_command_rejects_unknown_session() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let err = call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(audio_body(&[(1024, b"frame-0".as_slice())])),
+            Some(999),
+            Some("48000/2/192000"),
+        )
+        .expect_err("unknown session must fail");
+        assert!(err.contains("no encode session"), "readable error: {err}");
+        assert!(err.contains("999"), "names session id: {err}");
+
+        let id = start_session(&webview, 16, 16, 30, None);
+        call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(audio_body(&[(1024, b"frame-0".as_slice())])),
+            Some(id),
+            Some("48000/2/192000"),
+        )
+        .expect("push audio");
+        call(
+            &webview,
+            "video_encode_abort",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            None,
+            None,
+        )
+        .expect("abort should succeed");
+        let err = call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Raw(audio_body(&[(1024, b"frame-0".as_slice())])),
+            Some(id),
+            Some("48000/2/192000"),
+        )
+        .expect_err("audio after abort must fail");
+        assert!(err.contains("no encode session"), "readable error: {err}");
+    }
+
     #[test]
     fn prune_idle_sessions_drops_stale_entries() {
         let now = Instant::now();
@@ -1229,6 +1745,7 @@ mod tests {
             EncodeSession {
                 encoder: VideoEncoder::new(&params(16, 16, 30)).expect("create encoder"),
                 last_used: now - SESSION_IDLE_TIMEOUT - Duration::from_secs(1),
+                audio: None,
             },
         );
         sessions.insert(
@@ -1236,6 +1753,7 @@ mod tests {
             EncodeSession {
                 encoder: VideoEncoder::new(&params(16, 16, 30)).expect("create encoder"),
                 last_used: now - Duration::from_secs(60),
+                audio: None,
             },
         );
         prune_idle_sessions(&mut sessions, now);

@@ -335,6 +335,7 @@ pub fn run() {
             gpu_prefs::set_gpu_pref,
             video_encode::video_encode_start,
             video_encode::video_encode_frame,
+            video_encode::video_encode_audio,
             video_encode::video_encode_finish,
             video_encode::video_encode_abort
         ])
