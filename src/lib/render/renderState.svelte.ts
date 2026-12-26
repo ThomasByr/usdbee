@@ -980,6 +980,7 @@ export const renderState = $state({
     const chargedTextures = new Set<string>();
     const loadFetchers: SceneFetchers = {
       ...fetchers,
+      whenPresented: () => gate.promise,
       resolveMtlx: async (infos: MaterialInfo[]) => {
         const resolution = await resolveMtlx(infos);
         if (generation === loadGeneration) {

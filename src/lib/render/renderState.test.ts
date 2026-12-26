@@ -2461,6 +2461,64 @@ describe("texture attach gate", () => {
     }
   });
 
+  it("holds a cached atlas attach until the gate opens on a kept-cache rebuild", async () => {
+    const loadSpy = vi
+      .spyOn(THREE.TextureLoader.prototype, "load")
+      .mockImplementation((_url, onLoad?: (texture: THREE.Texture<HTMLImageElement>) => void) => {
+        const texture = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
+        onLoad?.(texture as unknown as THREE.Texture<HTMLImageElement>);
+        return texture as unknown as THREE.Texture<HTMLImageElement>;
+      });
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const udim = (name: string): MaterialInfo => ({
+      name,
+      surface: {
+        diffuse_color: null,
+        roughness: null,
+        metallic: null,
+        opacity: null,
+        normal: null,
+        textures: [
+          {
+            input: "diffuseColor",
+            file_path: "/Textures/tex.<UDIM>.png",
+            st_primvar: "st",
+            udim_tiles: [{ tile: 1001, file_path: "/Textures/tex.1001.png" }],
+          },
+        ],
+      },
+    });
+    mockedInvoke.mockImplementation(texturedIpc([meshNode("/Scene/Ball", "/Scene/Looks/Ball")], udim) as any);
+    try {
+      // First load builds and caches the atlas after its gate opens.
+      const first = await renderState.loadRenderScene();
+      releaseTextureAttaches(first!);
+      await flushTextures();
+      const firstMaterial = findMesh(first!).material as THREE.MeshPhysicalMaterial;
+      expect(firstMaterial.userData.udimAtlas).toBeInstanceOf(THREE.DataArrayTexture);
+      consumeShadowUpdate();
+
+      // A same-stage rebuild reuses the cached atlas: that attach holds too.
+      const second = await renderState.loadRenderScene();
+      await flushTextures();
+      const material = findMesh(second!).material as THREE.MeshPhysicalMaterial;
+      expect(material.map).toBeNull();
+      expect(material.userData.udimAtlas).toBeUndefined();
+      expect(consumeShadowUpdate()).toBe(false);
+
+      releaseTextureAttaches(second!);
+      await flushTextures();
+      expect(material.map).toBeTruthy();
+      expect(material.userData.udimAtlas).toBeInstanceOf(THREE.DataArrayTexture);
+      expect(consumeShadowUpdate()).toBe(true);
+    } finally {
+      consumeShadowUpdate();
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
+
   it("resolves the build while the attach gate is closed", async () => {
     const loadSpy = stubTextureLoader();
     const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);

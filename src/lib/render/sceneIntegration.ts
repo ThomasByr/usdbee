@@ -24,7 +24,7 @@ import { clearRenderCaches } from "#lib/render/renderState.svelte.js";
 import { isExrPath, pickTextureLoader } from "#lib/render/textureLoaders.js";
 import { upAxisRotation } from "#lib/stage/upAxis.js";
 import * as frameDiag from "#lib/perf/frameDiag.js";
-import { requestShadowUpdate, SHADOW_BASE_BIAS } from "#lib/three/shadowMapUpdate.js";
+import { onNextDraw, requestShadowUpdate, SHADOW_BASE_BIAS } from "#lib/three/shadowMapUpdate.js";
 import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
 import { applyMaterialSettings, type MaterialSettings } from "#lib/render/materialSettings.js";
 import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
@@ -278,9 +278,9 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
   viewer.scene!.add(group);
   setupAudio(viewer, group);
   // The load's texture attaches hold until the scene is presented: open them
-  // on the frame after integration so the fallback materials are the first
-  // drawn frame (microtask attaches would land before the next rAF draw).
-  requestNextFrame(() => releaseTextureAttaches(group));
+  // after the next drawn frame so the fallback materials are the first frame
+  // on screen. A tick throttled before the draw presents nothing.
+  onNextDraw(() => releaseTextureAttaches(group));
 
   // F4/F5: one light and camera fetch per load, whatever the lighting
   // source: "auto" needs the list to decide, so fetching per mode would only
@@ -307,12 +307,6 @@ async function refreshStageLightsAndCameras(viewer: RendererKit): Promise<void> 
     () => {},
   );
   await Promise.all([lights, cameras]);
-}
-
-// The next animation frame, or a macrotask where rAF is unavailable (tests).
-function requestNextFrame(callback: () => void): void {
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(callback);
-  else setTimeout(callback, 0);
 }
 
 let progressLoadToken = 0;

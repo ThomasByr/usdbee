@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   consumeShadowUpdate,
   initOnDemandShadows,
+  onNextDraw,
   renderWithShadowUpdate,
   requestShadowUpdate,
 } from "./shadowMapUpdate";
@@ -71,11 +72,23 @@ describe("renderWithShadowUpdate", () => {
   });
 
   it("draws without redrawing the map when nothing moved", () => {
-    const { drawn, renderer, scene, camera } = fakeRender();
+    const { draw, drawn, renderer, scene, camera } = fakeRender();
 
     renderWithShadowUpdate(renderer, scene, camera);
 
     expect(drawn).toEqual([false]);
+  });
+
+  it("runs a next-draw hook after the draw, once", () => {
+    const { draw, renderer, scene, camera } = fakeRender();
+    const events: string[] = [];
+    draw.mockImplementation(() => events.push("draw"));
+    onNextDraw(() => events.push("hook"));
+
+    renderWithShadowUpdate(renderer, scene, camera);
+    renderWithShadowUpdate(renderer, scene, camera);
+
+    expect(events).toEqual(["draw", "hook", "draw"]);
   });
 });
 

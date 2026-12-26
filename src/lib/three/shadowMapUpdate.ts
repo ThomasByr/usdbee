@@ -11,6 +11,7 @@ export interface ShadowMapState {
 }
 
 let pending = false;
+const nextDrawCallbacks: (() => void)[] = [];
 
 // Base depth bias before the user's scale; both the rig and scene lights use it.
 export const SHADOW_BASE_BIAS = -0.0001;
@@ -32,6 +33,12 @@ export function consumeShadowUpdate(): boolean {
   return requested;
 }
 
+// Runs `callback` after the next draw is issued: a frame that ticks but draws
+// nothing (maxFps throttle) does not present the scene.
+export function onNextDraw(callback: () => void): void {
+  nextDrawCallbacks.push(callback);
+}
+
 // Every draw site goes through here: it is the one place that hands a
 // pending request to three.js, which clears needsUpdate once it has drawn
 // the map.
@@ -43,4 +50,5 @@ export function renderWithShadowUpdate(
 ) {
   if (shadowUpdate) renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
+  for (const callback of nextDrawCallbacks.splice(0)) callback();
 }

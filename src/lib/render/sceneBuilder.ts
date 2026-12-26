@@ -58,6 +58,9 @@ export interface SceneFetchers {
   // `times` is a desync and throws at the split.
   getAnimatedPoseBatch?: (times: number[]) => Promise<ArrayBuffer>;
   loadTexture: MaterialTextureLoader;
+  // Resolves once the scene may present its attached textures; the cached-UDIM
+  // atlas attach awaits it like every other attach path. Absent: already presented.
+  whenPresented?: () => Promise<void>;
 }
 
 export interface AnimatedPose {
@@ -351,6 +354,7 @@ function materialFromInfo(
     fallbackColorFor(info, dependencies),
     fetchers.loadTexture,
     applyMaterialSettings,
+    fetchers.whenPresented,
   );
 }
 

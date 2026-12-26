@@ -40,7 +40,7 @@ import * as frameDiag from "../perf/frameDiag";
 import { loadOrchestrator } from "../state/loadOrchestrator.svelte";
 import { stageState } from "../stage/stageState.svelte";
 import { viewerSettings } from "../state/viewerSettings.svelte";
-import { consumeShadowUpdate } from "../three/shadowMapUpdate";
+import { consumeShadowUpdate, renderWithShadowUpdate } from "../three/shadowMapUpdate";
 import { textureAttachPacer } from "./textureUploadPacer";
 import type { RendererKit } from "../three/RendererKit.svelte";
 import { encodePoseBatch, encodePoseFrame, emptyPoseBatch } from "./poseFrameFixture";
@@ -2810,7 +2810,16 @@ function triangleBatch(): ArrayBuffer {
 }
 
 describe("texture attach gate", () => {
-  it("opens the attach gate on the frame after the scene is integrated", async () => {
+  it("opens the attach gate on the first drawn frame, not on a tick that draws nothing", async () => {
+    const drawFrame = () =>
+      renderWithShadowUpdate(
+        {
+          render: () => {},
+          shadowMap: { autoUpdate: false, needsUpdate: false },
+        } as unknown as THREE.WebGLRenderer,
+        new THREE.Scene(),
+        new THREE.PerspectiveCamera(),
+      );
     const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
     const loadSpy = vi
       .spyOn(THREE.TextureLoader.prototype, "load")
@@ -2870,10 +2879,12 @@ describe("texture attach gate", () => {
 
       const kit = integrateKit();
       integrateScene(kit, group!);
-      await Promise.resolve();
+      // A tick that draws nothing (maxFps throttle) presents nothing: no open.
+      await flush();
       expect(material!.map).toBeNull();
 
-      // The frame that presents the fallback scene opens the gate.
+      // The first drawn frame presents the fallback scene and opens the gate.
+      drawFrame();
       await flush();
       expect(material!.map).toBeTruthy();
     } finally {

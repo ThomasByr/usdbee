@@ -58,13 +58,14 @@ export function convertMaterial(
   fallbackColor: string | null,
   loadTexture: MaterialTextureLoader,
   onAttach?: (material: THREE.MeshPhysicalMaterial) => void,
+  whenPresented?: () => Promise<void>,
 ): THREE.MeshPhysicalMaterial {
   const material = new THREE.MeshPhysicalMaterial();
   material.name = info.name;
 
   const surface = info.surface;
   if (surface) {
-    applyTextures(material, info, surface, loadTexture, fallbackColor, onAttach);
+    applyTextures(material, info, surface, loadTexture, fallbackColor, onAttach, whenPresented);
     applySurfaceConstants(material, surface);
   } else if (info.has_volume) {
     // Volume-only material (no surface to draw): translucent gray placeholder.
@@ -92,12 +93,13 @@ function applyTextures(
   loadTexture: MaterialTextureLoader,
   fallbackColor: string | null,
   onAttach?: (material: THREE.MeshPhysicalMaterial) => void,
+  whenPresented?: () => Promise<void>,
 ): void {
   for (const texture of surface.textures) {
     const slot = TEXTURE_SLOTS[texture.input];
     if (!slot) continue;
     if (slot === "map" && texture.udim_tiles?.length) {
-      attachAtlas(material, info, surface, texture, loadTexture, fallbackColor, onAttach);
+      attachAtlas(material, info, surface, texture, loadTexture, fallbackColor, onAttach, whenPresented);
       continue;
     }
     // A failed load needs no undo: the slot still holds the authored constant
@@ -410,12 +412,24 @@ function attachAtlas(
   loadTexture: MaterialTextureLoader,
   fallbackColor: string | null,
   onAttach?: (material: THREE.MeshPhysicalMaterial) => void,
+  whenPresented?: () => Promise<void>,
 ): void {
   const tiles = [...(input.udim_tiles ?? [])].sort((a, b) => a.tile - b.tile);
   const key = atlasKey(input, tiles);
   const cached = atlases.get(key);
   if (cached) {
-    applyAtlas(material, info, surface, input, cached, fallbackColor, onAttach);
+    // A cached atlas is an attach too: hold it until the scene is presented,
+    // like the tile-load path below.
+    if (!whenPresented) {
+      applyAtlas(material, info, surface, input, cached, fallbackColor, onAttach);
+      return;
+    }
+    whenPresented()
+      .then(() => {
+        if (material.userData.disposed) return;
+        applyAtlas(material, info, surface, input, cached, fallbackColor, onAttach);
+      })
+      .catch(() => {});
     return;
   }
   Promise.allSettled(tiles.map((tile) => loadTexture(tile.file_path, () => {})))
