@@ -2,6 +2,10 @@ import * as THREE from "three";
 import { save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
+import { encodeAudioBody, mixdownExportAudio } from "#lib/audio/exportMixdown.js";
+import { renderState } from "#lib/render/renderState.svelte.js";
+import { stageState } from "#lib/stage/stageState.svelte.js";
+import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
 
 class ExportCancelled extends Error {}
 
@@ -12,6 +16,7 @@ function throwIfAborted(signal?: AbortSignal): void {
 const ENCODE_FPS = 30;
 const ENCODE_DIMENSION_STEP = 16;
 const MIN_ENCODE_DIMENSION = 16;
+const AUDIO_BATCH_FRAMES = 64;
 
 // The rust encoder takes 16-pixel multiples (openh264 macroblocks) and rejects
 // anything else; 1080 rounds down to 1072. Render, capture and encode all use
@@ -59,6 +64,7 @@ export interface ExportConfig {
   timestamp?: number;
   mp4Crop?: { start: number; end: number };
   loop?: boolean;
+  exportSound?: boolean;
 }
 
 export type ExportPhase = "render" | "export";
@@ -188,6 +194,41 @@ export async function runExport(
             fps,
             quality: config.quality ?? 0.5,
           });
+
+          if (config.exportSound) {
+            try {
+              const info = stageState.stageInfo;
+              const stageStart = info?.start_time_code ?? 0;
+              const clock = {
+                rangeStart: stageStart + startTime,
+                rangeEnd: stageStart + endTime,
+                tcps: info?.time_codes_per_second ?? playbackRate ?? 24,
+                stageStart,
+                stageEnd: info?.end_time_code ?? stageStart + endTime,
+              };
+              const track = await mixdownExportAudio(renderState.audioSources, clock);
+              if (track && track.frames.length > 0) {
+                let configSent = false;
+                for (let i = 0; i < track.frames.length; i += AUDIO_BATCH_FRAMES) {
+                  const body = encodeAudioBody(track.frames.slice(i, i + AUDIO_BATCH_FRAMES));
+                  const headers: Record<string, string> = {
+                    "x-usdbee-session": String(sessionId),
+                  };
+                  if (!configSent) {
+                    headers["x-usdbee-audio"] = `${track.sampleRate}/${track.channels}/${track.bitrate}`;
+                  }
+                  await invoke("video_encode_audio", body, { headers });
+                  configSent = true;
+                }
+              }
+            } catch (e) {
+              console.warn("usdbee: export audio upload failed:", e);
+              notificationStore.push({
+                kind: "warning",
+                text: "Export sound skipped: the audio track could not be added.",
+              });
+            }
+          }
           onProgress("Rendering Frames...", 0, "render");
 
           const scratch = document.createElement("canvas");

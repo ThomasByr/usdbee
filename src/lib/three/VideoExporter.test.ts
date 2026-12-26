@@ -15,6 +15,18 @@ const tauri = vi.hoisted(() => ({
   onInvoke: null as ((cmd: string) => void) | null,
 }));
 
+const audioExport = vi.hoisted(() => ({
+  mixdown: vi.fn(),
+  renderState: { audioSources: [] as unknown[], hasAudio: false },
+  stageState: {
+    stageInfo: null as {
+      start_time_code: number;
+      end_time_code: number;
+      time_codes_per_second: number;
+    } | null,
+  },
+}));
+
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   save: vi.fn(async () => tauri.savePath),
 }));
@@ -27,10 +39,18 @@ vi.mock("@tauri-apps/api/core", () => ({
     if (cmd === "video_encode_finish") return 1;
     return undefined;
   }),
+  convertFileSrc: (path: string) => `asset://${path}`,
 }));
+vi.mock("#lib/audio/exportMixdown.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("#lib/audio/exportMixdown.js")>();
+  return { ...actual, mixdownExportAudio: audioExport.mixdown };
+});
+vi.mock("#lib/render/renderState.svelte.js", () => ({ renderState: audioExport.renderState }));
+vi.mock("#lib/stage/stageState.svelte.js", () => ({ stageState: audioExport.stageState }));
 
 import { save } from "@tauri-apps/plugin-dialog";
 import { runExport, type ExportContext, type ExportPhase } from "./VideoExporter";
+import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
 
 // happy-dom has no 2D context and no asynchronous JPEG encode: stand in for the
 // copy (which is the canvas read) and hand back a tiny blob.
@@ -107,6 +127,11 @@ beforeEach(() => {
   captureLog = [];
   stillBlobReads.length = 0;
   vi.mocked(save).mockClear();
+  audioExport.mixdown.mockReset();
+  audioExport.renderState.audioSources = [];
+  audioExport.renderState.hasAudio = false;
+  audioExport.stageState.stageInfo = null;
+  notificationStore.clearAll();
 });
 
 describe("runExport canvas reads", () => {
@@ -525,5 +550,202 @@ describe("rust mp4 encoder", () => {
     ]);
     expect(errors).toEqual([]);
     expect(completed).not.toHaveBeenCalled();
+  });
+});
+
+describe("export sound", () => {
+  type MockAudioFrame = { bytes: Uint8Array; samples: number };
+
+  function makeAudioTrack(count: number) {
+    const frames: MockAudioFrame[] = Array.from({ length: count }, (_, i) => ({
+      bytes: new Uint8Array([i % 256, (i + 7) % 256, 9]),
+      samples: 1024,
+    }));
+    return { frames, sampleRate: 48000 as const, channels: 2 as const, bitrate: 192000 as const };
+  }
+
+  function decodeAudioBodies(bodies: Uint8Array[]): Array<{ bytes: number[]; samples: number }> {
+    const frames: Array<{ bytes: number[]; samples: number }> = [];
+    for (const body of bodies) {
+      const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+      const count = view.getUint32(0, false);
+      expect(count).toBeGreaterThan(0);
+      let offset = 4;
+      for (let i = 0; i < count; i += 1) {
+        const length = view.getUint32(offset, false);
+        const samples = view.getUint32(offset + 4, false);
+        frames.push({ bytes: Array.from(body.subarray(offset + 8, offset + 8 + length)), samples });
+        offset += 8 + length;
+      }
+      expect(offset).toBe(body.byteLength);
+    }
+    return frames;
+  }
+
+  const stageInfo = { start_time_code: 10, end_time_code: 110, time_codes_per_second: 24 };
+
+  function enableAudio() {
+    audioExport.renderState.audioSources = [{ file_path: "/tmp/a.mp3" }];
+    audioExport.stageState.stageInfo = stageInfo;
+  }
+
+  it("uploads the mixed track in batches before the first frame", async () => {
+    const track = makeAudioTrack(130);
+    audioExport.mixdown.mockResolvedValue(track);
+    enableAudio();
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      makeContext([]),
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0.1, end: 0.2 },
+        exportSound: true,
+      },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(audioExport.mixdown).toHaveBeenCalledTimes(1);
+    expect(audioExport.mixdown).toHaveBeenCalledWith(audioExport.renderState.audioSources, {
+      rangeStart: 10.1,
+      rangeEnd: 10.2,
+      tcps: 24,
+      stageStart: 10,
+      stageEnd: 110,
+    });
+
+    const cmds = tauri.calls.map((call) => call.cmd);
+    const audioIndices = cmds
+      .map((cmd, index) => (cmd === "video_encode_audio" ? index : -1))
+      .filter((index) => index >= 0);
+    const firstFrameIndex = cmds.indexOf("video_encode_frame");
+    expect(audioIndices).toHaveLength(3);
+    expect(audioIndices[0]).toBeGreaterThan(cmds.indexOf("video_encode_start"));
+    expect(Math.max(...audioIndices)).toBeLessThan(firstFrameIndex);
+
+    const audioCalls = audioIndices.map((index) => tauri.calls[index]);
+    const bodies = audioCalls.map((call) => call.args as Uint8Array);
+    expect(
+      bodies.map((body) => new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, false)),
+    ).toEqual([64, 64, 2]);
+    expect(audioCalls[0].options).toEqual({
+      headers: { "x-usdbee-session": "1", "x-usdbee-audio": "48000/2/192000" },
+    });
+    expect(audioCalls[1].options).toEqual({ headers: { "x-usdbee-session": "1" } });
+    expect(audioCalls[2].options).toEqual({ headers: { "x-usdbee-session": "1" } });
+    expect(decodeAudioBodies(bodies)).toEqual(
+      track.frames.map((frame) => ({ bytes: Array.from(frame.bytes), samples: frame.samples })),
+    );
+  });
+
+  it("keeps the export video-only when mixdown returns null", async () => {
+    audioExport.mixdown.mockResolvedValue(null);
+    enableAudio();
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      makeContext([]),
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: 0.05 },
+        exportSound: true,
+      },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(audioExport.mixdown).toHaveBeenCalledTimes(1);
+    expect(tauri.calls.map((call) => call.cmd)).toEqual([
+      "video_encode_start",
+      "video_encode_frame",
+      "video_encode_frame",
+      "video_encode_finish",
+    ]);
+  });
+
+  it("does not mix audio when export sound is off", async () => {
+    enableAudio();
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      makeContext([]),
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: 0.05 },
+        exportSound: false,
+      },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(audioExport.mixdown).not.toHaveBeenCalled();
+    expect(tauri.calls.map((call) => call.cmd)).toEqual([
+      "video_encode_start",
+      "video_encode_frame",
+      "video_encode_frame",
+      "video_encode_finish",
+    ]);
+  });
+
+  it("does not send an empty audio batch", async () => {
+    audioExport.mixdown.mockResolvedValue(makeAudioTrack(0));
+    enableAudio();
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      makeContext([]),
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: 0.05 },
+        exportSound: true,
+      },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(tauri.calls.map((call) => call.cmd)).not.toContain("video_encode_audio");
+  });
+
+  it("keeps exporting video when the audio upload fails", async () => {
+    tauri.failOn = "video_encode_audio";
+    audioExport.mixdown.mockResolvedValue(makeAudioTrack(2));
+    enableAudio();
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      makeContext([]),
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: 0.05 },
+        exportSound: true,
+      },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(tauri.calls.map((call) => call.cmd)).toEqual([
+      "video_encode_start",
+      "video_encode_audio",
+      "video_encode_frame",
+      "video_encode_frame",
+      "video_encode_finish",
+    ]);
+    expect(notificationStore.history.some((notice) => notice.kind === "warning")).toBe(true);
   });
 });

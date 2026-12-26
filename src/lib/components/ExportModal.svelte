@@ -4,6 +4,7 @@
   import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
   import Modal from "#lib/components/Modal.svelte";
   import Dropdown from "#lib/components/Dropdown.svelte";
+  import { renderState } from "#lib/render/renderState.svelte.js";
 
   let {
     renderer = null,
@@ -45,6 +46,7 @@
   let quality = $state(0.9);
   let mp4Quality = $state(0.5);
   let loop = $state(false);
+  let exportSound = $state(true);
   let resolution = $state("1920x1080");
   let bgTransparent = $state(true);
   let previewUrl = $state<string | null>(null);
@@ -169,6 +171,7 @@
       timestamp: (format === "jpg" || format === "png") && hasAnimation ? exportTime : undefined,
       mp4Crop: format === "mp4" && crop ? { start: exportStartTime, end: exportEndTime } : undefined,
       loop: format === "mp4" ? loop : undefined,
+      exportSound: format === "mp4" && renderState.hasAudio ? exportSound : undefined,
     };
     onExport(data);
   }
@@ -180,6 +183,7 @@
     timestamp: number | undefined;
     mp4Crop: { start: number; end: number } | undefined;
     loop: boolean | undefined;
+    exportSound: boolean | undefined;
   };
 </script>
 
@@ -294,6 +298,12 @@
               <input type="checkbox" bind:checked={loop} />
               Auto-Replay Playback Metadata
             </label>
+            {#if renderState.hasAudio}
+              <label class="checkbox-label">
+                <input type="checkbox" bind:checked={exportSound} />
+                Export sound
+              </label>
+            {/if}
             {#if hasAnimation}
               <label class="checkbox-label">
                 <input type="checkbox" bind:checked={crop} />

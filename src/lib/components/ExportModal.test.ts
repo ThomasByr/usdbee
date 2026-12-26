@@ -5,6 +5,7 @@ import * as THREE from "three";
 import ExportModal from "./ExportModal.svelte";
 import ExportModalStackHarness from "./__tests__/export-modal-stack-harness.svelte";
 import exportModalSource from "./ExportModal.svelte?raw";
+import { renderState } from "#lib/render/renderState.svelte.js";
 
 let instance: ReturnType<typeof mount> | null = null;
 
@@ -256,5 +257,91 @@ describe("ExportModal shared keyboard ownership", () => {
     expect(badgeRule).toContain("background: var(--accent);");
     expect(badgeRule).toContain("color: var(--accent-contrast);");
     expect(badgeRule).not.toContain("shortcut:");
+  });
+});
+
+describe("export sound checkbox", () => {
+  function fakeRenderer() {
+    return {
+      domElement: { toDataURL: () => "data:image/png;base64,AA==" },
+      shadowMap: { autoUpdate: false, needsUpdate: false },
+      render: () => {},
+      getSize: (target: { set: (x: number, y: number) => void }) => target.set(100, 100),
+      setSize: () => {},
+      getClearAlpha: () => 1,
+      getClearColor: (target: unknown) => target,
+      setClearAlpha: () => {},
+      setClearColor: () => {},
+    } as never;
+  }
+
+  async function mountMp4(onExport: (request: Record<string, unknown>) => void = () => {}) {
+    instance = mount(ExportModal, {
+      target: document.body,
+      props: {
+        ...exportProps(() => {}),
+        renderer: fakeRenderer(),
+        scene: new THREE.Scene(),
+        camera: new THREE.PerspectiveCamera(),
+        hasAnimation: true,
+        onExport,
+      },
+    });
+    await tick();
+    const mp4 = Array.from(document.querySelectorAll<HTMLButtonElement>(".format-btn")).find(
+      (button) => button.textContent?.trim() === "mp4",
+    );
+    expect(mp4).not.toBeUndefined();
+    mp4!.click();
+    await tick();
+  }
+
+  function exportSoundLabel(): HTMLLabelElement | undefined {
+    return Array.from(document.querySelectorAll<HTMLLabelElement>("label")).find((label) =>
+      label.textContent?.includes("Export sound"),
+    );
+  }
+
+  beforeEach(() => {
+    renderState.hasAudio = false;
+  });
+
+  afterEach(() => {
+    renderState.hasAudio = false;
+  });
+
+  it("renders the export sound checkbox ticked by default when the stage has audio", async () => {
+    renderState.hasAudio = true;
+    await mountMp4();
+
+    const checkbox = exportSoundLabel()?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox).not.toBeUndefined();
+    expect(checkbox!.checked).toBe(true);
+  });
+
+  it("hides the export sound checkbox when the stage has no audio", async () => {
+    await mountMp4();
+
+    expect(exportSoundLabel()).toBeUndefined();
+  });
+
+  it("flows the export sound flag into the export request", async () => {
+    renderState.hasAudio = true;
+    let detail: Record<string, unknown> | null = null;
+    await mountMp4((request) => (detail = request));
+
+    document.querySelector<HTMLButtonElement>(".export-btn.confirm")!.click();
+    await tick();
+    expect(detail).not.toBeNull();
+    expect(detail!.exportSound).toBe(true);
+
+    const checkbox = exportSoundLabel()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+
+    document.querySelector<HTMLButtonElement>(".export-btn.confirm")!.click();
+    await tick();
+    expect(detail!.exportSound).toBe(false);
   });
 });
