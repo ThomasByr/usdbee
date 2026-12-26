@@ -24,6 +24,7 @@ import {
   advanceStageTime,
   clearRenderCaches,
   prefetchPoses,
+  releaseTextureAttaches,
   renderState,
   snapToTimeCodes,
   snapToPlayableTime,
@@ -2132,6 +2133,7 @@ describe("texture dedup", () => {
       }) as any);
 
       const group = await renderState.loadRenderScene();
+      releaseTextureAttaches(group!);
       await flushTextures();
       const maps: THREE.MeshPhysicalMaterial[] = [];
       group!.traverse((object) => {
@@ -2150,12 +2152,14 @@ describe("texture dedup", () => {
       // open/close clear (clearRenderCaches) drops it.
       disposeScene(group!);
       const rebuilt = await renderState.loadRenderScene();
+      releaseTextureAttaches(rebuilt!);
       await flushTextures();
       expect(rebuilt).toBeTruthy();
       expect(loadSpy).toHaveBeenCalledOnce();
 
       clearRenderCaches();
       const afterClear = await renderState.loadRenderScene();
+      releaseTextureAttaches(afterClear!);
       await flushTextures();
       expect(afterClear).toBeTruthy();
       expect(loadSpy).toHaveBeenCalledTimes(2);
@@ -2222,6 +2226,7 @@ describe("texture loading integration", () => {
       expect(waitSpy).toHaveBeenCalledWith(32);
       // The attach waits on the pacer frame before resolving the texture promise.
       expect((findMesh(group!).material as THREE.MeshPhysicalMaterial).map).toBeNull();
+      releaseTextureAttaches(group!);
       gate.resolve();
       await flushTextures();
       expect((findMesh(group!).material as THREE.MeshPhysicalMaterial).map).toBeTruthy();
@@ -2243,6 +2248,7 @@ describe("texture loading integration", () => {
       expect(renderState.status).toBe("ready");
       expect(progress).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
 
+      releaseTextureAttaches(group!);
       frame.resolve(exrFrame(2, 2));
       await flushTextures();
 
@@ -2278,6 +2284,7 @@ describe("texture loading integration", () => {
       const retried = await renderState.loadRenderScene(0, {}, undefined, progress);
       expect(retried).toBeTruthy();
       expect(exrCalls()).toHaveLength(2);
+      releaseTextureAttaches(retried!);
       await flushTextures();
       expect((findMesh(retried!).material as THREE.MeshPhysicalMaterial).map).toBeTruthy();
     } finally {
@@ -2292,8 +2299,9 @@ describe("texture loading integration", () => {
     const progress = vi.fn();
     mockedInvoke.mockImplementation(exrIpc(() => frame.promise) as any);
     try {
-      await renderState.loadRenderScene(0, {}, undefined, progress);
+      const group = await renderState.loadRenderScene(0, {}, undefined, progress);
       expect(progress).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
+      releaseTextureAttaches(group!);
 
       // A time step of the live scene moves the shared generation counter.
       mockedInvoke.mockImplementationOnce((async (cmd: string) => {
@@ -2328,7 +2336,8 @@ describe("texture loading integration", () => {
 
       const fresh = vi.fn();
       mockedInvoke.mockImplementation(exrIpc(() => exrFrame(2, 2)) as any);
-      await renderState.loadRenderScene(0, {}, undefined, fresh);
+      const group = await renderState.loadRenderScene(0, {}, undefined, fresh);
+      releaseTextureAttaches(group!);
       await flushTextures();
 
       expect(fresh.mock.calls).toEqual([[{ done: 0, total: 1 }], [{ done: 1, total: 1 }], [null]]);
@@ -2348,8 +2357,9 @@ describe("texture loading integration", () => {
       expect(stale).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
 
       const current = vi.fn();
-      await renderState.loadRenderScene(0, {}, undefined, current);
+      const group = await renderState.loadRenderScene(0, {}, undefined, current);
       expect(current).toHaveBeenCalledExactlyOnceWith({ done: 0, total: 1 });
+      releaseTextureAttaches(group!);
 
       frame.resolve(exrFrame(2, 2));
       await flushTextures();
@@ -2358,6 +2368,159 @@ describe("texture loading integration", () => {
       expect(current.mock.calls).toEqual([[{ done: 0, total: 1 }], [{ done: 1, total: 1 }], [null]]);
     } finally {
       clearRenderCaches();
+      waitSpy.mockRestore();
+    }
+  });
+});
+
+// The scene presents its geometry with fallback materials first: attaches
+// hold on the load's gate until the load's group is integrated.
+describe("texture attach gate", () => {
+  function stubTextureLoader() {
+    return vi
+      .spyOn(THREE.TextureLoader.prototype, "load")
+      .mockImplementation((_url, onLoad?: (texture: THREE.Texture<HTMLImageElement>) => void) => {
+        const texture = new THREE.Texture<HTMLImageElement>();
+        onLoad?.(texture);
+        return texture;
+      });
+  }
+
+  function texturedIpc(prims: RenderNode[], material: (path: string) => MaterialInfo) {
+    return async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") return prims;
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+      if (cmd === "get_material_data") return material(args.path);
+      if (cmd === "get_time_codes") return [];
+      throw new Error(`unexpected command: ${cmd}`);
+    };
+  }
+
+  function materialMaps(group: THREE.Group): THREE.MeshPhysicalMaterial[] {
+    const materials: THREE.MeshPhysicalMaterial[] = [];
+    group.traverse((object) => {
+      if ((object as THREE.Mesh).isMesh)
+        materials.push((object as THREE.Mesh).material as THREE.MeshPhysicalMaterial);
+    });
+    return materials;
+  }
+
+  it("holds a charged texture attach until the gate opens, then attaches it", async () => {
+    const loadSpy = stubTextureLoader();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    mockedInvoke.mockImplementation(
+      texturedIpc([meshNode("/Scene/Ball", "/Scene/Looks/Ball")], texturedMaterial) as any,
+    );
+    try {
+      const group = await renderState.loadRenderScene();
+      await flushTextures();
+      const material = findMesh(group!).material as THREE.MeshPhysicalMaterial;
+      const version = material.version;
+
+      // The decode and the pacer wait are done; the attach waits for the gate.
+      expect(material.map).toBeNull();
+      expect(consumeShadowUpdate()).toBe(false);
+
+      releaseTextureAttaches(group!);
+      await flushTextures();
+
+      expect(material.map).toBeTruthy();
+      expect(material.version).toBeGreaterThan(version);
+      expect(consumeShadowUpdate()).toBe(true);
+    } finally {
+      consumeShadowUpdate();
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("holds a clone attach for a shared source until the gate opens too", async () => {
+    const loadSpy = stubTextureLoader();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const prims = [meshNode("/Scene/A", "/Scene/Looks/A"), meshNode("/Scene/B", "/Scene/Looks/B")];
+    mockedInvoke.mockImplementation(texturedIpc(prims, texturedMaterial) as any);
+    try {
+      const group = await renderState.loadRenderScene();
+      await flushTextures();
+      const materials = materialMaps(group!);
+      expect(materials).toHaveLength(2);
+      expect(materials[0]!.map).toBeNull();
+      expect(materials[1]!.map).toBeNull();
+
+      releaseTextureAttaches(group!);
+      await flushTextures();
+
+      expect(materials[0]!.map).toBeTruthy();
+      expect(materials[1]!.map).toBeTruthy();
+      expect(materials[0]!.map!.source).toBe(materials[1]!.map!.source);
+    } finally {
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("resolves the build while the attach gate is closed", async () => {
+    const loadSpy = stubTextureLoader();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    mockedInvoke.mockImplementation(
+      texturedIpc([meshNode("/Scene/Ball", "/Scene/Looks/Ball")], texturedMaterial) as any,
+    );
+    const timeout = new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 250));
+    try {
+      const settled = await Promise.race([renderState.loadRenderScene(), timeout]);
+      expect(settled).not.toBe("timeout");
+      const group = settled as THREE.Group;
+      expect(renderState.status).toBe("ready");
+
+      await flushTextures();
+      expect((findMesh(group).material as THREE.MeshPhysicalMaterial).map).toBeNull();
+    } finally {
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
+  });
+
+  it("settles a superseded load's gate so its late attach drops on the disposed material", async () => {
+    const frame = deferred<ArrayBuffer>();
+    const staleGeometry = deferred<ArrayBuffer>();
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const disposeSpy = vi.spyOn(THREE.Texture.prototype, "dispose");
+    let geometryBatches = 0;
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") return [meshNode("/Scene/Ball", "/Scene/Looks/Ball")];
+      if (cmd === "get_geometry_batch") {
+        geometryBatches += 1;
+        return geometryBatches === 1 ? staleGeometry.promise : packedBatchGeometry(1, args.paths.length);
+      }
+      if (cmd === "get_material_data") return exrTexturedMaterial(args.path);
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_exr_texture") return frame.promise;
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+    try {
+      // The stale load stalls in its build; the newer load supersedes it and
+      // opens the newer gate (settling the stale one).
+      const staleLoad = renderState.loadRenderScene();
+      await flushTextures();
+      const current = await renderState.loadRenderScene();
+      expect(current).toBeTruthy();
+
+      staleGeometry.resolve(packedBatchGeometry(1, 1));
+      expect(await staleLoad).toBeNull();
+
+      frame.resolve(exrFrame(2, 2));
+      await flushTextures();
+
+      // The stale attach ran (its gate settled) and dropped on the disposed
+      // material; the live load's attach still waits for its own gate.
+      expect(disposeSpy).toHaveBeenCalled();
+      expect((findMesh(current!).material as THREE.MeshPhysicalMaterial).map).toBeNull();
+    } finally {
+      clearRenderCaches();
+      disposeSpy.mockRestore();
       waitSpy.mockRestore();
     }
   });

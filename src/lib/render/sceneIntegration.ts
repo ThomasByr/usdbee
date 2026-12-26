@@ -8,6 +8,7 @@ import {
   getStageLights,
   getStageCameras,
   prefetchPoses,
+  releaseTextureAttaches,
   snapToTimeCodes,
   snapToPlayableTime,
   toPlayheadOffset,
@@ -276,6 +277,10 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
 
   viewer.scene!.add(group);
   setupAudio(viewer, group);
+  // The load's texture attaches hold until the scene is presented: open them
+  // on the frame after integration so the fallback materials are the first
+  // drawn frame (microtask attaches would land before the next rAF draw).
+  requestNextFrame(() => releaseTextureAttaches(group));
 
   // F4/F5: one light and camera fetch per load, whatever the lighting
   // source: "auto" needs the list to decide, so fetching per mode would only
@@ -302,6 +307,12 @@ async function refreshStageLightsAndCameras(viewer: RendererKit): Promise<void> 
     () => {},
   );
   await Promise.all([lights, cameras]);
+}
+
+// The next animation frame, or a macrotask where rAF is unavailable (tests).
+function requestNextFrame(callback: () => void): void {
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(callback);
+  else setTimeout(callback, 0);
 }
 
 let progressLoadToken = 0;

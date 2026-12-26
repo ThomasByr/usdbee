@@ -81,6 +81,38 @@ let queuedRefresh: string[] | null = null;
 // the whole scene. Plain, like the other queue state — never rendered.
 let queuedVerdict: ReturnType<typeof Promise.withResolvers<boolean>> | null = null;
 
+// One attach gate per load: every texture attach waits on it, so the first
+// presented frame is the geometry with fallback materials. Created at load
+// start, opened at the integration point, settled on supersede so a dead
+// load's waits end (the disposed flag drops whatever still lands).
+interface AttachGate {
+  promise: Promise<void>;
+  open: () => void;
+}
+let attachGate: AttachGate | null = null;
+const loadGates = new WeakMap<THREE.Group, AttachGate>();
+
+function createAttachGate(): AttachGate {
+  // A superseded load cannot integrate: settle its gate so nothing hangs.
+  attachGate?.open();
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  const gate: AttachGate = { promise, open };
+  attachGate = gate;
+  return gate;
+}
+
+// Opens the gate of the load that built `group`: its attach mutations may
+// land now that the scene is presented.
+export function releaseTextureAttaches(group: THREE.Group): void {
+  const gate = loadGates.get(group);
+  if (!gate) return;
+  loadGates.delete(group);
+  gate.open();
+}
+
 // Stage-owned caches: kept across same-stage rebuilds, cleared on stage
 // open and close/reset. The material/texture caches key everything by file
 // path, so a new stage cannot reuse the old stage's images or documents.
@@ -923,6 +955,7 @@ export const renderState = $state({
     onTextureProgress?: (progress: { done: number; total: number } | null) => void,
   ): Promise<THREE.Group | null> {
     const generation = ++loadGeneration;
+    const gate = createAttachGate();
     const loadId = ++sceneLoadId;
     // Cache lifetime spans the open stage: clearRenderCaches runs on stage
     // open/close, not per load, so same-stage rebuilds reuse decoded textures,
@@ -958,7 +991,13 @@ export const renderState = $state({
       loadTexture: (filePath: string, onError: () => void) => {
         const charge = !chargedTextures.has(filePath);
         chargedTextures.add(filePath);
-        const load = loadRenderTexture(filePath, onError, charge);
+        // The gate holds the attach (slot assignment + needsUpdate + render
+        // request) until the scene is presented; decodes and pacer waits run
+        // first. Clones ride the same path, so both are gated.
+        const load = loadRenderTexture(filePath, onError, charge).then(async (texture) => {
+          await gate.promise;
+          return texture;
+        });
         // A failed decode is evicted from the texture cache; leave the path
         // uncharged so a retry in this load pays its upload too.
         const settled = load.catch((error) => {
@@ -1007,6 +1046,7 @@ export const renderState = $state({
       }
       currentGroup = group;
       currentPaths = indexByPath(group);
+      loadGates.set(group, gate);
       // The build is the last resolver caller of this load: the collected
       // approximations are complete here.
       publishMtlxNotices(ignored, failed);
@@ -1054,6 +1094,8 @@ export const renderState = $state({
       // Nothing applied: a queued edit refresh must still hand its callers
       // the rebuild instead of leaving them pending.
       dropQueuedRefresh();
+      // A failed load cannot integrate: settle its gate so its awaits end.
+      gate.open();
       // A failed load leaves no integrated scene to step: release the old
       // group so setStageTime cannot mutate a dead scene.
       currentGroup = null;

@@ -41,6 +41,7 @@ import { loadOrchestrator } from "../state/loadOrchestrator.svelte";
 import { stageState } from "../stage/stageState.svelte";
 import { viewerSettings } from "../state/viewerSettings.svelte";
 import { consumeShadowUpdate } from "../three/shadowMapUpdate";
+import { textureAttachPacer } from "./textureUploadPacer";
 import type { RendererKit } from "../three/RendererKit.svelte";
 import { encodePoseBatch, encodePoseFrame, emptyPoseBatch } from "./poseFrameFixture";
 
@@ -2784,5 +2785,101 @@ describe("loadRustScene progress", () => {
       percent: 95,
     });
     spy.mockRestore();
+  });
+});
+
+// A single triangle batch frame (layout: geometryDecoder) for one path.
+function triangleBatch(): ArrayBuffer {
+  const geometry = new ArrayBuffer(20 + 9 * 4 + 3 * 4);
+  const frame = new DataView(geometry);
+  frame.setUint32(0, 0x55534442, true);
+  frame.setUint32(4, 1, true);
+  frame.setUint32(8, 3, true);
+  frame.setUint32(12, 3, true);
+  new Float32Array(geometry, 20, 9).set([-1, 0, 0, 1, 0, 0, 0, 1, 0]);
+  new Uint32Array(geometry, 20 + 36, 3).set([0, 1, 2]);
+  const buffer = new ArrayBuffer(12 + 8 + ((geometry.byteLength + 3) & ~3));
+  const batch = new DataView(buffer);
+  batch.setUint32(0, 0x55534247, true);
+  batch.setUint32(4, 1, true);
+  batch.setUint32(8, 1, true);
+  batch.setUint32(12, 0, true);
+  batch.setUint32(16, geometry.byteLength, true);
+  new Uint8Array(buffer, 20, geometry.byteLength).set(new Uint8Array(geometry));
+  return buffer;
+}
+
+describe("texture attach gate", () => {
+  it("opens the attach gate on the frame after the scene is integrated", async () => {
+    const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const loadSpy = vi
+      .spyOn(THREE.TextureLoader.prototype, "load")
+      .mockImplementation((_url, onLoad?: (texture: THREE.Texture<HTMLImageElement>) => void) => {
+        const texture = new THREE.Texture<HTMLImageElement>();
+        onLoad?.(texture);
+        return texture;
+      });
+    const waitSpy = vi.spyOn(textureAttachPacer, "wait").mockResolvedValue(undefined);
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest")
+        return [
+          {
+            path: "/Scene/Ball",
+            name: "Ball",
+            type_name: "Mesh",
+            has_geometry: true,
+            animated: false,
+            geometry_animated: false,
+            material: "/Scene/Looks/Ball",
+            double_sided: false,
+            instances: [],
+            transform: identity,
+            visible: true,
+            children: [],
+          },
+        ];
+      if (cmd === "get_geometry_batch") return triangleBatch();
+      if (cmd === "get_material_data")
+        return {
+          name: args.path,
+          surface: {
+            diffuse_color: null,
+            roughness: null,
+            metallic: null,
+            opacity: null,
+            normal: null,
+            textures: [{ input: "diffuseColor", file_path: "/Textures/tex.png", st_primvar: "st" }],
+          },
+        };
+      if (cmd === "get_time_codes" || cmd === "get_audio_sources") return [];
+      if (cmd === "get_stage_lights" || cmd === "get_stage_cameras") return [];
+      throw new Error(`unexpected command: ${cmd}`);
+    }) as any);
+    try {
+      const group = await renderState.loadRenderScene();
+      expect(group).toBeTruthy();
+      await flush();
+      let material: THREE.MeshPhysicalMaterial | null = null;
+      group!.traverse((object) => {
+        if (material === null && (object as THREE.Mesh).isMesh)
+          material = (object as THREE.Mesh).material as THREE.MeshPhysicalMaterial;
+      });
+      // Built and decoded, but not attached before the scene is integrated.
+      expect(material!.map).toBeNull();
+
+      const kit = integrateKit();
+      integrateScene(kit, group!);
+      await Promise.resolve();
+      expect(material!.map).toBeNull();
+
+      // The frame that presents the fallback scene opens the gate.
+      await flush();
+      expect(material!.map).toBeTruthy();
+    } finally {
+      clearRenderCaches();
+      loadSpy.mockRestore();
+      waitSpy.mockRestore();
+    }
   });
 });
