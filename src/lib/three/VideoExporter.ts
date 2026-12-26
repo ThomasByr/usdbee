@@ -3,7 +3,13 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 import { encodeAudioBody, mixdownExportAudio } from "#lib/audio/exportMixdown.js";
-import { renderState } from "#lib/render/renderState.svelte.js";
+import {
+  clearExportPoseBuffer,
+  currentExportPoseEpoch,
+  primeExportPoseBatch,
+  renderState,
+} from "#lib/render/renderState.svelte.js";
+import { POSE_PREFETCH } from "#lib/render/posePrefetch.js";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
 
@@ -17,6 +23,10 @@ const ENCODE_FPS = 30;
 const ENCODE_DIMENSION_STEP = 16;
 const MIN_ENCODE_DIMENSION = 16;
 const AUDIO_BATCH_FRAMES = 64;
+const CAPTURE_JPEG_QUALITY = 0.85;
+// Prime the next pose window when this many frames remain in the current one:
+// the batch latency then hides behind their capture and encode work.
+const POSE_WINDOW_LEAD_FRAMES = 2;
 
 // The rust encoder takes 16-pixel multiples (openh264 macroblocks) and rejects
 // anything else; 1080 rounds down to 1072. Render, capture and encode all use
@@ -32,7 +42,9 @@ async function captureJpeg(source: HTMLCanvasElement, scratch: HTMLCanvasElement
   const ctx = scratch.getContext("2d");
   if (!ctx) throw new Error("2D canvas unavailable for frame capture");
   ctx.drawImage(source, 0, 0);
-  const blob = await new Promise<Blob | null>((resolve) => scratch.toBlob(resolve, "image/jpeg", 0.95));
+  const blob = await new Promise<Blob | null>((resolve) =>
+    scratch.toBlob(resolve, "image/jpeg", CAPTURE_JPEG_QUALITY),
+  );
   if (!blob) throw new Error("Frame JPEG encoding failed");
   return new Uint8Array(await blob.arrayBuffer());
 }
@@ -129,6 +141,7 @@ export async function runExport(
   // The viewport loop is parked while the export modal is open, so the
   // export draws the per-pose shadow map itself.
   const drawFrame = () => renderWithShadowUpdate(renderer, scene, camera);
+  let exportPoseDone = false;
 
   try {
     if (format === "jpg" || format === "png") {
@@ -187,6 +200,7 @@ export async function runExport(
 
         let sessionId: number | null = null;
         let finished = false;
+        let pendingEncode: Promise<void> | null = null;
         try {
           sessionId = await invoke<number>("video_encode_start", {
             width,
@@ -241,25 +255,101 @@ export async function runExport(
           scratch.width = width;
           scratch.height = height;
 
+          const info = stageState.stageInfo;
+          const stageStart = info?.start_time_code ?? 0;
+          const stageEnd = info?.end_time_code ?? Infinity;
+          const frameTime = (index: number) => startTime + (index * rate) / fps;
+          // Export-owned pose windows: one batch invoke per POSE_PREFETCH
+          // frames, primed for the absolute times onBeforeFrame steps to.
+          // Out-of-stage times would make the backend omit frames and the
+          // split reject the whole window, so they are filtered here. A failed
+          // or malformed window is swallowed; the frame's setStageTime then
+          // falls back to its per-pose fetch. The epoch is captured at issue so
+          // a window landing after an edit cleared the buffer is dropped.
+          const primeWindow = (from: number): Promise<void> => {
+            const count = Math.min(POSE_PREFETCH, totalFrames - from);
+            const times: number[] = [];
+            for (let slot = 0; slot < count; slot++) {
+              const time = stageStart + frameTime(from + slot);
+              if (time >= stageStart && time <= stageEnd) times.push(time);
+            }
+            if (times.length === 0) return Promise.resolve();
+            const epoch = currentExportPoseEpoch();
+            return (async () => {
+              try {
+                const payload = await invoke<ArrayBuffer>("get_animated_pose_batch", {
+                  stageId: stageState.activeStageId,
+                  times,
+                });
+                if (exportPoseDone || signal?.aborted) return;
+                primeExportPoseBatch(times, payload, epoch);
+              } catch (e) {
+                console.warn("usdbee: export pose batch failed; stepping one pose at a time:", e);
+              }
+            })();
+          };
+
+          let windowPromise: Promise<void> | null = null;
+          let windowPromiseFrom = 0;
+          let windowEnd = 0;
+          if (onBeforeFrame) {
+            windowEnd = Math.min(POSE_PREFETCH, totalFrames);
+            windowPromise = primeWindow(0);
+          }
+
           for (let i = 0; i < totalFrames; i++) {
             throwIfAborted(signal);
-            const t = startTime + (i * rate) / fps;
-            if (onBeforeFrame) await onBeforeFrame(t);
-            throwIfAborted(signal);
+            if (onBeforeFrame) {
+              // Only wait when the frame enters the pending window: frames
+              // still covered by the current buffer keep rendering while the
+              // next window's batch is in flight.
+              if (windowPromise && i >= windowPromiseFrom) {
+                const priming = windowPromise;
+                windowPromise = null;
+                await priming;
+              }
+              throwIfAborted(signal);
+              await onBeforeFrame(frameTime(i));
+              throwIfAborted(signal);
+            }
             drawFrame();
 
-            // The awaited blob encode turns the event loop, so the Svelte UI
-            // still updates without an extra per-frame timeout.
-            const array = await captureJpeg(renderer.domElement, scratch);
+            // The awaits below turn the event loop, so the Svelte UI still
+            // updates without an extra per-frame timeout.
+            const capture = captureJpeg(renderer.domElement, scratch);
+            // Launch the next window a couple of frames before this one runs
+            // out, so its batch latency hides behind the remaining frames'
+            // capture and encode work.
+            if (onBeforeFrame && windowEnd < totalFrames && windowEnd - (i + 1) <= POSE_WINDOW_LEAD_FRAMES) {
+              const nextFrom = windowEnd;
+              windowEnd = Math.min(nextFrom + POSE_PREFETCH, totalFrames);
+              windowPromiseFrom = nextFrom;
+              windowPromise = primeWindow(nextFrom);
+            }
+            const array = await capture;
             throwIfAborted(signal);
 
-            await invoke("video_encode_frame", array, {
-              headers: { "x-usdbee-session": String(sessionId) },
-            });
+            // The previous frame's encode must settle before the next invoke:
+            // the encoder sees frames in order. It overlaps this frame's pose
+            // step, draw and capture in the meantime.
+            if (pendingEncode) {
+              const encoding = pendingEncode;
+              pendingEncode = null;
+              await encoding;
+              throwIfAborted(signal);
+            }
 
             const pct = Math.floor(((i + 1) / totalFrames) * 100);
-            onProgress("Rendering Frames...", pct, "render");
+            const encoding = invoke("video_encode_frame", array, {
+              headers: { "x-usdbee-session": String(sessionId) },
+            }).then(() => {
+              onProgress("Rendering Frames...", pct, "render");
+            });
+            // A later throw must not surface this rejection as unhandled.
+            encoding.catch(() => {});
+            pendingEncode = encoding;
           }
+          if (pendingEncode) await pendingEncode;
 
           onProgress("Rendering Frames...", 100, "render");
           onProgress("Encoding MP4...", 100, "export");
@@ -279,6 +369,17 @@ export async function runExport(
           onProgress("Saving File...", 100, "export");
           onComplete();
         } catch (e) {
+          let failure = e;
+          if (pendingEncode) {
+            const encoding = pendingEncode;
+            pendingEncode = null;
+            try {
+              await encoding;
+            } catch (encodeError) {
+              // A frame encode failure outranks an abort that raced it.
+              failure = encodeError;
+            }
+          }
           if (sessionId !== null && !finished) {
             try {
               await invoke(
@@ -290,13 +391,15 @@ export async function runExport(
               );
             } catch {}
           }
-          throw e;
+          throw failure;
         }
       }
     }
   } catch (e: any) {
     if (!(e instanceof ExportCancelled)) onError(e.toString());
   } finally {
+    exportPoseDone = true;
+    clearExportPoseBuffer();
     // Restore
     renderer.setPixelRatio(oldPixelRatio);
     const canvasParent = renderer.domElement.parentElement;

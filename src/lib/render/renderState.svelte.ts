@@ -14,7 +14,12 @@ import * as THREE from "three";
 import type { AudioSourceInfo, CameraInfo, MaterialInfo, LightInfo, RenderNode } from "../stage/types";
 import { stageState } from "../stage/stageState.svelte";
 import { decodeGeometry, decodeGeometryBatch, decodeMaterialBatch } from "./geometryDecoder";
-import { decodeAnimatedPose } from "./poseDecoder";
+import {
+  decodeAnimatedPose,
+  decodeBufferedPose,
+  splitAnimatedPoseBatch,
+  type PoseStringTables,
+} from "./poseDecoder";
 import {
   claimPoseBatch,
   holdsPoseStep,
@@ -119,6 +124,7 @@ export function releaseTextureAttaches(group: THREE.Group): void {
 export function clearRenderCaches(): void {
   // Close/reset drops load-scoped replies and texture progress still in flight.
   sceneLoadId++;
+  clearExportPoseBuffer();
   renderState.audioSources = [];
   renderState.hasAudio = false;
   // No closed stage's group may drive a pose fetch off the leftover paths.
@@ -422,6 +428,54 @@ export function prefetchPoses(code: number, tcps = 0, includeAnchor = false): Pr
       console.warn("usdbee: pose prefetch failed; stepping one pose at a time:", e);
     }
   })();
+}
+
+// Export-owned pose window: the exporter primes raw batch frames for its time
+// grid, so each exported frame's setStageTime hits this buffer instead of
+// paying one pose invoke per frame. Kept apart from the playback prefetch
+// buffer (posePrefetch.ts): its epoch/wrap/hold machinery is playhead-driven.
+let exportFrames = new Map<number, ArrayBuffer>();
+let exportTables: PoseStringTables | null = null;
+// Generation of the export buffer: bumped wherever the buffer is cleared, so
+// a window issued before a mid-export edit or stage reload lands stale and is
+// dropped instead of applying pre-edit poses.
+let exportEpoch = 0;
+
+export function currentExportPoseEpoch(): number {
+  return exportEpoch;
+}
+
+export function primeExportPoseBatch(times: readonly number[], payload: ArrayBuffer, epoch: number): void {
+  if (epoch !== exportEpoch) return;
+  const frames = splitAnimatedPoseBatch(payload, times);
+  times.forEach((time, slot) => exportFrames.set(time, frames[slot]!));
+}
+
+function resetExportPoseBuffer(): void {
+  exportEpoch++;
+  exportFrames = new Map();
+  exportTables = null;
+}
+
+export function clearExportPoseBuffer(): void {
+  resetExportPoseBuffer();
+}
+
+// The primed pose for `time`, decoded on consumption; a frame that fails to
+// decode drops the window and lands the step in the single-pose fallback.
+function takeExportPose(time: number): AnimatedPose | null {
+  const frame = exportFrames.get(time);
+  if (!frame) return null;
+  exportFrames.delete(time);
+  try {
+    const decoded = decodeBufferedPose(frame, exportTables);
+    exportTables = decoded.tables;
+    return decoded.pose;
+  } catch (e) {
+    console.warn("usdbee: export pose failed to decode; stepping one pose at a time:", e);
+    resetExportPoseBuffer();
+    return null;
+  }
 }
 
 // Playhead-unit convention (review fix): the UI layer — timeline slider,
@@ -1014,6 +1068,7 @@ export const renderState = $state({
     // codes): an in-flight batch lands stale and is dropped.
     frameDiag.onInvalidate("load");
     invalidatePoseBuffer();
+    clearExportPoseBuffer();
     sceneLoading = true;
     queuedTime = null;
     // A rebuild supersedes any queued edit refresh (the load re-fetches
@@ -1175,7 +1230,7 @@ export const renderState = $state({
         // sub-ms, so the settle stores the batch undecoded and the pose
         // costs one frame's decode here instead of a transport round trip.
         // A miss takes the single-pose path below, unchanged.
-        const buffered = takePose(time);
+        const buffered = takePose(time) ?? takeExportPose(time);
         // An in-hole time is a real USD pose the playhead is crossing, not a
         // fallback: counted apart so singleFallbackTotal keeps meaning starvation.
         // An empty key list is continuous everywhere, not in a hole.
@@ -1246,6 +1301,9 @@ export const renderState = $state({
   // rebuild. A caller coalesced behind an in-flight step resolves with the
   // drained refresh's verdict (see drainQueuedRefresh).
   refreshAfterEdit(paths: string[]): Promise<boolean> {
+    // An edit changes geometry: the export buffer must not serve pre-edit
+    // poses, including the whole-layer rebuild path that skips clearRenderCaches.
+    clearExportPoseBuffer();
     // Whole-layer imports and their undo/redo can reshape any prim.
     if (paths.includes("/")) return Promise.resolve(true);
     if (sceneLoading || timeStepInFlight) {

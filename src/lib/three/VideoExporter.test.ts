@@ -15,6 +15,12 @@ const tauri = vi.hoisted(() => ({
   onInvoke: null as ((cmd: string) => void) | null,
 }));
 
+const poseHooks = vi.hoisted(() => ({
+  primeExportPoseBatch: vi.fn(),
+  clearExportPoseBuffer: vi.fn(),
+  currentExportPoseEpoch: vi.fn(() => 1),
+}));
+
 const audioExport = vi.hoisted(() => ({
   mixdown: vi.fn(),
   renderState: { audioSources: [] as unknown[], hasAudio: false },
@@ -45,11 +51,18 @@ vi.mock("#lib/audio/exportMixdown.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("#lib/audio/exportMixdown.js")>();
   return { ...actual, mixdownExportAudio: audioExport.mixdown };
 });
-vi.mock("#lib/render/renderState.svelte.js", () => ({ renderState: audioExport.renderState }));
+vi.mock("#lib/render/renderState.svelte.js", () => ({
+  renderState: audioExport.renderState,
+  primeExportPoseBatch: poseHooks.primeExportPoseBatch,
+  clearExportPoseBuffer: poseHooks.clearExportPoseBuffer,
+  currentExportPoseEpoch: poseHooks.currentExportPoseEpoch,
+}));
 vi.mock("#lib/stage/stageState.svelte.js", () => ({ stageState: audioExport.stageState }));
 
 import { save } from "@tauri-apps/plugin-dialog";
+import { invoke } from "@tauri-apps/api/core";
 import { runExport, type ExportContext, type ExportPhase } from "./VideoExporter";
+import { POSE_PREFETCH } from "#lib/render/posePrefetch.js";
 import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
 
 // happy-dom has no 2D context and no asynchronous JPEG encode: stand in for the
@@ -126,6 +139,9 @@ beforeEach(() => {
   tauri.onInvoke = null;
   captureLog = [];
   stillBlobReads.length = 0;
+  poseHooks.primeExportPoseBatch.mockReset();
+  poseHooks.clearExportPoseBuffer.mockReset();
+  poseHooks.currentExportPoseEpoch.mockReturnValue(1);
   vi.mocked(save).mockClear();
   audioExport.mixdown.mockReset();
   audioExport.renderState.audioSources = [];
@@ -545,11 +561,251 @@ describe("rust mp4 encoder", () => {
 
     expect(tauri.calls.map((call) => call.cmd)).toEqual([
       "video_encode_start",
+      "get_animated_pose_batch",
       "video_encode_frame",
       "video_encode_abort",
     ]);
     expect(errors).toEqual([]);
     expect(completed).not.toHaveBeenCalled();
+  });
+});
+
+describe("export pose batching and pipelining", () => {
+  it("primes poses in POSE_PREFETCH windows at the absolute time grid", async () => {
+    audioExport.stageState.stageInfo = {
+      start_time_code: 10,
+      end_time_code: 110,
+      time_codes_per_second: 24,
+    };
+    const context = makeContext([]);
+    const treads: number[] = [];
+    context.onBeforeFrame = (t) => {
+      treads.push(t);
+    };
+    const totalFrames = POSE_PREFETCH + 3;
+
+    await runExport(
+      context,
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: totalFrames / 30 },
+      },
+      callbacks,
+    );
+
+    const batches = tauri.calls.filter((call) => call.cmd === "get_animated_pose_batch");
+    expect(batches).toHaveLength(2);
+    expect((batches[0].args as { times: number[] }).times).toEqual(
+      Array.from({ length: POSE_PREFETCH }, (_, i) => 10 + i / 30),
+    );
+    // Last partial window stops at the export's final frame.
+    expect((batches[1].args as { times: number[] }).times).toEqual([
+      10 + 12 / 30,
+      10 + 13 / 30,
+      10 + 14 / 30,
+    ]);
+    expect(poseHooks.primeExportPoseBatch).toHaveBeenCalledTimes(2);
+    expect(poseHooks.primeExportPoseBatch.mock.calls[0]?.[2]).toBe(1);
+    expect(treads).toEqual([...Array.from({ length: totalFrames }, (_, i) => i / 30), 0]);
+  });
+
+  it("launches the next pose window before the current buffer runs out", async () => {
+    const totalFrames = POSE_PREFETCH + 8;
+    const context = makeContext([]);
+    const events: string[] = [];
+    context.onBeforeFrame = (t) => {
+      events.push(`before:${t}`);
+    };
+    tauri.onInvoke = (cmd) => events.push(cmd);
+
+    await runExport(
+      context,
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: totalFrames / 30 },
+      },
+      callbacks,
+    );
+
+    const batchAt = events.reduce<number[]>(
+      (indices, event, index) => (event === "get_animated_pose_batch" ? [...indices, index] : indices),
+      [],
+    );
+    expect(batchAt).toHaveLength(2);
+    const frame9 = events.indexOf(`before:${9 / 30}`);
+    const frame10 = events.indexOf(`before:${10 / 30}`);
+    expect(batchAt[1]!).toBeGreaterThan(frame9);
+    expect(batchAt[1]!).toBeLessThan(frame10);
+    const batches = tauri.calls.filter((call) => call.cmd === "get_animated_pose_batch");
+    expect((batches[1].args as { times: number[] }).times).toEqual(
+      Array.from({ length: 8 }, (_, i) => (12 + i) / 30),
+    );
+  });
+
+  it("filters out-of-stage times from a pose window", async () => {
+    audioExport.stageState.stageInfo = {
+      start_time_code: 10,
+      end_time_code: 10.15,
+      time_codes_per_second: 24,
+    };
+    const context = makeContext([]);
+    context.onBeforeFrame = () => {};
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      context,
+      { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.5 } },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    const batches = tauri.calls.filter((call) => call.cmd === "get_animated_pose_batch");
+    expect(batches).toHaveLength(1);
+    expect((batches[0].args as { times: number[] }).times).toEqual(
+      Array.from({ length: 5 }, (_, i) => 10 + i / 30),
+    );
+  });
+
+  it("falls back to per-frame stepping when the pose batch fails", async () => {
+    tauri.failOn = "get_animated_pose_batch";
+    const context = makeContext([]);
+    const treads: number[] = [];
+    context.onBeforeFrame = (t) => {
+      treads.push(t);
+    };
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      context,
+      { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.05 } },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(poseHooks.primeExportPoseBatch).not.toHaveBeenCalled();
+    expect(treads).toEqual([0, 1 / 30, 0]);
+    expect(tauri.calls.map((call) => call.cmd)).toEqual([
+      "video_encode_start",
+      "get_animated_pose_batch",
+      "video_encode_frame",
+      "video_encode_frame",
+      "video_encode_finish",
+    ]);
+  });
+
+  it("aborts after a pending frame encode settles when the modal closes", async () => {
+    const abort = new AbortController();
+    tauri.onInvoke = (cmd) => {
+      if (cmd === "video_encode_frame") abort.abort();
+    };
+    const context = makeContext([]);
+    context.signal = abort.signal;
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      context,
+      { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.1 } },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).not.toHaveBeenCalled();
+    expect(tauri.calls.map((call) => call.cmd)).toEqual([
+      "video_encode_start",
+      "video_encode_frame",
+      "video_encode_abort",
+    ]);
+  });
+
+  it("sends captured frames to the encoder in order", async () => {
+    let frameIndex = 0;
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(((
+      callback: BlobCallback,
+    ) => {
+      callback(new Blob([new Uint8Array([frameIndex++])]));
+    }) as typeof HTMLCanvasElement.prototype.toBlob);
+
+    try {
+      await runExport(
+        makeContext([]),
+        { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.1 } },
+        callbacks,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+
+    const bodies = tauri.calls
+      .filter((call) => call.cmd === "video_encode_frame")
+      .map((call) => Array.from(call.args as Uint8Array));
+    expect(bodies).toEqual([[0], [1], [2]]);
+  });
+
+  it("waits for the previous frame encode before invoking the next", async () => {
+    const invokeMock = vi.mocked(invoke);
+    const original = invokeMock.getMockImplementation()!;
+    let releaseFirst!: () => void;
+    let framesSent = 0;
+    const gate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    invokeMock.mockImplementation(async (cmd: string, args?: any, options?: any) => {
+      if (cmd === "video_encode_frame" && ++framesSent === 1) await gate;
+      return original(cmd, args, options);
+    });
+
+    try {
+      const run = runExport(
+        makeContext([]),
+        { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.1 } },
+        callbacks,
+      );
+      await vi.waitFor(() => expect(framesSent).toBe(1));
+      // Frame 1 may step its pose and capture, but its encode invoke waits.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(framesSent).toBe(1);
+      releaseFirst();
+      await run;
+    } finally {
+      releaseFirst();
+      invokeMock.mockImplementation(original);
+    }
+
+    expect(tauri.calls.filter((call) => call.cmd === "video_encode_frame")).toHaveLength(3);
+  });
+
+  it("encodes video frames at JPEG quality 0.85", async () => {
+    const qualities: Array<{ type?: string; quality?: number }> = [];
+    const spy = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(((
+      callback: BlobCallback,
+      type?: string,
+      quality?: number,
+    ) => {
+      qualities.push({ type, quality });
+      callback(new Blob([new Uint8Array([1, 2, 3])]));
+    }) as typeof HTMLCanvasElement.prototype.toBlob);
+
+    try {
+      await runExport(
+        makeContext([]),
+        { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.05 } },
+        callbacks,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(qualities).toEqual([
+      { type: "image/jpeg", quality: 0.85 },
+      { type: "image/jpeg", quality: 0.85 },
+    ]);
   });
 });
 

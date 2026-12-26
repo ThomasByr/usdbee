@@ -22,8 +22,11 @@ import { invoke } from "@tauri-apps/api/core";
 import * as THREE from "three";
 import {
   advanceStageTime,
+  clearExportPoseBuffer,
   clearRenderCaches,
+  currentExportPoseEpoch,
   prefetchPoses,
+  primeExportPoseBatch,
   releaseTextureAttaches,
   renderState,
   snapToTimeCodes,
@@ -61,6 +64,7 @@ beforeEach(() => {
   renderState.timeCodes = [];
   renderState.audioSources = [];
   renderState.hasAudio = false;
+  clearExportPoseBuffer();
   notificationStore.clearAll();
   consumeShadowUpdate();
 });
@@ -2942,6 +2946,129 @@ describe("renderState pose prefetch", () => {
     expect(diag.applyN).toBe(1);
     // Consuming a buffered pose dispatches nothing: its dispatch is the batch's.
     expect(diag.dispatchN).toBe(0);
+  });
+
+  it("applies a primed multi-pose window in order without per-pose invokes", async () => {
+    const group = await loadedScene();
+    const times = [1, 2, 3];
+    const xs = [3, 4, 5];
+    // Live fetches would carry x=9: the primed frames' poses must win.
+    primeExportPoseBatch(
+      times,
+      poseBatch(xs.map((x) => poseFrame([wobbleAt(x)], packedBatchGeometry(1, 1)))),
+      currentExportPoseEpoch(),
+    );
+    mockIpc(() => [wobbleAt(9)]);
+    mockedInvoke.mockClear();
+
+    const wrapper = group.children.find((child) => child.name === "/Scene/Wobble")!;
+    for (let slot = 0; slot < times.length; slot++) {
+      await renderState.setStageTime(times[slot]!);
+      expect(wrapper.matrix.elements[12]).toBe(xs[slot]);
+    }
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("decodes a primed window's string tables once", async () => {
+    await loadedScene();
+    primeExportPoseBatch(
+      [1, 2, 3],
+      poseBatch([1, 2, 3].map((x) => poseFrame([wobbleAt(x)], packedBatchGeometry(1, 1)))),
+      currentExportPoseEpoch(),
+    );
+    mockIpc(() => [wobbleAt(9)]);
+    mockedInvoke.mockClear();
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      await renderState.setStageTime(1);
+      expect(decode.mock.calls.length).toBeGreaterThan(0);
+      decode.mockClear();
+      await renderState.setStageTime(2);
+      await renderState.setStageTime(3);
+      expect(decode).not.toHaveBeenCalled();
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it("falls back to the single-pose fetch when one primed frame fails to decode", async () => {
+    const group = await loadedScene();
+    const good = poseFrame([wobbleAt(4)], packedBatchGeometry(1, 1));
+    primeExportPoseBatch([1, 2], poseBatch([good, frameWithBadVisibility()]), currentExportPoseEpoch());
+    mockIpc(() => [wobbleAt(9)]);
+    mockedInvoke.mockClear();
+    const wrapper = group.children.find((child) => child.name === "/Scene/Wobble")!;
+
+    await renderState.setStageTime(1);
+    expect(wrapper.matrix.elements[12]).toBe(4);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+
+    await renderState.setStageTime(2);
+    expect(wrapper.matrix.elements[12]).toBe(9);
+    expect(mockedInvoke).toHaveBeenCalledWith("get_animated_pose", {
+      stageId: stageState.activeStageId,
+      time: 2,
+    });
+  });
+
+  it("drops a primed window issued before the export buffer was cleared", async () => {
+    const group = await loadedScene();
+    const staleEpoch = currentExportPoseEpoch();
+    clearExportPoseBuffer();
+    primeExportPoseBatch([1], poseBatch([poseFrame([wobbleAt(3)], packedBatchGeometry(1, 1))]), staleEpoch);
+    mockIpc(() => [wobbleAt(7)]);
+    mockedInvoke.mockClear();
+
+    await renderState.setStageTime(1);
+
+    const wrapper = group.children.find((child) => child.name === "/Scene/Wobble")!;
+    expect(wrapper.matrix.elements[12]).toBe(7);
+    expect(mockedInvoke).toHaveBeenCalledWith("get_animated_pose", {
+      stageId: stageState.activeStageId,
+      time: 1,
+    });
+  });
+
+  it("drops the export buffer on a whole-layer edit rebuild", async () => {
+    await loadedScene();
+    primeExportPoseBatch(
+      [5],
+      poseBatch([poseFrame([wobbleAt(3)], packedBatchGeometry(1, 1))]),
+      currentExportPoseEpoch(),
+    );
+    mockIpc(() => [wobbleAt(7)]);
+    mockedInvoke.mockClear();
+
+    expect(await renderState.refreshAfterEdit(["/"])).toBe(true);
+
+    await renderState.setStageTime(5);
+    expect(mockedInvoke).toHaveBeenCalledWith("get_animated_pose", {
+      stageId: stageState.activeStageId,
+      time: 5,
+    });
+  });
+
+  it("drops the export buffer on a scene load", async () => {
+    await loadedScene();
+    primeExportPoseBatch(
+      [5],
+      poseBatch([poseFrame([wobbleAt(3)], packedBatchGeometry(1, 1))]),
+      currentExportPoseEpoch(),
+    );
+    mockIpc(() => [wobbleAt(2)]);
+
+    const group = await renderState.loadRenderScene();
+    await Promise.resolve();
+    mockedInvoke.mockClear();
+
+    await renderState.setStageTime(5);
+
+    expect(mockedInvoke).toHaveBeenCalledWith("get_animated_pose", {
+      stageId: stageState.activeStageId,
+      time: 5,
+    });
+    const wrapper = group!.children.find((child) => child.name === "/Scene/Wobble")!;
+    expect(wrapper.matrix.elements[12]).toBe(2);
   });
 
   it("steps the single-pose path for a code the batch did not cover", async () => {
