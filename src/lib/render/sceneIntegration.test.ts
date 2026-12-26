@@ -11,18 +11,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (path: string) => `asset://${path}`,
 }));
 
-const shadowRequest = vi.hoisted(() => vi.fn());
-vi.mock("../three/shadowMapUpdate", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../three/shadowMapUpdate")>();
-  return {
-    ...actual,
-    requestShadowUpdate: () => {
-      shadowRequest();
-      actual.requestShadowUpdate();
-    },
-  };
-});
-
 import * as THREE from "three";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { invoke } from "@tauri-apps/api/core";
@@ -100,7 +88,6 @@ beforeEach(() => {
   renderState.status = "idle";
   renderState.timeCodes = [];
   stageState.selectedPath = null;
-  shadowRequest.mockClear();
   consumeShadowUpdate();
   stageState.stageInfo = {
     start_time_code: 0,
@@ -1079,44 +1066,6 @@ describe("integrateScene", () => {
     integrateScene(kit, namedGroup("/Scene/Shape").group);
 
     expect(kit.camera.fov).toBe(40);
-  });
-
-  it("requests a presentation once the built group is attached to the scene", () => {
-    const kit = integrateKit();
-    const group = namedGroup("/Scene/Shape").group;
-    const order: string[] = [];
-    shadowRequest.mockImplementation(() => order.push("request"));
-    const add = kit.scene!.add.bind(kit.scene);
-    vi.spyOn(kit.scene!, "add").mockImplementation((...objects) => {
-      if (objects.includes(group)) order.push("attach");
-      return add(...objects);
-    });
-
-    integrateScene(kit, group);
-
-    const attach = order.indexOf("attach");
-    expect(attach).toBeGreaterThanOrEqual(0);
-    expect(order.slice(attach + 1)).toContain("request");
-  });
-
-  it("does not present a superseded load's group", async () => {
-    let resolveStale!: (group: null) => void;
-    const stale = new Promise<null>((resolve) => (resolveStale = resolve));
-    const loadSpy = vi
-      .spyOn(renderState, "loadRenderScene")
-      .mockImplementationOnce(() => stale)
-      .mockImplementationOnce(async () => null);
-    const staleKit = integrateKit();
-    const firstLoad = loadRustScene(staleKit);
-    await loadRustScene(integrateKit());
-    shadowRequest.mockClear();
-
-    resolveStale(null);
-    await firstLoad;
-
-    expect(staleKit.scene!.children).toHaveLength(0);
-    expect(shadowRequest).not.toHaveBeenCalled();
-    loadSpy.mockRestore();
   });
 
   it("requests a shadow redraw for the new geometry", () => {

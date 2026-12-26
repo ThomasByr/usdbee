@@ -239,8 +239,6 @@ async function loadRenderTexture(
     }
   });
   if (charge) await textureAttachPacer.wait(textureUploadBytes(texture));
-  // Every released texture presents on the loop's next tick.
-  requestShadowUpdate();
   return texture;
 }
 

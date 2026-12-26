@@ -275,8 +275,6 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
   }
 
   viewer.scene!.add(group);
-  // The attached group presents immediately, its fallback materials still untextured.
-  requestShadowUpdate();
   setupAudio(viewer, group);
 
   // F4/F5: one light and camera fetch per load, whatever the lighting
