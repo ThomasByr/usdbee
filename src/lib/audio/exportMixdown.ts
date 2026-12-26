@@ -110,6 +110,8 @@ async function encodeRendered(rendered: AudioBuffer): Promise<ExportedAudioTrack
       const bytes = new Uint8Array(chunk.byteLength);
       chunk.copyTo(bytes);
       const samples = Math.round(((chunk.duration ?? 0) * SAMPLE_RATE) / 1e6);
+      // Encoders may emit null/zero-duration chunks; the Rust parser rejects samples === 0.
+      if (samples === 0) return;
       frames.push({ bytes, samples });
     },
     error: (error) => {

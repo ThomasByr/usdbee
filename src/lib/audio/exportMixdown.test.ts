@@ -56,6 +56,7 @@ interface HarnessOptions {
   renderedLength?: number;
   decodeOutcomes?: Array<"ok" | "fail">;
   bufferDuration?: number;
+  chunkDurations?: Array<number | null>;
 }
 
 function makeBuffer(duration: number): FakeBuffer {
@@ -177,7 +178,7 @@ function installHarness(options: HarnessOptions = {}) {
       private readonly callbacks: {
         output: (chunk: {
           byteLength: number;
-          duration: number;
+          duration: number | null;
           copyTo: (target: Uint8Array) => void;
         }) => void;
         error: (error: unknown) => void;
@@ -194,9 +195,10 @@ function installHarness(options: HarnessOptions = {}) {
         return;
       }
       const bytes = new Uint8Array([data.init.numberOfFrames % 256, 7, 9]);
+      const overridden = options.chunkDurations?.[record.audioData.length - 1];
       this.callbacks.output({
         byteLength: bytes.length,
-        duration: (data.init.numberOfFrames * 1e6) / SAMPLE_RATE,
+        duration: overridden === undefined ? (data.init.numberOfFrames * 1e6) / SAMPLE_RATE : overridden,
         copyTo: (target) => target.set(bytes),
       });
     }
@@ -348,6 +350,27 @@ describe("mixdownExportAudio slicing and encoding", () => {
     expect(track!.frames).toHaveLength(3);
     expect(track!.frames.map((frame) => frame.samples)).toEqual([1024, 1024, 2]);
     expect(Array.from(track!.frames[2].bytes)).toEqual([2, 7, 9]);
+  });
+
+  it("skips chunks with null or zero duration and keeps only valid frames", async () => {
+    const { record } = installHarness({ renderedLength: 2050, chunkDurations: [null, 0] });
+
+    const track = await mixdownExportAudio([src({})], CLOCK);
+
+    expect(record.audioData).toHaveLength(3);
+    expect(track).not.toBeNull();
+    expect(track!.frames).toHaveLength(1);
+    expect(track!.frames.map((frame) => frame.samples)).toEqual([2]);
+    expect(Array.from(track!.frames[0].bytes)).toEqual([2, 7, 9]);
+  });
+
+  it("returns null with one warning when every chunk has zero samples", async () => {
+    installHarness({ renderedLength: 2050, chunkDurations: [null, null, null] });
+
+    const track = await mixdownExportAudio([src({})], CLOCK);
+
+    expect(track).toBeNull();
+    expect(warnings()).toHaveLength(1);
   });
 
   it("warns and returns null when the encoder signals an error", async () => {
