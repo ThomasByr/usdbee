@@ -21,6 +21,28 @@ export function isLoopingMode(mode: string): boolean {
   return LOOP_MODES.has(mode);
 }
 
+function normalizeMode(mode: string): string {
+  return KNOWN_MODES.has(mode) ? mode : "onceFromStart";
+}
+
+export function resolveWindow(
+  source: AudioSourceInfo,
+  stage: { stageStart: number; stageEnd: number },
+): { ws: number; we: number } {
+  const mode = normalizeMode(source.playback_mode);
+  const usesEndTime = mode === "onceFromStartToEnd" || mode === "loopFromStartToEnd";
+  let ws = mode === "loopFromStage" ? stage.stageStart : source.start_time;
+  let we = Infinity;
+  if (usesEndTime) we = source.end_time;
+  else if (mode === "loopFromStart" || mode === "loopFromStage") we = stage.stageEnd;
+
+  if (usesEndTime && source.end_time < source.start_time) {
+    ws = source.end_time;
+    we = source.start_time;
+  }
+  return { ws, we };
+}
+
 export function sourcePlaybackAt(
   source: AudioSourceInfo,
   clock: PlaybackClock,
@@ -30,14 +52,14 @@ export function sourcePlaybackAt(
     return { active: false, offsetSeconds: 0 };
   }
 
-  const mode = KNOWN_MODES.has(source.playback_mode) ? source.playback_mode : "onceFromStart";
-  const window = playbackWindow(source, clock, mode);
-  if (clock.time < window.start || clock.time >= window.end) {
+  const mode = normalizeMode(source.playback_mode);
+  const window = resolveWindow(source, clock);
+  if (clock.time < window.ws || clock.time >= window.we) {
     return { active: false, offsetSeconds: 0 };
   }
 
-  const elapsed = (clock.time - window.start) / clock.tcps;
-  if (!window.looping) {
+  const elapsed = (clock.time - window.ws) / clock.tcps;
+  if (!isLoopingMode(mode)) {
     const offsetSeconds = source.media_offset + elapsed;
     const active = fileDuration === null || offsetSeconds < fileDuration;
     return { active, offsetSeconds };
@@ -56,23 +78,4 @@ export function sourcePlaybackAt(
     active: true,
     offsetSeconds: ((remainder % fileDuration) + fileDuration) % fileDuration,
   };
-}
-
-function playbackWindow(
-  source: AudioSourceInfo,
-  clock: PlaybackClock,
-  mode: string,
-): { start: number; end: number; looping: boolean } {
-  const looping = isLoopingMode(mode);
-  let start = mode === "loopFromStage" ? clock.stageStart : source.start_time;
-  let end = Infinity;
-  if (mode === "onceFromStartToEnd" || mode === "loopFromStartToEnd") end = source.end_time;
-  else if (mode === "loopFromStart" || mode === "loopFromStage") end = clock.stageEnd;
-
-  const usesEndTime = mode === "onceFromStartToEnd" || mode === "loopFromStartToEnd";
-  if (usesEndTime && source.end_time < source.start_time) {
-    start = source.end_time;
-    end = source.start_time;
-  }
-  return { start, end, looping };
 }

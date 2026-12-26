@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AudioSourceInfo } from "../stage/types";
-import { isLoopingMode, sourcePlaybackAt, type PlaybackClock } from "./playbackWindow";
+import { isLoopingMode, resolveWindow, sourcePlaybackAt, type PlaybackClock } from "./playbackWindow";
 
 const CLOCK: Omit<PlaybackClock, "time"> = { stageStart: 0, stageEnd: 2400, tcps: 24 };
 
@@ -130,6 +130,45 @@ describe("sourcePlaybackAt", () => {
     const source = src({ playback_mode: "loopFromStart", start_time: 0 });
     expect(sourcePlaybackAt(source, at(100, { stageStart: 100, stageEnd: 100 }), 10).active).toBe(false);
     expect(sourcePlaybackAt(source, at(50, { stageStart: 100, stageEnd: 90 }), 10).active).toBe(false);
+  });
+});
+
+describe("resolveWindow", () => {
+  const stage = { stageStart: 100, stageEnd: 2400 };
+
+  it("resolves onceFromStart to an open-ended window", () => {
+    const source = src({ playback_mode: "onceFromStart", start_time: 480, end_time: 960 });
+    expect(resolveWindow(source, stage)).toEqual({ ws: 480, we: Infinity });
+  });
+
+  it("resolves onceFromStartToEnd to the authored end", () => {
+    const source = src({ playback_mode: "onceFromStartToEnd", start_time: 240, end_time: 960 });
+    expect(resolveWindow(source, stage)).toEqual({ ws: 240, we: 960 });
+  });
+
+  it("resolves loopFromStart to the stage end", () => {
+    const source = src({ playback_mode: "loopFromStart", start_time: 240 });
+    expect(resolveWindow(source, stage)).toEqual({ ws: 240, we: 2400 });
+  });
+
+  it("resolves loopFromStartToEnd to the authored end", () => {
+    const source = src({ playback_mode: "loopFromStartToEnd", start_time: 240, end_time: 960 });
+    expect(resolveWindow(source, stage)).toEqual({ ws: 240, we: 960 });
+  });
+
+  it("resolves loopFromStage to the whole stage", () => {
+    const source = src({ playback_mode: "loopFromStage", start_time: 1000, end_time: 2000 });
+    expect(resolveWindow(source, stage)).toEqual({ ws: 100, we: 2400 });
+  });
+
+  it("swaps an inverted window", () => {
+    const source = src({ playback_mode: "onceFromStartToEnd", start_time: 960, end_time: 240 });
+    expect(resolveWindow(source, stage)).toEqual({ ws: 240, we: 960 });
+  });
+
+  it("falls back to onceFromStart for an unknown mode", () => {
+    const source = src({ playback_mode: "vendorLoop", start_time: 240, end_time: 480 });
+    expect(resolveWindow(source, stage)).toEqual({ ws: 240, we: Infinity });
   });
 });
 
