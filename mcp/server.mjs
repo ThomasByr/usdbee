@@ -28,7 +28,15 @@ const vec3 = z.array(z.number()).length(3);
  */
 function argSchema(arg) {
   const base =
-    arg.type === "vec3" ? vec3 : arg.type === "string" ? z.string() : arg.int ? z.number().int() : z.number();
+    arg.type === "vec3"
+      ? vec3
+      : arg.type === "string"
+        ? z.string()
+        : arg.type === "boolean"
+          ? z.boolean()
+          : arg.int
+            ? z.number().int()
+            : z.number();
   const described = arg.describe ? base.describe(arg.describe) : base;
   return arg.optional ? described.optional() : described;
 }

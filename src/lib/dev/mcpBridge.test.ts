@@ -5,7 +5,15 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const exportProbe = vi.hoisted(() => ({ runExport: vi.fn() }));
+
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/path", () => ({
+  tempDir: vi.fn(async () => "/tmp"),
+  join: vi.fn(async (...parts: string[]) => parts.join("/")),
+}));
+// The export itself has its own suite; here it only has to be reachable.
+vi.mock("#lib/three/VideoExporter.js", () => ({ runExport: exportProbe.runExport }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
 vi.mock("#lib/stage/stageState.svelte.js", () => {
   const stageState = {
@@ -30,6 +38,7 @@ vi.mock("#lib/render/renderState.svelte.js", () => ({
     hasAnimated: false,
     setStageTime: vi.fn(async () => {}),
   },
+  toAbsoluteTime: (offset: number, start: number) => offset + start,
 }));
 vi.mock("#lib/state/tabsState.svelte.js", () => ({
   tabsState: { openTab: vi.fn(async () => {}), closeConfirmed: vi.fn(async () => {}) },
@@ -164,6 +173,9 @@ function viewer(): BridgeViewer {
     savedView: null,
     activeCameraIndex: -1,
     usdCameras: [],
+    animationDuration: 4,
+    animationProgress: 0,
+    showExportModal: false,
   } as unknown as BridgeViewer;
 }
 
@@ -193,6 +205,7 @@ beforeEach(() => {
   tabs.closeConfirmed.mockReset();
   state.time = 5;
   orchestrator.modalError = null;
+  exportProbe.runExport.mockReset();
   frameDiag.reset();
 });
 
@@ -585,6 +598,80 @@ describe("variants", () => {
     });
     expect(stage.setVariantSelectionAt).toHaveBeenCalledWith("/World/Chair", "look", "metal");
     expect(stage.refreshVariantInventory).toHaveBeenCalled();
+  });
+});
+
+describe("usdbee_export_video", () => {
+  const STATS = {
+    frames: 3,
+    fps: 30,
+    width: 1280,
+    height: 720,
+    poseMs: 5,
+    drawMs: 6,
+    captureMs: 7,
+    bytes: 1234,
+  };
+
+  it("runs runExport on the page wiring and returns the timing", async () => {
+    exportProbe.runExport.mockImplementation(async (context: any, _config: any, callbacks: any) => {
+      await context.onBeforeFrame(2);
+      callbacks.onComplete();
+      return STATS;
+    });
+    state.setStageTime.mockClear();
+    const view = viewer();
+
+    const result = (await call(view, "usdbee_export_video", {
+      fps: 24,
+      quality: 0.7,
+      cropStart: 1,
+      cropEnd: 4,
+      loop: true,
+      outPath: "/tmp/out.mp4",
+    })) as Record<string, unknown>;
+
+    const [context, config] = exportProbe.runExport.mock.calls[0] as [any, any];
+    expect(context.renderer).toBe(view.renderer);
+    expect(context.playbackRate).toBe(24);
+    expect(config).toMatchObject({
+      format: "mp4",
+      quality: 0.7,
+      fps: 24,
+      resolution: { width: 1280, height: 720 },
+      mp4Crop: { start: 1, end: 4 },
+      loop: true,
+      outPath: "/tmp/out.mp4",
+    });
+    // The frame hook steps the stage playhead in absolute time codes.
+    expect(state.setStageTime).toHaveBeenCalledWith(2);
+    expect(typeof result.wallMs).toBe("number");
+    expect(result).toMatchObject({ ...STATS, outPath: "/tmp/out.mp4" });
+  });
+
+  it("defaults to a temp file and parks the viewport loop while exporting", async () => {
+    const view = viewer();
+    let parkedDuringRun = false;
+    exportProbe.runExport.mockImplementation(async () => {
+      parkedDuringRun = view.showExportModal;
+      return STATS;
+    });
+
+    const result = (await call(view, "usdbee_export_video", {})) as Record<string, unknown>;
+
+    expect(parkedDuringRun).toBe(true);
+    expect(view.showExportModal).toBe(false);
+    expect(result.outPath).toMatch(/^\/tmp\/usdbee-export-\d+\.mp4$/);
+    expect((exportProbe.runExport.mock.calls[0][1] as any).mp4Crop).toBeUndefined();
+  });
+
+  it("surfaces an export failure as a contract error", async () => {
+    exportProbe.runExport.mockImplementation(async (_context: any, _config: any, callbacks: any) => {
+      callbacks.onError("encoder unavailable");
+      return STATS;
+    });
+
+    await expect(call(viewer(), "usdbee_export_video", {})).rejects.toThrow("encoder unavailable");
   });
 });
 

@@ -5,6 +5,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { join, tempDir } from "@tauri-apps/api/path";
 import * as THREE from "three";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { renderState, stepFrameTime } from "#lib/render/renderState.svelte.js";
@@ -15,6 +16,8 @@ import { authorLocalTransform } from "#lib/render/gizmoCommit.svelte.js";
 import { bindSelectionBox } from "#lib/render/sceneIntegration.js";
 import * as frameDiag from "#lib/perf/frameDiag.js";
 import { renderWithShadowUpdate, requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
+import { runExport } from "#lib/three/VideoExporter.js";
+import { exportContext } from "#lib/three/exportContext.js";
 import { upAxisRotation } from "#lib/stage/upAxis.js";
 import { nextCameraChoice } from "#lib/stage/cameraCycle.js";
 import { showCameraNotice } from "#lib/state/cameraNotice.svelte.js";
@@ -53,6 +56,9 @@ export interface BridgeViewer {
   stageCameras: CameraInfo[];
   sceneCenter: THREE.Vector3;
   sceneSize: number;
+  animationDuration: number;
+  animationProgress: number;
+  showExportModal: boolean;
 }
 
 // A palette click runs without a mounted viewport or an open stage, where the
@@ -60,6 +66,7 @@ export interface BridgeViewer {
 const NEEDS_VIEWER = new Set([
   "play",
   "pause",
+  "usdbee_export_video",
   "screenshot",
   "select_node",
   "set_camera",
@@ -76,6 +83,7 @@ const NEEDS_STAGE = new Set([
   "list_variants",
   "set_variant",
   "set_time",
+  "usdbee_export_video",
 ]);
 
 export function numberArg(value: unknown): number | null {
@@ -440,6 +448,72 @@ function boxReport(viewer: BridgeViewer) {
   };
 }
 
+// Fixed probe size so export timings compare across runs and window sizes.
+const EXPORT_WIDTH = 1280;
+const EXPORT_HEIGHT = 720;
+const EXPORT_DEFAULT_DURATION = 2;
+
+// Runs the real mp4 export on the loaded scene with the page's own export
+// wiring and reports where the wall time went.
+async function exportVideo(viewer: BridgeViewer, args: Record<string, unknown>) {
+  const cropStart = numberArg(args.cropStart);
+  const cropEnd = numberArg(args.cropEnd);
+  const outPath =
+    typeof args.outPath === "string" && args.outPath.trim() !== ""
+      ? args.outPath
+      : await join(await tempDir(), `usdbee-export-${Date.now()}.mp4`);
+  const mp4Crop =
+    cropStart === null && cropEnd === null
+      ? undefined
+      : {
+          start: cropStart ?? 0,
+          end: cropEnd ?? (viewer.animationDuration || EXPORT_DEFAULT_DURATION),
+        };
+
+  let failure: string | null = null;
+  // The modal's open flag is what parks the viewport loop and its resize
+  // observer while the exporter owns the renderer.
+  const wasParked = viewer.showExportModal;
+  viewer.showExportModal = true;
+  const startedAt = performance.now();
+  try {
+    const stats = await runExport(
+      exportContext(viewer),
+      {
+        format: "mp4",
+        quality: numberArg(args.quality) ?? undefined,
+        fps: numberArg(args.fps) ?? undefined,
+        resolution: { width: EXPORT_WIDTH, height: EXPORT_HEIGHT },
+        mp4Crop,
+        loop: args.loop === true,
+        outPath,
+      },
+      {
+        onProgress: () => {},
+        onComplete: () => {},
+        onError: (msg) => {
+          failure = msg;
+        },
+      },
+    );
+    if (failure !== null) throw new Error(failure);
+    return {
+      wallMs: performance.now() - startedAt,
+      frames: stats.frames,
+      fps: stats.fps,
+      width: stats.width,
+      height: stats.height,
+      poseMs: stats.poseMs,
+      captureMs: stats.captureMs,
+      drawMs: stats.drawMs,
+      bytes: stats.bytes,
+      outPath,
+    };
+  } finally {
+    viewer.showExportModal = wasParked;
+  }
+}
+
 function screenshot(viewer: BridgeViewer) {
   if (!viewer.renderer) throw new Error("viewport not ready");
   const camera = viewer.activeCameraIndex >= 0 ? viewer.usdCameras[viewer.activeCameraIndex] : viewer.camera;
@@ -538,6 +612,8 @@ export async function dispatchCommand(
       await stageState.refreshVariantInventory();
       return { variants: stageState.variantInventory };
     }
+    case "usdbee_export_video":
+      return exportVideo(view, args);
     case "set_variant": {
       const path = typeof args.path === "string" ? args.path : "";
       const variantSet = typeof args.variant_set === "string" ? args.variant_set : "";

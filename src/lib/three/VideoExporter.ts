@@ -77,6 +77,22 @@ export interface ExportConfig {
   mp4Crop?: { start: number; end: number };
   loop?: boolean;
   exportSound?: boolean;
+  // Dev bridge probe: write straight here instead of opening the save dialog.
+  outPath?: string;
+  fps?: number;
+}
+
+// Where one mp4 run spent its wall time: the accumulator the dev bridge reads
+// to measure export speed.
+export interface ExportStats {
+  frames: number;
+  fps: number;
+  width: number;
+  height: number;
+  poseMs: number;
+  drawMs: number;
+  captureMs: number;
+  bytes: number;
 }
 
 export type ExportPhase = "render" | "export";
@@ -91,7 +107,7 @@ export async function runExport(
   context: ExportContext,
   config: ExportConfig,
   callbacks: ExportCallbacks,
-): Promise<void> {
+): Promise<ExportStats> {
   const {
     renderer,
     scene,
@@ -107,6 +123,16 @@ export async function runExport(
 
   const width = format === "mp4" ? encodeDimension(resolution.width) : resolution.width;
   const height = format === "mp4" ? encodeDimension(resolution.height) : resolution.height;
+  const stats: ExportStats = {
+    frames: 0,
+    fps: 0,
+    width,
+    height,
+    poseMs: 0,
+    drawMs: 0,
+    captureMs: 0,
+    bytes: 0,
+  };
 
   // Save current state
   const oldSize = renderer.getSize(new THREE.Vector2());
@@ -174,14 +200,16 @@ export async function runExport(
       }
       onComplete();
     } else if (format === "mp4") {
-      const path = await save({
-        filters: [
-          {
-            name: "Video",
-            extensions: ["mp4"],
-          },
-        ],
-      });
+      const path =
+        config.outPath ??
+        (await save({
+          filters: [
+            {
+              name: "Video",
+              extensions: ["mp4"],
+            },
+          ],
+        }));
 
       throwIfAborted(signal);
 
@@ -192,7 +220,8 @@ export async function runExport(
 
         const startTime = config.mp4Crop ? config.mp4Crop.start : 0;
         const endTime = config.mp4Crop ? config.mp4Crop.end : animationDuration || 2;
-        const fps = ENCODE_FPS;
+        const fps = config.fps ?? ENCODE_FPS;
+        stats.fps = fps;
         // With a playhead driver the crop range is playhead units and the
         // rate converts frames to real-time seconds.
         const rate = onBeforeFrame && playbackRate ? playbackRate : 1;
@@ -309,13 +338,18 @@ export async function runExport(
                 await priming;
               }
               throwIfAborted(signal);
+              const poseStartedAt = performance.now();
               await onBeforeFrame(frameTime(i));
+              stats.poseMs += performance.now() - poseStartedAt;
               throwIfAborted(signal);
             }
+            const drawStartedAt = performance.now();
             drawFrame();
+            stats.drawMs += performance.now() - drawStartedAt;
 
             // The awaits below turn the event loop, so the Svelte UI still
             // updates without an extra per-frame timeout.
+            const captureStartedAt = performance.now();
             const capture = captureJpeg(renderer.domElement, scratch);
             // Launch the next window a couple of frames before this one runs
             // out, so its batch latency hides behind the remaining frames'
@@ -327,6 +361,8 @@ export async function runExport(
               windowPromise = primeWindow(nextFrom);
             }
             const array = await capture;
+            stats.captureMs += performance.now() - captureStartedAt;
+            stats.frames++;
             throwIfAborted(signal);
 
             // The previous frame's encode must settle before the next invoke:
@@ -335,7 +371,9 @@ export async function runExport(
             if (pendingEncode) {
               const encoding = pendingEncode;
               pendingEncode = null;
+              const encodeStartedAt = performance.now();
               await encoding;
+              stats.captureMs += performance.now() - encodeStartedAt;
               throwIfAborted(signal);
             }
 
@@ -349,11 +387,15 @@ export async function runExport(
             encoding.catch(() => {});
             pendingEncode = encoding;
           }
-          if (pendingEncode) await pendingEncode;
+          if (pendingEncode) {
+            const encodeStartedAt = performance.now();
+            await pendingEncode;
+            stats.captureMs += performance.now() - encodeStartedAt;
+          }
 
           onProgress("Rendering Frames...", 100, "render");
           onProgress("Encoding MP4...", 100, "export");
-          await invoke(
+          stats.bytes = await invoke<number>(
             "video_encode_finish",
             {},
             {
@@ -428,4 +470,5 @@ export async function runExport(
       drawFrame();
     } catch {}
   }
+  return stats;
 }
