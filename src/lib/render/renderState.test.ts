@@ -3190,13 +3190,20 @@ describe("renderState audio sources", () => {
     });
     const before = audioSource({});
     const after = audioSource({ path: "/Scene/Audio2", name: "Audio2" });
-    let current = before;
+    const nextAudio = deferred<AudioSourceInfo[]>();
+    const refreshAudioRequested = deferred<void>();
+    let audioCalls = 0;
     const calls: string[] = [];
     mockedInvoke.mockImplementation((async (cmd: string, args: any) => {
       calls.push(cmd);
       if (cmd === "get_scene_manifest") return [shape];
       if (cmd === "get_time_codes") return [];
-      if (cmd === "get_audio_sources") return [current];
+      if (cmd === "get_audio_sources") {
+        audioCalls += 1;
+        if (audioCalls === 1) return [before];
+        refreshAudioRequested.resolve();
+        return nextAudio.promise;
+      }
       if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
       if (cmd === "get_material_data") return { name: "Mat", surface: null };
       throw new Error(`unexpected command: ${cmd}`);
@@ -3205,9 +3212,14 @@ describe("renderState audio sources", () => {
     await renderState.loadRenderScene();
     expect(renderState.audioSources).toEqual([before]);
 
-    current = after;
     calls.length = 0;
-    await renderState.refreshAfterEdit(["/Scene/Shape"]);
+    const refreshing = renderState.refreshAfterEdit(["/Scene/Shape"]);
+    await refreshAudioRequested.promise;
+    // The edit-refresh path keeps the last list until the new fetch lands.
+    expect(renderState.audioSources).toEqual([before]);
+    expect(renderState.hasAudio).toBe(true);
+    nextAudio.resolve([after]);
+    await refreshing;
     expect(renderState.error).toBeNull();
     expect(calls).toContain("get_audio_sources");
     expect(renderState.audioSources).toEqual([after]);

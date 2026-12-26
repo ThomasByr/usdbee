@@ -1211,8 +1211,6 @@ export const renderState = $state({
     const generation = ++loadGeneration;
     const group = currentGroup;
     if (!group) return Promise.resolve(false);
-    this.audioSources = [];
-    this.hasAudio = false;
     // An edit changes geometry: buffered poses carry the pre-edit prims.
     frameDiag.onInvalidate("edit");
     invalidatePoseBuffer();

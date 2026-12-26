@@ -310,23 +310,29 @@ pub fn video_encode_audio(
     request: Request<'_>,
     state: State<'_, VideoEncodeState>,
 ) -> Result<(), String> {
-    let bytes = match request.body() {
-        InvokeBody::Raw(bytes) => bytes,
-        InvokeBody::Json(_) => return Err("video_encode_audio requires a raw body".into()),
-    };
     let id = session_id(&request)?;
-    let config = audio_config_header(&request)?;
-    let frames = parse_audio_frames(bytes)?;
     let mut sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
     let session = sessions
         .get_mut(&id)
         .ok_or_else(|| format!("no encode session with id {id}"))?;
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes,
+        InvokeBody::Json(_) => return Err("video_encode_audio requires a raw body".into()),
+    };
+    let config = audio_config_header(&request)?;
+    let frames = parse_audio_frames(bytes)?;
     match &mut session.audio {
         Some(audio) => {
             if let Some(config) = config {
                 if config != audio.config {
                     return Err(format!(
-                        "{AUDIO_HEADER} header conflicts with the session audio config"
+                        "audio config conflict: session has {}/{}/{}, got {}/{}/{}",
+                        audio.config.sample_rate,
+                        audio.config.channels,
+                        audio.config.bitrate,
+                        config.sample_rate,
+                        config.channels,
+                        config.bitrate
                     ));
                 }
             }
@@ -1685,7 +1691,18 @@ mod tests {
             Some("48000/2/128000"),
         )
         .expect_err("conflicting config must fail");
-        assert!(err.contains(AUDIO_HEADER), "names header: {err}");
+        assert!(
+            err.contains("audio config conflict"),
+            "names conflict: {err}"
+        );
+        assert!(
+            err.contains("48000/2/192000"),
+            "includes existing config: {err}"
+        );
+        assert!(
+            err.contains("48000/2/128000"),
+            "includes incoming config: {err}"
+        );
 
         let bytes = finish_to_bytes(&webview, id, "conflict.mp4");
         let (audio_id, _, track_count) = audio_track_info(bytes.clone());
@@ -1699,7 +1716,7 @@ mod tests {
     fn audio_command_rejects_unknown_session() {
         let app = mock_app();
         let webview = webview(&app);
-        let err = call_audio(
+        let mut err = call_audio(
             &webview,
             tauri::ipc::InvokeBody::Raw(audio_body(&[(1024, b"frame-0".as_slice())])),
             Some(999),
@@ -1708,6 +1725,15 @@ mod tests {
         .expect_err("unknown session must fail");
         assert!(err.contains("no encode session"), "readable error: {err}");
         assert!(err.contains("999"), "names session id: {err}");
+
+        err = call_audio(
+            &webview,
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(999),
+            Some("bad"),
+        )
+        .expect_err("unknown session must fail before body or header parsing");
+        assert!(err.contains("no encode session"), "readable error: {err}");
 
         let id = start_session(&webview, 16, 16, 30, None);
         call_audio(

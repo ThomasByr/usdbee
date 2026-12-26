@@ -747,5 +747,40 @@ describe("export sound", () => {
       "video_encode_finish",
     ]);
     expect(notificationStore.history.some((notice) => notice.kind === "warning")).toBe(true);
+    const warnings = notificationStore.history.filter((notice) => notice.kind === "warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].text).toContain("skipped");
+  });
+
+  it("warns that export audio is truncated when a later audio batch fails", async () => {
+    let audioCalls = 0;
+    tauri.onInvoke = (cmd) => {
+      if (cmd === "video_encode_audio" && ++audioCalls === 2) {
+        throw new Error("second audio batch failed");
+      }
+    };
+    audioExport.mixdown.mockResolvedValue(makeAudioTrack(130));
+    enableAudio();
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      makeContext([]),
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: 0.05 },
+        exportSound: true,
+      },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    expect(tauri.calls.filter((call) => call.cmd === "video_encode_audio")).toHaveLength(2);
+    const warnings = notificationStore.history.filter((notice) => notice.kind === "warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].text).toContain("Export audio truncated");
+    expect(warnings[0].text).toContain("second audio batch failed");
   });
 });

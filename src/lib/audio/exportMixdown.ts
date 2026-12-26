@@ -162,14 +162,14 @@ export async function mixdownExportAudio(
       return null;
     }
 
-    const decoded = await decodeSources(usable);
-    if (decoded.length === 0) return null;
-
     const rangeSeconds = (clock.rangeEnd - clock.rangeStart) / clock.tcps;
     if (!(clock.tcps > 0) || !(rangeSeconds > 0)) {
       warn("Export sound skipped: the export range has no duration.");
       return null;
     }
+
+    const decoded = await decodeSources(usable);
+    if (decoded.length === 0) return null;
 
     const frameCount = Math.ceil(rangeSeconds * SAMPLE_RATE);
     const ctx = new OfflineAudioContext(CHANNELS, frameCount, SAMPLE_RATE);

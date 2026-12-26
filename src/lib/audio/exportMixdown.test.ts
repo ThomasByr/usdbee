@@ -80,6 +80,7 @@ interface FakeBuffer {
 function installHarness(options: HarnessOptions = {}) {
   const record = {
     contexts: [] as Array<{ length: number; numberOfChannels: number; sampleRate: number }>,
+    destination: null as unknown,
     gains: [] as GainRecord[],
     sources: [] as BufferSourceRecord[],
     audioData: [] as AudioDataRecord[],
@@ -125,6 +126,7 @@ function installHarness(options: HarnessOptions = {}) {
       public sampleRate: number,
     ) {
       record.contexts.push({ length, numberOfChannels, sampleRate });
+      record.destination = this.destination;
     }
 
     createGain(): FakeGainNode {
@@ -306,6 +308,7 @@ describe("mixdownExportAudio scheduling", () => {
     expect(source.loopEnd).toBe(5);
     expect(source.connectedTo).toEqual([record.gains[0]]);
     expect(record.gains[0].connectedTo).toHaveLength(1);
+    expect(record.gains[0].connectedTo[0]).toBe(record.destination);
     expect(source.starts).toEqual([[0, 0]]);
     expect(source.stops).toEqual([[2]]);
     expect(record.encoderConfigs[0]).toEqual({
@@ -371,6 +374,38 @@ describe("mixdownExportAudio slicing and encoding", () => {
 
     expect(track).toBeNull();
     expect(warnings()).toHaveLength(1);
+    expect(warnings()[0].text).toContain("AAC encoder produced no audio");
+  });
+
+  it("returns null with one warning when no audio is audible in the export range", async () => {
+    const { record } = installHarness();
+    const source = src({
+      playback_mode: "onceFromStartToEnd",
+      start_time: 0,
+      end_time: 24,
+    });
+    const clock = { ...CLOCK, rangeStart: 48, rangeEnd: 96 };
+
+    const track = await mixdownExportAudio([source], clock);
+
+    expect(track).toBeNull();
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0].text).toContain("no audio is audible in the export range");
+    expect(record.sources).toHaveLength(0);
+  });
+
+  it.each([
+    ["non-positive tcps", { ...CLOCK, tcps: 0 }],
+    ["non-positive range", { ...CLOCK, rangeEnd: CLOCK.rangeStart }],
+  ])("rejects %s before fetching or decoding sources", async (_label, clock) => {
+    const { record } = installHarness();
+
+    const track = await mixdownExportAudio([src({})], clock);
+
+    expect(track).toBeNull();
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0].text).toContain("no duration");
+    expect(record.fetchedUrls).toHaveLength(0);
   });
 
   it("warns and returns null when the encoder signals an error", async () => {

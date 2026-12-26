@@ -196,6 +196,7 @@ export async function runExport(
           });
 
           if (config.exportSound) {
+            let uploadedFrames = 0;
             try {
               const info = stageState.stageInfo;
               const stageStart = info?.start_time_code ?? 0;
@@ -210,7 +211,8 @@ export async function runExport(
               if (track && track.frames.length > 0) {
                 let configSent = false;
                 for (let i = 0; i < track.frames.length; i += AUDIO_BATCH_FRAMES) {
-                  const body = encodeAudioBody(track.frames.slice(i, i + AUDIO_BATCH_FRAMES));
+                  const batch = track.frames.slice(i, i + AUDIO_BATCH_FRAMES);
+                  const body = encodeAudioBody(batch);
                   const headers: Record<string, string> = {
                     "x-usdbee-session": String(sessionId),
                   };
@@ -218,6 +220,7 @@ export async function runExport(
                     headers["x-usdbee-audio"] = `${track.sampleRate}/${track.channels}/${track.bitrate}`;
                   }
                   await invoke("video_encode_audio", body, { headers });
+                  uploadedFrames += batch.length;
                   configSent = true;
                 }
               }
@@ -225,7 +228,10 @@ export async function runExport(
               console.warn("usdbee: export audio upload failed:", e);
               notificationStore.push({
                 kind: "warning",
-                text: "Export sound skipped: the audio track could not be added.",
+                text:
+                  uploadedFrames > 0
+                    ? `Export audio truncated: ${e}`
+                    : "Export sound skipped: the audio track could not be added.",
               });
             }
           }

@@ -86,6 +86,18 @@ describe("AudioVolumeControl", () => {
     expect(renderedIcon()).toBe("volumeLow");
   });
 
+  it.each([
+    [39, "volumeLow"],
+    [40, "volumeMid"],
+    [74, "volumeMid"],
+    [75, "volumeHigh"],
+  ])("shows %s at volume %i", async (volume, expected) => {
+    playbackState.masterVolume = volume;
+    await mountControl();
+
+    expect(renderedIcon()).toBe(expected);
+  });
+
   it("shows the muted icon and Unmute label while muted, whatever the slider value", async () => {
     playbackState.masterVolume = 100;
     playbackState.muted = true;

@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
 
 const scene = vi.hoisted(() => ({
   installPlaybackDriver: vi.fn(),
+  syncAudio: vi.fn(),
 }));
 
 vi.mock("#lib/dev/transportKeepAlive.js", async () => {
@@ -77,7 +78,7 @@ vi.mock("#lib/render/sceneIntegration.js", () => ({
   syncSceneLights: vi.fn(),
   clearSceneLights: vi.fn(),
   sceneLightsActive: vi.fn(() => false),
-  syncAudio: vi.fn(),
+  syncAudio: scene.syncAudio,
   disposeAudioManager: vi.fn(),
   getAudioManager: () => null,
 }));
@@ -149,6 +150,7 @@ beforeEach(() => {
   dev.startMcpBridge.mockClear();
   dev.gate = Promise.resolve();
   scene.installPlaybackDriver.mockClear();
+  scene.syncAudio.mockClear();
   state.status = "idle";
   state.scrubInFlight = false;
   state.hasAudio = false;
@@ -184,6 +186,23 @@ describe("timeline bar", () => {
 
     expect(slider().value).toBe("40");
     expect(readout()).toContain("40");
+  });
+
+  it("syncs audio when a stage time is written externally", async () => {
+    const kit = viewer();
+    kit.hasAnimation = true;
+    kit.animationDuration = 100;
+    instance = mount(Viewport, {
+      target: document.body,
+      props: { viewer: kit, lightAzimuth: 0, lightElevation: 0, gizmoMode: "translate" },
+    });
+    await tick();
+    scene.syncAudio.mockClear();
+
+    state.setTime(40);
+    flushSync();
+
+    expect(scene.syncAudio).toHaveBeenCalledWith(kit, 40);
   });
 
   it("clears the drag flag when the drag is lost", async () => {

@@ -6,10 +6,6 @@ import { applyTransform } from "#lib/render/sceneBuilder.js";
 import { isLoopingMode, type PlaybackClock } from "./playbackWindow";
 import { planAudioActions } from "./planActions";
 
-export { planAudioActions };
-export type { AudioAction, AudioPlan } from "./planActions";
-export { AUDIO_SEEK_THRESHOLD_SECONDS } from "./planActions";
-
 export interface AudioManager {
   setSources(sources: AudioSourceInfo[]): void;
   update(time: number, playing: boolean): void;

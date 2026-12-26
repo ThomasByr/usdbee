@@ -378,6 +378,9 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
     // graphics settings (wireframe, env, transmission clamp, scales,
     // anisotropy) before returning, since the reactive sync did not rerun.
     syncGraphicsSettings(viewer);
+    // An in-place edit can change the stage's audio prims: reload the
+    // manager's sources without rebuilding the scene.
+    audioManager?.setSources(renderState.audioSources);
     // A material/edit refresh can change stage lights or cameras without a
     // structural rebuild: refetch them so Viewport's light-sync effect and
     // the look-through picker see the new stage answer.

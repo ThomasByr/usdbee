@@ -16,18 +16,21 @@ import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
 import { invoke } from "@tauri-apps/api/core";
 import {
   clearSceneLights,
+  disposeAudioManager,
+  getAudioManager,
   installPlaybackDriver,
   integrateScene,
   loadRustScene,
   refreshSceneAfterEdit,
   resetLoadedScene,
   sceneLightsActive,
+  syncAudio,
   syncGraphicsSettings,
   syncLightRig,
   syncSceneLights,
   type SceneLightSettings,
 } from "./sceneIntegration";
-import type { CameraInfo, LightInfo, PreviewSurface } from "../stage/types";
+import type { AudioSourceInfo, CameraInfo, LightInfo, PreviewSurface } from "../stage/types";
 import { clearUdimAtlases, convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 import { loadCachedTexture } from "./textureCache";
 import { applyMtlxResolution } from "../materialx/resolve";
@@ -1210,6 +1213,31 @@ describe("refreshSceneAfterEdit", () => {
     loadSpy.mockRestore();
   });
 
+  it("reloads the audio manager sources after an in-place edit refresh", async () => {
+    const kit = integrateKit();
+    const { group } = namedGroup("/Scene/Shape");
+    kit.scene!.add(group);
+    renderState.audioSources = [];
+    integrateScene(kit, group);
+    const manager = getAudioManager();
+    expect(manager).not.toBeNull();
+    const setSources = vi.spyOn(manager!, "setSources").mockImplementation(() => {});
+    const after = [{ path: "/Scene/Audio", name: "Audio" } as AudioSourceInfo];
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockImplementation(async () => {
+      renderState.audioSources = after;
+      return false;
+    });
+    try {
+      expect(await refreshSceneAfterEdit(kit, ["/Scene/Shape"])).toBe(false);
+      expect(setSources).toHaveBeenCalledTimes(1);
+      expect(setSources).toHaveBeenCalledWith(after);
+    } finally {
+      disposeAudioManager();
+      renderState.audioSources = [];
+      refreshSpy.mockRestore();
+    }
+  });
+
   it("refetches stage lights and cameras when a variant refresh patches in place", async () => {
     const kit = integrateKit();
     kit.stageLights = [];
@@ -1358,6 +1386,43 @@ describe("refreshSceneAfterEdit", () => {
       viewerSettings.envMapIntensity = previous.env;
       refreshSpy.mockRestore();
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("syncAudio", () => {
+  it("passes the stopped and playing state to the audio manager", () => {
+    const kit = integrateKit();
+    const { group } = namedGroup("/Scene/Shape");
+    kit.scene!.add(group);
+    renderState.audioSources = [];
+    integrateScene(kit, group);
+    const manager = getAudioManager();
+    expect(manager).not.toBeNull();
+    const update = vi.spyOn(manager!, "update");
+    const previousInfo = stageState.stageInfo;
+    const previousStatus = renderState.status;
+    try {
+      stageState.stageInfo = { start_time_code: 10 } as any;
+      renderState.status = "ready";
+      kit.isPlayingAnim = false;
+      kit.isDraggingAnim = false;
+
+      syncAudio(kit);
+      expect(update).toHaveBeenLastCalledWith(10, false);
+
+      kit.isPlayingAnim = true;
+      syncAudio(kit, 12);
+      expect(update).toHaveBeenLastCalledWith(12, true);
+
+      kit.isDraggingAnim = true;
+      syncAudio(kit, 14);
+      expect(update).toHaveBeenLastCalledWith(14, false);
+    } finally {
+      disposeAudioManager();
+      stageState.stageInfo = previousInfo;
+      renderState.status = previousStatus;
+      renderState.audioSources = [];
     }
   });
 });
