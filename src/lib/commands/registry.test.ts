@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { COMMANDS, commandTitle } from "./registry.mjs";
 
-const ALLOWED_TYPES = ["string", "number", "boolean", "vec3"];
+const ALLOWED_TYPES = ["string", "number", "vec3"];
 const AUTOCOMPLETE_KINDS = ["file_path", "prim_path"];
 
 const TAB_COMMANDS = {
@@ -41,7 +41,7 @@ describe("command registry", () => {
     }
   });
 
-  it("exposes the 23 bridge commands the MCP server registers", () => {
+  it("exposes the 22 bridge commands the MCP server registers", () => {
     const bridge = COMMANDS.filter((command) => command.mcp !== false);
     expect(bridge.map((command) => command.name)).toEqual([
       "status",
@@ -54,7 +54,6 @@ describe("command registry", () => {
       "open_variants",
       "list_variants",
       "set_variant",
-      "usdbee_export_video",
       "play",
       "pause",
       "set_time",
@@ -84,21 +83,6 @@ describe("command registry", () => {
     for (const name of ["open_variants", "list_variants", "set_variant"]) {
       expect(byName[name].mcp).not.toBe(false);
     }
-  });
-
-  it("declares the export probe command and its args", () => {
-    const byName = Object.fromEntries(COMMANDS.map((command) => [command.name, command]));
-    expect(byName.usdbee_export_video.args.map((arg) => arg.key)).toEqual([
-      "fps",
-      "quality",
-      "cropStart",
-      "cropEnd",
-      "loop",
-      "outPath",
-    ]);
-    expect(byName.usdbee_export_video.args.every((arg) => arg.optional)).toBe(true);
-    expect(byName.usdbee_export_video.args[4]).toMatchObject({ type: "boolean" });
-    expect(byName.usdbee_export_video.mcp).not.toBe(false);
   });
 
   it("carries the palette-only frame stepping commands", () => {

@@ -2,7 +2,7 @@
 // both the Node MCP server and the Svelte palette can load it.
 
 /**
- * @typedef {"string" | "number" | "boolean" | "vec3"} ArgType
+ * @typedef {"string" | "number" | "vec3"} ArgType
  * @typedef {"file_path" | "prim_path"} AutocompleteKind
  *
  * @typedef {object} Arg
@@ -107,24 +107,6 @@ export const COMMANDS = [
         type: "string",
         describe: "option name to select; empty string clears to (none)",
       },
-    ],
-  },
-  {
-    name: "usdbee_export_video",
-    description:
-      "Run the real MP4 export on the loaded scene and return its timing (dev performance probe; writes to a temp file when outPath is omitted).",
-    args: [
-      { key: "fps", type: "number", optional: true, describe: "frames per second, default 30" },
-      { key: "quality", type: "number", optional: true, describe: "encoder quality 0..1, default 0.5" },
-      { key: "cropStart", type: "number", optional: true, describe: "start offset, default 0" },
-      {
-        key: "cropEnd",
-        type: "number",
-        optional: true,
-        describe: "end offset, default the full animation",
-      },
-      { key: "loop", type: "boolean", optional: true, describe: "loop the encoded clip" },
-      { key: "outPath", type: "string", optional: true, describe: "output file; default a temp file" },
     ],
   },
   { name: "play", description: "Start timeline playback.", args: [] },

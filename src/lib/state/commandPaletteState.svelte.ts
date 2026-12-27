@@ -180,13 +180,6 @@ export const paletteState = $state({
         args[arg.key] = value;
         continue;
       }
-      if (arg.type === "boolean") {
-        if (raw !== "true" && raw !== "false") {
-          return this.reject(index, `${arg.key} must be true or false`);
-        }
-        args[arg.key] = raw === "true";
-        continue;
-      }
       if (arg.type === "vec3") {
         const parts = raw.split(/[\s,]+/).map(Number);
         if (parts.length !== 3 || !parts.every(Number.isFinite)) {
