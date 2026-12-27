@@ -223,9 +223,11 @@
         },
       );
     } finally {
-      // Success, error and throw all leave through the same restore.
+      // Success, error, cancel and throw all leave through the same restore,
+      // so the export button and progress bar never stick.
       if (exportAbort === abort) exportAbort = null;
       isExporting = false;
+      loadOrchestrator.loadingProgress = null;
       void closeExport();
     }
   }

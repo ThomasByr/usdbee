@@ -25,3 +25,18 @@ describe("+page.svelte RenderingTab bindings", () => {
     }
   });
 });
+
+describe("handleExport cleanup", () => {
+  const start = page.indexOf("async function handleExport");
+  const end = page.indexOf("// The stage's composition messages", start);
+  const handleExport = page.slice(start, end);
+  const finallyStart = handleExport.indexOf("finally {");
+  const finallyBlock = handleExport.slice(finallyStart);
+
+  it("clears loadingProgress on every exit, including cancel", () => {
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(finallyStart).toBeGreaterThan(-1);
+    expect(finallyBlock).toContain("loadOrchestrator.loadingProgress = null");
+  });
+});
