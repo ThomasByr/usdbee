@@ -19,6 +19,16 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new ExportCancelled("Export cancelled");
 }
 
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new ExportCancelled("Export cancelled"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new ExportCancelled("Export cancelled"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
 const ENCODE_FPS = 30;
 const ENCODE_DIMENSION_STEP = 16;
 const MIN_ENCODE_DIMENSION = 16;
@@ -261,17 +271,23 @@ export async function runExport(
           const frameTime = (index: number) => startTime + (index * rate) / fps;
           // Export-owned pose windows: one batch invoke per POSE_PREFETCH
           // frames, primed for the absolute times onBeforeFrame steps to.
-          // Out-of-stage times would make the backend omit frames and the
-          // split reject the whole window, so they are filtered here. A failed
-          // or malformed window is swallowed; the frame's setStageTime then
+          // Times outside the stage or authored key range are omitted by the
+          // backend, which would break the batch split, so they are excluded
+          // here and left to per-frame setStageTime. A failed or malformed
+          // window is swallowed; the frame's setStageTime then
           // falls back to its per-pose fetch. The epoch is captured at issue so
           // a window landing after an edit cleared the buffer is dropped.
           const primeWindow = (from: number): Promise<void> => {
             const count = Math.min(POSE_PREFETCH, totalFrames - from);
+            const codes = renderState.timeCodes;
+            const firstCode = codes.length > 0 ? codes[0] : -Infinity;
+            const lastCode = codes.length > 0 ? codes[codes.length - 1] : Infinity;
             const times: number[] = [];
             for (let slot = 0; slot < count; slot++) {
               const time = stageStart + frameTime(from + slot);
-              if (time >= stageStart && time <= stageEnd) times.push(time);
+              if (time >= stageStart && time <= stageEnd && time >= firstCode && time <= lastCode) {
+                times.push(time);
+              }
             }
             if (times.length === 0) return Promise.resolve();
             const epoch = currentExportPoseEpoch();
@@ -306,7 +322,7 @@ export async function runExport(
               if (windowPromise && i >= windowPromiseFrom) {
                 const priming = windowPromise;
                 windowPromise = null;
-                await priming;
+                await abortable(priming, signal);
               }
               throwIfAborted(signal);
               await onBeforeFrame(frameTime(i));

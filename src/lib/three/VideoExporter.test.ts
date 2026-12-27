@@ -23,7 +23,7 @@ const poseHooks = vi.hoisted(() => ({
 
 const audioExport = vi.hoisted(() => ({
   mixdown: vi.fn(),
-  renderState: { audioSources: [] as unknown[], hasAudio: false },
+  renderState: { audioSources: [] as unknown[], hasAudio: false, timeCodes: [] as number[] },
   stageState: {
     stageInfo: null as {
       start_time_code: number;
@@ -146,6 +146,7 @@ beforeEach(() => {
   audioExport.mixdown.mockReset();
   audioExport.renderState.audioSources = [];
   audioExport.renderState.hasAudio = false;
+  audioExport.renderState.timeCodes = [];
   audioExport.stageState.stageInfo = null;
   notificationStore.clearAll();
 });
@@ -668,6 +669,89 @@ describe("export pose batching and pipelining", () => {
     expect((batches[0].args as { times: number[] }).times).toEqual(
       Array.from({ length: 5 }, (_, i) => 10 + i / 30),
     );
+  });
+
+  it("bounds pose windows by the authored key codes", async () => {
+    audioExport.stageState.stageInfo = {
+      start_time_code: 0,
+      end_time_code: 100,
+      time_codes_per_second: 24,
+    };
+    audioExport.renderState.timeCodes = [0, 1];
+    const totalFrames = POSE_PREFETCH + 24;
+    const context = makeContext([]);
+    const steps: number[] = [];
+    context.onBeforeFrame = (t) => {
+      steps.push(t);
+    };
+    const errors: string[] = [];
+    const completed = vi.fn();
+
+    await runExport(
+      context,
+      {
+        format: "mp4",
+        resolution: { width: 16, height: 16 },
+        mp4Crop: { start: 0, end: totalFrames / 30 },
+      },
+      { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+    );
+
+    expect(errors).toEqual([]);
+    expect(completed).toHaveBeenCalledTimes(1);
+    const batches = tauri.calls.filter((call) => call.cmd === "get_animated_pose_batch");
+    expect(batches.length).toBeGreaterThan(0);
+    for (const batch of batches) {
+      for (const time of (batch.args as { times: number[] }).times) {
+        expect(time).toBeGreaterThanOrEqual(0);
+        expect(time).toBeLessThanOrEqual(1);
+      }
+    }
+    expect(steps.slice(0, totalFrames)).toHaveLength(totalFrames);
+    expect(tauri.calls.some((call) => call.cmd === "video_encode_finish")).toBe(true);
+  });
+
+  it("stops waiting on a pending pose window when the modal closes", async () => {
+    const abort = new AbortController();
+    const invokeMock = vi.mocked(invoke);
+    const original = invokeMock.getMockImplementation()!;
+    let batchIssued = false;
+    invokeMock.mockImplementation(async (cmd: string, args?: any, options?: any) => {
+      if (cmd === "get_animated_pose_batch") {
+        batchIssued = true;
+        return new Promise(() => {});
+      }
+      return original(cmd, args, options);
+    });
+
+    try {
+      const context = makeContext([]);
+      context.signal = abort.signal;
+      context.onBeforeFrame = () => {};
+      const errors: string[] = [];
+      const completed = vi.fn();
+
+      const run = runExport(
+        context,
+        { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.05 } },
+        { onProgress: () => {}, onComplete: completed, onError: (msg) => errors.push(msg) },
+      );
+      await vi.waitFor(() => expect(batchIssued).toBe(true));
+      abort.abort();
+      const outcome = await Promise.race([
+        run.then(() => "settled"),
+        new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 300)),
+      ]);
+
+      expect(outcome).toBe("settled");
+      const cmds = tauri.calls.map((call) => call.cmd);
+      expect(cmds).toContain("video_encode_abort");
+      expect(cmds).not.toContain("video_encode_finish");
+      expect(errors).toEqual([]);
+      expect(completed).not.toHaveBeenCalled();
+    } finally {
+      invokeMock.mockImplementation(original);
+    }
   });
 
   it("falls back to per-frame stepping when the pose batch fails", async () => {
