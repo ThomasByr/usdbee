@@ -104,4 +104,22 @@ describe("LayerTextEditor stage switch", () => {
     await vi.waitFor(() => expect(editor.text).toBe("stage two text"));
     expect(port.exportLayerText).toHaveBeenCalledWith(2, sharedLayer.identifier);
   });
+
+  it("keeps post-submit typing dirty after save", async () => {
+    const port = createPort();
+    vi.mocked(port.listStageLayers).mockResolvedValue([sharedLayer]);
+    vi.mocked(port.exportLayerText).mockResolvedValueOnce("A");
+    const editor = createLayerTextEditor(port);
+    void editor.refreshLayers();
+    await vi.waitFor(() => expect(editor.text).toBe("A"));
+    const pending = deferred<undefined>();
+    vi.mocked(port.importLayerText).mockReturnValueOnce(pending.promise);
+    const save = editor.saveToStage();
+    editor.text = "AB";
+    pending.resolve(undefined);
+    await save;
+    expect(editor.text).toBe("AB");
+    expect(editor.loadedText).toBe("A");
+    expect(editor.draftDirty).toBe(true);
+  });
 });

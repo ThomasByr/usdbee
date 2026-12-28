@@ -170,4 +170,29 @@ describe("planAudioActions", () => {
     expect(plan.seek).toEqual([]);
     expect(plan.start.some((action) => action.path === missing.path)).toBe(false);
   });
+
+  it("ignores a seek across the loop wrap point", () => {
+    const plan = planAudioActions([B], clock(240), true, durations([[B.path, 10]]), new Map([[B.path, 9.9]]));
+    expect(plan.seek).toEqual([]);
+    expect(plan.stop).toEqual([]);
+    expect(plan.start).toEqual([]);
+  });
+
+  it("still seeks a genuine mid-loop drift", () => {
+    const plan = planAudioActions([B], clock(240), true, durations([[B.path, 10]]), new Map([[B.path, 7]]));
+    expect(plan.seek).toEqual([{ path: B.path, offsetSeconds: 0 }]);
+  });
+});
+
+describe("planAudioActions non-loop seek guard", () => {
+  it("still seeks a non-loop source on a backward jump near duration multiple", () => {
+    const N = src({ path: "/World/NonLoop", playback_mode: "onceFromStart", start_time: 0, media_offset: 0 });
+    // time = 2.4 at tcps 24 -> 0.1s elapsed -> expected offset 0.1; active linear offset 9.9 (raw diff 9.8s).
+    const plan = planAudioActions([N], clock(2.4), true, durations([[N.path, 10]]), new Map([[N.path, 9.9]]));
+    expect(plan.stop).toEqual([]);
+    expect(plan.start).toEqual([]);
+    expect(plan.seek).toHaveLength(1);
+    expect(plan.seek[0]?.path).toBe(N.path);
+    expect(plan.seek[0]?.offsetSeconds).toBeCloseTo(0.1, 10);
+  });
 });

@@ -3,6 +3,10 @@
   // one that responds to Escape and Tab. Z-index stacking comes from plain
   // DOM order (each later modal paints above the earlier one).
   const stack: symbol[] = [];
+
+  export function hasOpenModal(): boolean {
+    return stack.length > 0;
+  }
 </script>
 
 <script lang="ts">

@@ -16,23 +16,25 @@ const SUGGEST_ROW_CAP = 100;
  * trailing partial component is a seed.
  */
 export function splitPrefix(prefix: string): { parent: string; seed: string } {
-  if (prefix === "" || prefix === "~" || prefix.endsWith("/")) return { parent: prefix, seed: "" };
-  const at = prefix.lastIndexOf("/");
+  if (prefix === "" || prefix === "~" || prefix.endsWith("/") || prefix.endsWith("\\"))
+    return { parent: prefix, seed: "" };
+  const at = Math.max(prefix.lastIndexOf("/"), prefix.lastIndexOf("\\"));
   if (at < 0) return { parent: "", seed: prefix };
-  return { parent: prefix.slice(0, at) || "/", seed: prefix.slice(at + 1) };
+  return { parent: prefix.slice(0, at) || prefix.slice(0, 1), seed: prefix.slice(at + 1) };
 }
 
 function join(parent: string, name: string, isDir: boolean): string {
-  const base = parent === "" || parent.endsWith("/") ? parent : `${parent}/`;
-  return `${base}${name}${isDir ? "/" : ""}`;
+  const sep = parent.includes("\\") ? "\\" : "/";
+  const base = parent === "" || parent.endsWith("/") || parent.endsWith("\\") ? parent : `${parent}${sep}`;
+  return `${base}${name}${isDir ? sep : ""}`;
 }
 
 /** The directory a typed prefix belongs to, in one stable spelling: `~/mod`
  * and `~/` both key `~/`, so a listing cached for one serves the other. */
 export function dirKey(prefix: string): string {
   const { parent } = splitPrefix(prefix);
-  if (parent === "" || parent.endsWith("/")) return parent;
-  return `${parent}/`;
+  if (parent === "" || parent.endsWith("/") || parent.endsWith("\\")) return parent;
+  return `${parent}${parent.includes("\\") ? "\\" : "/"}`;
 }
 
 /** Directory rows for the focused `file_path` field, filtered by the typed seed. */

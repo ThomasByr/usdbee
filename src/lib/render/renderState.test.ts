@@ -2732,7 +2732,7 @@ describe("stepFrameTime", () => {
 // these helpers are the boundary to absolute USD time codes.
 describe("playhead offset conversion", () => {
   it("maps a full-length UI crop [0, duration] to the absolute range [start, end]", () => {
-    // ExportModal dispatches crop/timestamp values in offsets; +page
+    // ExportModal dispatches crop/timestamp values in offsets; App.svelte
     // converts them at the setStageTime boundary. A full-length export
     // crop with start_time_code = 10 must step stage times 10..24, not
     // 0..14 (an mp4 crop [0, 14] would otherwise export times 0..14).
@@ -3637,5 +3637,17 @@ describe("renderState audio sources", () => {
     const refreshed = await renderState.refreshAnimated();
     const material = findMesh(refreshed!).material as THREE.MeshPhysicalMaterial;
     expect(material.color.getHex()).toBe(new THREE.Color("#00ff00").getHex());
+  });
+});
+
+describe("renderState cache clear", () => {
+  it("discards an in-flight load when the caches are cleared", async () => {
+    const manifest = deferred<never>();
+    mockedInvoke.mockReturnValueOnce(manifest.promise);
+    const loading = renderState.loadRenderScene();
+    clearRenderCaches();
+    manifest.resolve([] as never);
+    expect(await loading).toBeNull();
+    expect(renderState.status).not.toBe("ready");
   });
 });

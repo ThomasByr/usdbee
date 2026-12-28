@@ -52,7 +52,7 @@
     spellcheck="false"
     placeholder={editor.selectedId === null ? "Open a USD file to edit its layers" : "usda text"}
     bind:value={editor.text}
-    disabled={editor.loading || editor.selectedId === null}
+    disabled={editor.saving || editor.loading || editor.selectedId === null}
   ></textarea>
 
   {#if editor.conflict}

@@ -50,7 +50,7 @@
   import { layerTextState } from "#lib/state/layerTextState.svelte.js";
   import { renderState, toAbsoluteTime } from "#lib/render/renderState.svelte.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
-  import { publishStageNotices } from "#lib/stage/modalErrors.js";
+  import { watchStageNotices } from "#lib/stage/stageNoticeEffect.svelte.js";
   import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
   import NotificationToast from "#lib/components/NotificationToast.svelte";
   import Viewport from "#lib/components/Viewport.svelte";
@@ -60,7 +60,8 @@
   import { updateState, checkForUpdates, startupAutoCheck } from "#lib/state/updateState.svelte.js";
   import { paletteState } from "#lib/state/commandPaletteState.svelte.js";
   import { dispatchCommand } from "#lib/commands/dispatch.js";
-  import { matchesBinding } from "#lib/utils/keys.js";
+  import { matchesBinding, shouldHandleGlobalKeydown } from "#lib/utils/keys.js";
+  import { hasOpenModal } from "#lib/components/Modal.svelte";
   import { RendererKit } from "#lib/three/RendererKit.svelte.js";
 
   // State
@@ -246,18 +247,16 @@
   // channel (corner toasts + bell). A failed open keeps the blocking modal:
   // that is the failure of the action the user just took, and the tree only
   // carries the generic text.
-  $effect(() => {
-    publishStageNotices(
-      {
-        status: stageState.status,
-        error: stageState.error,
-        compositionErrors: stageState.stageInfo?.composition_errors ?? [],
-        compositionNotices: stageState.stageInfo?.composition_notices ?? [],
-      },
-      (notice) => notificationStore.push(notice),
-      (text) => loadOrchestrator.openErrorModal(text),
-    );
-  });
+  watchStageNotices(
+    () => ({
+      status: stageState.status,
+      error: stageState.error,
+      compositionErrors: stageState.stageInfo?.composition_errors ?? [],
+      compositionNotices: stageState.stageInfo?.composition_notices ?? [],
+    }),
+    (notice) => notificationStore.push(notice),
+    (text) => loadOrchestrator.openErrorModal(text),
+  );
 
   $effect(() => {
     viewer.showExportModal = showExportModal;
@@ -299,15 +298,16 @@
 
     // Global keyboard shortcuts
     const handleGlobalKeydown = (e: KeyboardEvent) => {
-      // The palette owns the keyboard while it is open: the camera, gizmo and
-      // file shortcuts must stay inert behind the overlay.
-      if (paletteState.open) return;
-      // A bare-key palette binding must not fire while a text field has focus;
-      // Ctrl/Cmd combos stay live so mod+p opens the palette mid-typing.
+      // The palette owns the keyboard while it is open, open modals take every
+      // shortcut, and bare keys must not fire while a text field has focus
+      // (Ctrl/Cmd combos stay live so mod+p opens the palette mid-typing).
       if (
-        (document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "TEXTAREA") &&
-        !e.ctrlKey &&
-        !e.metaKey
+        !shouldHandleGlobalKeydown({
+          modalOpen: hasOpenModal(),
+          paletteOpen: paletteState.open,
+          tagName: document.activeElement?.tagName,
+          hasModifier: e.ctrlKey || e.metaKey,
+        })
       )
         return;
       if (matchesBinding(e, controlsState.keybindings.commandPalette)) {
@@ -421,7 +421,12 @@
     // Status read on startup so the Settings tab is ready.
     void loadGpuStatus();
     const stopThemeListener = initTheme();
-    const savedWidth = localStorage.getItem("sidebarWidth");
+    let savedWidth: string | null = null;
+    try {
+      savedWidth = localStorage.getItem("sidebarWidth");
+    } catch {
+      savedWidth = null;
+    }
     if (savedWidth) {
       let parsed = parseInt(savedWidth);
       if (!isNaN(parsed) && parsed >= 150) {

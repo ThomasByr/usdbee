@@ -37,6 +37,7 @@ import {
 import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
 
 const stage = stageState as unknown as {
+  activeStageId: number;
   selectedPath: string | null;
   details: PrimDetails | null;
   refreshSelectedDetails: ReturnType<typeof vi.fn>;
@@ -483,5 +484,44 @@ describe("pause on gizmo drag start", () => {
     stage.refreshSelectedDetails.mockResolvedValue(undefined);
     await commit(5, 8);
     expect(stage.refreshSelectedDetails).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("commit selection pin", () => {
+  it("restores the drag-start node when selection changes during the write", async () => {
+    const nodeA = new THREE.Object3D();
+    const nodeB = new THREE.Object3D();
+    nodeB.matrixAutoUpdate = false;
+    nodeB.matrix.makeTranslation(9, 0, 0);
+    const viewer = makeViewer(nodeA);
+    stage.details = detailsAt(0);
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.onDragStart!();
+    nodeA.matrixAutoUpdate = false;
+    nodeA.matrix.makeTranslation(5, 0, 0);
+    stage.setAttributeValues.mockResolvedValueOnce("write failed");
+    stage.refreshSelectedDetails.mockImplementationOnce(async () => {
+      viewer.selectedNode = nodeB;
+    });
+    await commit(0, 8);
+    expect(nodeA.matrix.elements[12]).toBeCloseTo(0, 6);
+    expect(nodeB.matrix.elements[12]).toBeCloseTo(9, 6);
+  });
+
+  it("refuses to write when the stage changes while refreshing details", async () => {
+    const viewer = makeViewer(new THREE.Object3D());
+    stage.details = detailsAt(5);
+    initGizmo(viewer, () => "translate");
+    stage.refreshSelectedDetails.mockImplementationOnce(async () => {
+      stage.activeStageId = 2;
+    });
+    try {
+      await commit(5, 8);
+      expect(stage.setAttributeValues).not.toHaveBeenCalled();
+      expect(stage.refreshAfterEdit).not.toHaveBeenCalled();
+      expect(gizmoPolicy.error).toContain("selection changed during the drag");
+    } finally {
+      stage.activeStageId = 1;
+    }
   });
 });

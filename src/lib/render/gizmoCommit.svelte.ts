@@ -172,6 +172,7 @@ const latchedNodeMatrix = new THREE.Matrix4();
 // drag-start pose — a recentering rebuild between attach and commit
 // legitimately changes the live one.
 const latchedGroupMatrix = new THREE.Matrix4();
+let latchedNode: THREE.Object3D | null = null;
 let previewActive = false;
 
 // Drag-end bookkeeping: an all-or-nothing commit has two outcomes.
@@ -181,8 +182,9 @@ let previewActive = false;
 function releasePreviewNode(viewer: RendererKit, keepPose: boolean) {
   if (!previewActive) return;
   previewActive = false;
+  const node = latchedNode;
+  latchedNode = null;
   if (keepPose) return;
-  const node = viewer.selectedNode as THREE.Object3D | null;
   if (!node) return;
   node.matrixAutoUpdate = false;
   node.matrix.copy(latchedNodeMatrix);
@@ -208,6 +210,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   // A remount mid-drag leaves a stale latch behind; a fresh mount starts
   // clean, same as the commit lock above.
   previewActive = false;
+  latchedNode = null;
   gizmoPolicy.kit = new TransformGizmo(
     viewer.camera,
     viewer.renderer.domElement,
@@ -235,6 +238,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
       latchedGroupMatrix.identity();
     }
     if (node) {
+      latchedNode = node;
       latchedNodeMatrix.copy(node.matrix);
       previewActive = true;
     }
@@ -332,11 +336,18 @@ async function handleGizmoCommit(commit: GizmoCommit) {
   let keepPreviewPose = false;
   if (gizmo) gizmo.controls.enabled = false;
   try {
+    const commitStageId = stageState.activeStageId;
+    const commitPrimPath = stageState.selectedPath;
     // The math must not run on suppressed details: a playback drag, or a
     // grab inside the window after a manual pause, both leave them stale.
     await stageState.refreshSelectedDetails();
     const details = stageState.details;
     if (!details?.local_transform || !details.world_transform) return;
+    if (stageState.activeStageId !== commitStageId || details.path !== commitPrimPath) {
+      gizmoPolicy.error = "selection changed during the drag; edit not applied";
+      if (gizmo) reattach(gizmo, viewer, commit.endWorld);
+      return;
+    }
     // Defense in depth against a stale details payload: the commit math
     // must run on the same stack the drag started from, or the op writes
     // could delete ops from xformOpOrder (the rotate-revert bug). The
@@ -373,7 +384,7 @@ async function handleGizmoCommit(commit: GizmoCommit) {
     // change would redirect it onto another prim/stage. Pin the drag's prim
     // and stage.
     const primPath = details.path;
-    const stageId = stageState.activeStageId;
+    const stageId = commitStageId;
     // Hybrid authoring time: on a static stage the op values author at
     // the DEFAULT time — no phantom samples, and the rust caches stay
     // warm across writes (the c5156f2 keep only covers default-time

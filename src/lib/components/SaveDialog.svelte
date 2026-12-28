@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { listStageLayers } from "#lib/platform/commands.js";
   import { save } from "#lib/platform/desktop.js";
   import Modal from "#lib/components/Modal.svelte";
@@ -7,7 +8,13 @@
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import type { LayerSaveRequest, LayerInfo } from "#lib/stage/types.js";
   import { layerDisplayName } from "#lib/stage/layerText.js";
-  import { buildLayerSaveRequests, isLayerSavable, isUsdaPath, isUsdzPath } from "#lib/stage/saveRequests.js";
+  import {
+    buildLayerSaveRequests,
+    isLayerSavable,
+    isUsdaPath,
+    isUsdzPath,
+    mergeDefaultSavePaths,
+  } from "#lib/stage/saveRequests.js";
 
   let { onClose } = $props<{ onClose: () => void }>();
   let modal = $state<Modal>();
@@ -39,13 +46,17 @@
     void refreshTargetLayers();
   });
 
-  // Per-layer save paths, seeded once per dialog mount: regular layers
-  // default to the file they were read from, session layers start empty
-  // (they must save to a NEW .usda path, never over an existing one).
+  // Per-layer save paths: regular layers default to the file they were read
+  // from, session layers start empty (they must save to a NEW .usda path,
+  // never over an existing one). User-typed values are kept across updates.
   let paths = $state<Record<string, string>>({});
-  for (const layer of editState.dirtyLayers) {
-    paths[layer.identifier] = layer.is_session ? "" : (layer.original_path ?? layer.identifier);
-  }
+  $effect(() => {
+    const dirty = editState.dirtyLayers;
+    paths = mergeDefaultSavePaths(
+      dirty,
+      untrack(() => paths),
+    );
+  });
 
   const regularLayers = $derived(editState.dirtyLayers.filter((l) => !l.is_session));
   const sessionLayers = $derived(editState.dirtyLayers.filter((l) => l.is_session));

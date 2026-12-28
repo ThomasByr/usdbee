@@ -372,3 +372,33 @@ describe("active gpu name", () => {
     expect(new RendererKit().activeGpuName()).toBe("Unknown");
   });
 });
+
+describe("frame diagnostics logging", () => {
+  it("prints no frame table when playback stops in a production build", () => {
+    vi.stubEnv("DEV", false);
+    const tableSpy = vi.spyOn(console, "table").mockImplementation(() => {});
+    try {
+      const { kit } = makeKit(true);
+      frame(kit);
+      kit.isPlayingAnim = false;
+      frame(kit);
+      expect(tableSpy).not.toHaveBeenCalled();
+    } finally {
+      tableSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("prints the frame table when playback stops in development", () => {
+    const tableSpy = vi.spyOn(console, "table").mockImplementation(() => {});
+    try {
+      const { kit } = makeKit(true);
+      frame(kit);
+      kit.isPlayingAnim = false;
+      frame(kit);
+      expect(tableSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      tableSpy.mockRestore();
+    }
+  });
+});

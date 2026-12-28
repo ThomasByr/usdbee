@@ -54,12 +54,19 @@ function primHasVariantOverrides(entry: PrimVariantSets, baseline: VariantBaseli
 
 async function resetVariantSets(
   state: {
+    activeStageId: number;
     variantBaseline: VariantBaseline;
-    setVariantSelectionAt(path: string, variantSet: string, selection: string | null): Promise<string | null>;
+    setVariantSelectionAt(
+      path: string,
+      variantSet: string,
+      selection: string | null,
+      stageId?: number,
+    ): Promise<string | null>;
     refreshVariantInventory(): Promise<void>;
   },
   entries: PrimVariantSets[],
 ): Promise<string | null> {
+  const stageId = state.activeStageId;
   let firstError: string | null = null;
   let attempted = false;
   for (const entry of entries) {
@@ -69,12 +76,13 @@ async function resetVariantSets(
       if (!(set.name in baselineSets)) continue;
       const baseline = baselineSets[set.name];
       if ((set.authored_selection ?? null) === baseline) continue;
-      const error = await state.setVariantSelectionAt(entry.path, set.name, baseline);
+      const error = await state.setVariantSelectionAt(entry.path, set.name, baseline, stageId);
       attempted = true;
       if (error !== null && firstError === null) firstError = error;
+      if (state.activeStageId !== stageId) return firstError;
     }
   }
-  if (attempted) await state.refreshVariantInventory();
+  if (attempted && state.activeStageId === stageId) await state.refreshVariantInventory();
   return firstError;
 }
 
@@ -472,9 +480,10 @@ export const stageState = $state({
     path: string,
     variantSet: string,
     selection: string | null,
+    stageId?: number,
   ): Promise<string | null> {
     try {
-      await setVariantSelectionCommand(this.activeStageId, path, variantSet, selection);
+      await setVariantSelectionCommand(stageId ?? this.activeStageId, path, variantSet, selection);
       return null;
     } catch (e) {
       return typeof e === "string" ? e : String(e);

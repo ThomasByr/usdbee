@@ -1,5 +1,5 @@
-// The vendored bindings are loaded from static/, which SvelteKit serves at
-// /materialx/. The emscripten glue resolves its sibling .wasm from
+// The vendored bindings are loaded from static/, served by Vite (static/ and
+// dev middleware) at /materialx/. The emscripten glue resolves its sibling .wasm from
 // import.meta.url, so the test hands it a file URL of the same pair.
 //
 // Every test passes a URL explicitly, so the default one is untested here: a

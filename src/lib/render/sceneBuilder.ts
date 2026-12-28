@@ -634,6 +634,8 @@ function disposeMaterial(material: THREE.Material): void {
   for (const value of Object.values(material)) {
     if (value instanceof THREE.Texture && !isSharedMaterialTexture(value)) value.dispose();
   }
+  const atlas = material.userData?.udimAtlas;
+  if (atlas instanceof THREE.Texture && !isSharedMaterialTexture(atlas)) atlas.dispose();
   material.dispose();
 }
 

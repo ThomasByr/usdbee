@@ -135,4 +135,27 @@ describe("themeState", () => {
     expect(themeState.resolved).toBe("light");
     expect(document.documentElement.dataset.theme).toBe("light");
   });
+
+  it("removes the listener from the same media query object it registered on", async () => {
+    const instances: Array<{
+      matches: boolean;
+      addEventListener: ReturnType<typeof vi.fn>;
+      removeEventListener: ReturnType<typeof vi.fn>;
+    }> = [];
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn(() => {
+        const mql = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+        instances.push(mql);
+        return mql;
+      }),
+    );
+    const { initTheme } = await freshThemeModule();
+    const cleanup = initTheme();
+    cleanup();
+
+    const withAdd = instances.find((i) => i.addEventListener.mock.calls.length === 1);
+    expect(withAdd).toBeDefined();
+    expect(withAdd!.removeEventListener).toHaveBeenCalledTimes(1);
+  });
 });

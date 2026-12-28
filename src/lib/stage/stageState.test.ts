@@ -1042,4 +1042,34 @@ describe("stageState", () => {
       "/B": { kind: "b" },
     });
   });
+
+  it("resetAllVariants stops and keeps the captured stage when the stage switches mid-reset", async () => {
+    mockedInvoke.mockResolvedValueOnce(info).mockResolvedValueOnce([]);
+    await stageState.loadStage("/a.usda");
+    await flushAsync();
+
+    stageState.variantInventory = [
+      { path: "/A", sets: [{ name: "color", authored_selection: "red", options: ["blue", "red"] }] },
+      { path: "/B", sets: [{ name: "kind", authored_selection: "a", options: ["a", "b"] }] },
+    ];
+    stageState.variantBaseline = { "/A": { color: "blue" }, "/B": { kind: "b" } };
+    mockedInvoke.mockClear();
+
+    const first = deferred<undefined>();
+    mockedInvoke
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce([]);
+
+    const p = stageState.resetAllVariants();
+    stageState.activeStageId = 8;
+    first.resolve(undefined);
+    const err = await p;
+
+    expect(err).toBeNull();
+    expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "set_variant_selection")).toEqual([
+      ["set_variant_selection", { stageId: 7, path: "/A", variantSet: "color", selection: "blue" }],
+    ]);
+    stageState.activeStageId = 7;
+  });
 });

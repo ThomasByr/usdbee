@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_KEYBINDINGS,
@@ -119,5 +119,32 @@ describe("paletteTabExecutes preference", () => {
 
     expect(controlsState.paletteTabExecutes).toBe(true);
     expect(controlsState.invertMouseX).toBe(true);
+  });
+});
+
+describe("storage failures", () => {
+  it("keeps the current controls when storage reads throw", () => {
+    controlsState.moveSpeedFactor = 2;
+    const spy = vi.spyOn(localStorage, "getItem").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    try {
+      expect(() => loadControlPreferences()).not.toThrow();
+      expect(controlsState.moveSpeedFactor).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("does not throw when saving controls or keybindings fails", () => {
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    try {
+      expect(() => saveControlPreferences()).not.toThrow();
+      expect(() => saveKeybindings()).not.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

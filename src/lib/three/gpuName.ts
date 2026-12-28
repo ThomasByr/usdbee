@@ -20,7 +20,14 @@ export function friendlyGpuName(raw: string): string {
   const withoutHex = afterComma.includes(hexMarker)
     ? afterComma.slice(0, afterComma.indexOf(hexMarker))
     : afterComma;
-  return withoutHex.trim() || trimmed;
+  let cleaned = withoutHex.trim();
+  if (!afterComma.includes(hexMarker)) {
+    if (cleaned.endsWith(")")) cleaned = cleaned.slice(0, -1);
+    const driverAt = cleaned.lastIndexOf(",");
+    if (driverAt >= 0) cleaned = cleaned.slice(0, driverAt);
+    cleaned = cleaned.trim();
+  }
+  return cleaned || trimmed;
 }
 
 export function gpuNameFromRenderer(renderer: unknown): string {

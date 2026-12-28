@@ -184,6 +184,9 @@ function neutralizeSlot(material: THREE.MeshPhysicalMaterial, slot: TextureSlot)
     case "specularColorMap":
       material.specularColor.setRGB(1, 1, 1);
       break;
+    case "alphaMap":
+      material.opacity = 1;
+      break;
     case "roughnessMap":
       material.roughness = 1;
       material.userData.authoredRoughness = 1;
@@ -445,8 +448,19 @@ function attachAtlas(
         const tile = tiles[index]!;
         if (result.status === "fulfilled") sources.push({ ...tile, texture: result.value });
       });
-      if (sources.length === 0) return; // every tile failed: the constant stands
+      const disposeResults = () => {
+        for (const result of results) {
+          if (result.status === "fulfilled") result.value.dispose();
+        }
+      };
+      if (sources.length === 0) {
+        // every tile failed: the constant stands
+        disposeResults();
+        return;
+      }
       const built = buildAtlas(sources, input);
+      // The atlas copies every tile's pixels: the source textures are done.
+      disposeResults();
       if (!built) return;
       if (built.layers.length > UDIM_MAX_TILES) {
         console.warn(
@@ -455,7 +469,9 @@ function attachAtlas(
       }
       // A tile that failed is not cached as missing: the next material would
       // inherit the hole, and a retry is the fail-soft answer.
-      if (built.layers.length === tiles.length) atlases.set(key, built);
+      const isCached = built.layers.length === tiles.length;
+      built.atlas.userData.udimCached = isCached;
+      if (isCached) atlases.set(key, built);
       applyAtlas(material, info, surface, input, built, fallbackColor, onAttach);
     })
     .catch(() => {});
@@ -605,7 +621,7 @@ UDIM_STAND_IN.colorSpace = THREE.NoColorSpace;
 UDIM_STAND_IN.needsUpdate = true;
 
 export function isSharedMaterialTexture(texture: THREE.Texture): boolean {
-  return texture === UDIM_STAND_IN || texture.userData?.isUdimAtlas === true;
+  return texture === UDIM_STAND_IN || texture.userData?.udimCached === true;
 }
 
 function udimTransform(transform: UvTransform | null | undefined): THREE.Matrix3 {

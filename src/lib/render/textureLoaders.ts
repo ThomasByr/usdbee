@@ -25,7 +25,7 @@ const ktx2Loader = new KTX2Loader();
 
 // The transcoder is vendored from the installed three dependency into
 // static/basis/ (an npm package ships no static assets of its own), which
-// SvelteKit serves at /basis/ in dev and copies into the build output.
+// Vite serves static/ at /basis/ in dev and copies it into the build output.
 ktx2Loader.setTranscoderPath("/basis/");
 
 export const EXR_FRAME_HEADER_BYTES = 12;

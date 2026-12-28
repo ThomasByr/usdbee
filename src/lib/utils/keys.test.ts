@@ -3,7 +3,7 @@
 // `mod+<key>` for the platform's command modifier.
 
 import { describe, expect, it } from "vitest";
-import { matchesBinding } from "./keys";
+import { matchesBinding, shouldHandleGlobalKeydown } from "./keys";
 
 function key(init: KeyboardEventInit & { key: string }): KeyboardEvent {
   return new KeyboardEvent("keydown", init);
@@ -87,5 +87,67 @@ describe("matchesBinding", () => {
   it("rejects a trailing modifier prefix", () => {
     expect(matchesBinding(key({ key: "Tab", ctrlKey: true }), "mod+")).toBe(false);
     expect(matchesBinding(key({ key: "Tab", shiftKey: true }), "shift+")).toBe(false);
+  });
+});
+
+describe("shouldHandleGlobalKeydown", () => {
+  it("blocks every shortcut while a modal is open", () => {
+    expect(
+      shouldHandleGlobalKeydown({ modalOpen: true, paletteOpen: false, hasModifier: true, tagName: "BODY" }),
+    ).toBe(false);
+    expect(
+      shouldHandleGlobalKeydown({
+        modalOpen: true,
+        paletteOpen: false,
+        hasModifier: false,
+        tagName: "BUTTON",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleGlobalKeydown({
+        modalOpen: true,
+        paletteOpen: false,
+        hasModifier: false,
+        tagName: "INPUT",
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps the palette, field and plain-key rules with no modal open", () => {
+    expect(
+      shouldHandleGlobalKeydown({
+        modalOpen: false,
+        paletteOpen: false,
+        hasModifier: true,
+        tagName: "BUTTON",
+      }),
+    ).toBe(true);
+    expect(
+      shouldHandleGlobalKeydown({
+        modalOpen: false,
+        paletteOpen: false,
+        hasModifier: false,
+        tagName: "BODY",
+      }),
+    ).toBe(true);
+    expect(
+      shouldHandleGlobalKeydown({
+        modalOpen: false,
+        paletteOpen: false,
+        hasModifier: false,
+        tagName: "INPUT",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleGlobalKeydown({
+        modalOpen: false,
+        paletteOpen: false,
+        hasModifier: false,
+        tagName: "TEXTAREA",
+      }),
+    ).toBe(false);
+    expect(
+      shouldHandleGlobalKeydown({ modalOpen: false, paletteOpen: true, hasModifier: true, tagName: "BODY" }),
+    ).toBe(false);
   });
 });

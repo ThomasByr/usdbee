@@ -1,6 +1,6 @@
 // MaterialX core bindings, vendored from the v1.39.6 release into
-// static/materialx/. SvelteKit serves that folder at /materialx/ in dev and
-// copies it into the build, so the app loads offline.
+// static/materialx/. Vite serves static/ at / in dev and copies it into the
+// build (module URLs in dev are served from static/materialx/), so the app loads offline.
 //
 // The emscripten glue resolves its sibling .wasm from import.meta.url, which
 // is why the pair must stay together. Verified 2026-12-10 that it loads under

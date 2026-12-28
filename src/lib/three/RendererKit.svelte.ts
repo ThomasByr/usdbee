@@ -290,7 +290,7 @@ export class RendererKit {
     if (this.wasPlaying !== this.isPlayingAnim) {
       this.wasPlaying = this.isPlayingAnim;
       if (this.isPlayingAnim) frameDiag.onPoseResync();
-      else console.table(frameDiag.snapshot());
+      else if (import.meta.env.DEV) console.table(frameDiag.snapshot());
     }
 
     if (this.onAdvanceTime && !this.isDraggingAnim) {

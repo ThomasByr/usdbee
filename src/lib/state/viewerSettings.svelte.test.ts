@@ -2,7 +2,7 @@
 // The graphics blob is the only place a rendering setting survives a restart:
 // a key that is not written here resets on every launch.
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGraphicsPreferences, saveGraphicsPreferences, viewerSettings } from "./viewerSettings.svelte";
 
 beforeEach(() => {
@@ -175,5 +175,31 @@ describe("graphics preferences", () => {
     expect(viewerSettings.shadowBiasScale).toBe(1);
     expect(viewerSettings.toneExposure).toBe(0.4);
     viewerSettings.shadowsEnabled = true;
+  });
+});
+
+describe("graphics storage failures", () => {
+  it("keeps the current settings when storage reads throw", () => {
+    viewerSettings.lightingSource = "scene";
+    const spy = vi.spyOn(localStorage, "getItem").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    try {
+      expect(() => loadGraphicsPreferences()).not.toThrow();
+      expect(viewerSettings.lightingSource).toBe("scene");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("does not throw when saving fails", () => {
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("quota", "QuotaExceededError");
+    });
+    try {
+      expect(() => saveGraphicsPreferences()).not.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

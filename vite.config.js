@@ -58,7 +58,7 @@ export default defineConfig(async () => ({
 
   // Vitest resolves bare imports with SSR conditions, which lands on
   // svelte's server runtime (mount is unavailable there). Pin the browser
-  // condition so component tests can mount real components. Static assets
+  // condition so Svelte rune modules resolve the browser runtime. Static assets
   // are an HTTP path in the app, so tests need the folder behind that path.
   ...(process.env.VITEST
     ? {

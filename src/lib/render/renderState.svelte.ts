@@ -139,6 +139,7 @@ export function releaseTextureAttaches(group: THREE.Group): void {
 export function clearRenderCaches(): void {
   // Close/reset drops load-scoped replies and texture progress still in flight.
   sceneLoadId++;
+  loadGeneration++;
   clearExportPoseBuffer();
   renderState.audioSources = [];
   renderState.hasAudio = false;

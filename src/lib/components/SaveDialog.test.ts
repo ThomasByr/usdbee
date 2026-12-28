@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { LayerInfo } from "#lib/stage/types.js";
-import { buildLayerSaveRequests, isLayerSavable, isUsdaPath, isUsdzPath } from "#lib/stage/saveRequests.js";
+import {
+  buildLayerSaveRequests,
+  isLayerSavable,
+  isUsdaPath,
+  isUsdzPath,
+  mergeDefaultSavePaths,
+} from "#lib/stage/saveRequests.js";
 
 function layer(identifier: string, isSession = false): LayerInfo {
   return { identifier, original_path: isSession ? null : identifier, is_session: isSession };
@@ -58,5 +64,30 @@ describe("saveRequests", () => {
     expect(isUsdzPath("/tmp/a.usdz")).toBe(true);
     expect(isUsdzPath("/tmp/a.USDZ")).toBe(true);
     expect(isUsdzPath("/tmp/a.usda")).toBe(false);
+  });
+
+  it("merges defaults without clobbering user-typed overrides", () => {
+    const regular = layer("/scene/root.usda");
+    const session = layer("session-layer", true);
+    const late: LayerInfo = {
+      identifier: "/scene/late.usda",
+      original_path: "/scene/original-late.usda",
+      is_session: false,
+    };
+    const merged = mergeDefaultSavePaths([regular, session, late], {
+      [regular.identifier]: "/typed/root.usda",
+    });
+    expect(merged[regular.identifier]).toBe("/typed/root.usda");
+    expect(merged[session.identifier]).toBe("");
+    expect(merged[late.identifier]).toBe("/scene/original-late.usda");
+    expect(mergeDefaultSavePaths([], {})).toEqual({});
+  });
+
+  it("handles missing paths without throwing", () => {
+    const regular = layer("/scene/root.usda");
+    expect(isLayerSavable(regular, undefined)).toBe(false);
+    expect(buildLayerSaveRequests([regular], {})).toEqual([]);
+    expect(isUsdaPath(undefined)).toBe(false);
+    expect(isUsdzPath(undefined)).toBe(false);
   });
 });

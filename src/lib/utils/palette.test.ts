@@ -144,3 +144,32 @@ describe("result panel", () => {
     expect(resultText({ ok: true, payload: undefined })).toBe("null");
   });
 });
+
+describe("Windows paths", () => {
+  it("splits Windows backslash paths like POSIX paths", () => {
+    expect(splitPrefix("C:\\Users\\me\\doc")).toEqual({ parent: "C:\\Users\\me", seed: "doc" });
+    expect(splitPrefix("C:\\Users\\me\\")).toEqual({ parent: "C:\\Users\\me\\", seed: "" });
+    expect(splitPrefix("C:\\")).toEqual({ parent: "C:\\", seed: "" });
+    expect(splitPrefix("doc")).toEqual({ parent: "", seed: "doc" });
+  });
+
+  it("keys Windows directories consistently and distinctly", () => {
+    expect(dirKey("C:\\Users\\me\\doc")).toBe(dirKey("C:\\Users\\me\\"));
+    expect(dirKey("C:\\Users\\me\\doc")).toBe("C:\\Users\\me\\");
+    expect(dirKey("C:\\Users\\other\\doc")).not.toBe(dirKey("C:\\Users\\me\\doc"));
+    expect(dirKey("C:\\Users\\other\\doc")).not.toBe("");
+  });
+
+  it("builds full Windows paths for directory suggestions instead of bare names", () => {
+    expect(
+      filterDirEntries("C:\\Users\\me\\doc", [
+        { name: "mydoc.usda", is_dir: false },
+        { name: "mydocDir", is_dir: true },
+        { name: "unrelated.usd", is_dir: false },
+      ]),
+    ).toEqual([
+      { value: "C:\\Users\\me\\mydoc.usda", is_dir: false },
+      { value: "C:\\Users\\me\\mydocDir\\", is_dir: true },
+    ]);
+  });
+});

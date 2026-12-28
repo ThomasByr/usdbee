@@ -1658,3 +1658,63 @@ describe("applyPackedGeometryInPlace", () => {
     expect(geometry.getAttribute("position").count).toBe(3);
   });
 });
+
+describe("UDIM atlas disposal", () => {
+  const infoFor = (prefix: string): MaterialInfo => ({
+    name: "Udim",
+    surface: {
+      ...greenSurface(),
+      diffuse_color: null,
+      textures: [
+        {
+          input: "diffuseColor",
+          file_path: `/cache/${prefix}.<UDIM>.png`,
+          st_primvar: "st",
+          udim_tiles: [
+            { tile: 1001, file_path: `/cache/${prefix}.1001.png` },
+            { tile: 1002, file_path: `/cache/${prefix}.1002.png` },
+          ],
+        },
+      ],
+    },
+  });
+
+  it("disposes an uncached partial atlas with its material", async () => {
+    const loader = vi.fn(async (path: string) => {
+      if (path.includes("1002")) throw new Error("missing tile");
+      return new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
+    });
+    const material = materialConverter.convertMaterial(infoFor("partial"), null, loader);
+    await flush();
+    const atlas = material.userData.udimAtlas as THREE.DataArrayTexture;
+    expect(atlas).toBeInstanceOf(THREE.DataArrayTexture);
+    const disposed = vi.spyOn(atlas, "dispose");
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.BufferGeometry(), material));
+    try {
+      disposeScene(root);
+      expect(disposed).toHaveBeenCalledTimes(1);
+    } finally {
+      materialConverter.clearUdimAtlases();
+    }
+  });
+
+  it("keeps a cached atlas across material disposal until the cache clears", async () => {
+    const loader = vi.fn(async () => new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1));
+    const material = materialConverter.convertMaterial(infoFor("full"), null, loader);
+    await flush();
+    const atlas = material.userData.udimAtlas as THREE.DataArrayTexture;
+    expect(atlas).toBeInstanceOf(THREE.DataArrayTexture);
+    const disposed = vi.spyOn(atlas, "dispose");
+    const root = new THREE.Group();
+    root.add(new THREE.Mesh(new THREE.BufferGeometry(), material));
+    try {
+      disposeScene(root);
+      expect(disposed).not.toHaveBeenCalled();
+      materialConverter.clearUdimAtlases();
+      expect(disposed).toHaveBeenCalledTimes(1);
+    } finally {
+      materialConverter.clearUdimAtlases();
+    }
+  });
+});

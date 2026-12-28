@@ -73,17 +73,21 @@ export const TOOLS = [
   },
 ];
 
-export function spawnApp(port = DEFAULT_PORT, spawn = spawnChild) {
+export function spawnApp(port = DEFAULT_PORT, spawn = spawnChild, platform = process.platform) {
   const log = openSync(LOG_PATH, "a");
   const child = spawn("npm", ["run", "tauri", "dev"], {
     cwd: REPO_ROOT,
     detached: true,
+    // npm is a shell script on Windows and needs a shell to launch.
+    shell: platform === "win32",
     // The app's dev bridge dials this same port back (VITE_MCP_PORT is the
     // name it reads), so a non-default MCP_PORT has to reach the child.
     env: { ...process.env, VITE_MCP_PORT: String(port) },
     stdio: ["ignore", log, log],
   });
   closeSync(log);
+  // A spawn failure emits an error event: without a listener it crashes.
+  child.on?.("error", () => {});
   child.unref();
   return child;
 }
@@ -154,22 +158,42 @@ export class BridgeHost extends EventEmitter {
 
   async openApp({ waitMs = APP_WAIT_MS, pollMs = APP_POLL_MS } = {}) {
     if (this.connected) return { status: "already-running", log: LOG_PATH };
+    let child;
     if (this.spawning) {
-      return { status: "already-starting", log: LOG_PATH, pid: this.#child.pid };
+      child = this.#child;
+    } else {
+      child = this.spawn(this.#port);
+      this.#child = child;
     }
-    const child = this.spawn(this.#port);
-    this.#child = child;
+    let spawnError = null;
+    const onError = (err) => {
+      spawnError = err;
+      if (this.#child === child) this.#child = null;
+    };
+    child.on?.("error", onError);
     const deadline = Date.now() + waitMs;
-    while (Date.now() < deadline) {
-      if (this.connected) {
-        return { status: "connected", log: LOG_PATH, pid: child.pid };
+    try {
+      while (Date.now() < deadline) {
+        if (this.connected) {
+          return { status: "connected", log: LOG_PATH, pid: child.pid };
+        }
+        if (spawnError) {
+          return {
+            status: "spawn-error",
+            log: LOG_PATH,
+            error: String(spawnError?.message ?? spawnError),
+          };
+        }
+        if (child.exitCode !== null && child.exitCode !== undefined) {
+          if (this.#child === child) this.#child = null;
+          return { status: "app-exited", log: LOG_PATH, exit_code: child.exitCode };
+        }
+        await sleep(pollMs);
       }
-      if (child.exitCode !== null && child.exitCode !== undefined) {
-        return { status: "app-exited", log: LOG_PATH, exit_code: child.exitCode };
-      }
-      await sleep(pollMs);
+      return { status: "timeout", log: LOG_PATH, pid: child.pid };
+    } finally {
+      child.off?.("error", onError);
     }
-    return { status: "timeout", log: LOG_PATH, pid: child.pid };
   }
 
   close() {

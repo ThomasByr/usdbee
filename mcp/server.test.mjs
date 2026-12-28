@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -394,17 +394,82 @@ describe("open_app", () => {
     const spawns = [];
     host.spawn = (...args) => {
       spawns.push(args);
-      return { exitCode: null, pid: 4242 };
+      return Object.assign(new EventEmitter(), { exitCode: null, pid: 4242, unref() {} });
     };
-    const first = await host.openApp({ waitMs: 120, pollMs: 20 });
+    const first = await host.openApp({ waitMs: 60, pollMs: 10 });
     expect(spawns).toHaveLength(1);
     // The app is told which port to dial back, even a non-default one.
     expect(spawns[0]).toEqual([port]);
     expect(first.status).toBe("timeout");
     expect(first.log).toMatch(/usdbee-mcp-dev\.log/);
 
-    const second = await host.openApp({ waitMs: 120, pollMs: 20 });
+    const second = await host.openApp({ waitMs: 40, pollMs: 10 });
     expect(spawns).toHaveLength(1);
-    expect(second.status).toBe("already-starting");
+    expect(second.status).toBe("timeout");
+  });
+
+  it("reports a spawn error and allows a retry", async () => {
+    const { host } = await makeHost();
+    hosts.push(host);
+    /** @type {any[]} */
+    const spawns = [];
+    /** @type {any} */
+    let child;
+    host.spawn = (...args) => {
+      spawns.push(args);
+      child = Object.assign(new EventEmitter(), { exitCode: null, pid: 4242, unref() {} });
+      return child;
+    };
+    const pending = host.openApp({ waitMs: 80, pollMs: 10 });
+    let emitThrew;
+    try {
+      child.emit("error", new Error("spawn npm ENOENT"));
+    } catch (e) {
+      emitThrew = e;
+    }
+    const result = await pending;
+    expect(emitThrew).toBeUndefined();
+    expect(result.status).toBe("spawn-error");
+    expect(String(result.error)).toContain("spawn npm ENOENT");
+    expect(host.spawning).toBe(false);
+
+    const retry = await host.openApp({ waitMs: 30, pollMs: 5 });
+    expect(spawns).toHaveLength(2);
+    expect(retry.status).toBe("timeout");
+  });
+
+  it("lets a second caller wait for the app and connect", async () => {
+    const { host, url } = await makeHost();
+    hosts.push(host);
+    /** @type {any[]} */
+    const spawns = [];
+    host.spawn = (...args) => {
+      spawns.push(args);
+      return Object.assign(new EventEmitter(), { exitCode: null, pid: 4242, unref() {} });
+    };
+    const first = await host.openApp({ waitMs: 60, pollMs: 10 });
+    expect(first.status).toBe("timeout");
+    expect(spawns).toHaveLength(1);
+
+    const waiting = host.openApp({ waitMs: 500, pollMs: 10 });
+    const bridge = await fakeBridge(url, () => undefined);
+    sockets.push(bridge.ws);
+    await waitConnected(host);
+    const result = await waiting;
+    expect(result.status).toBe("connected");
+    expect(spawns).toHaveLength(1);
+  });
+
+  it("passes the shell option to spawnApp on Windows only", () => {
+    /** @type {any[]} */
+    const calls = [];
+    const fakeSpawn = (...args) => {
+      calls.push(args);
+      return { exitCode: null, pid: 7, unref() {} };
+    };
+    spawnApp(9400, fakeSpawn, "win32");
+    spawnApp(9400, fakeSpawn, "linux");
+    expect(calls[0][2].shell).toBe(true);
+    expect(calls[1][2].shell).toBe(false);
   });
 });

@@ -32,39 +32,51 @@ export const viewerSettings = $state({
   maxExrSize: 2048 as 2048 | 4096,
 });
 
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function saveGraphicsPreferences() {
-  localStorage.setItem(
-    "usdbee_graphics",
-    JSON.stringify({
-      shadowsEnabled: viewerSettings.shadowsEnabled,
-      renderScale: viewerSettings.renderScale,
-      shadowMapSize: viewerSettings.shadowMapSize,
-      shadowMapType: viewerSettings.shadowMapType,
-      anisotropy: viewerSettings.anisotropy,
-      envMapIntensity: viewerSettings.envMapIntensity,
-      toneExposure: viewerSettings.toneExposure,
-      toneMapping: viewerSettings.toneMapping,
-      lightingSource: viewerSettings.lightingSource,
-      sceneLightScale: viewerSettings.sceneLightScale,
-      lightUnits: viewerSettings.lightUnits,
-      transmissionMode: viewerSettings.transmissionMode,
-      transmissionQuality: viewerSettings.transmissionQuality,
-      transmissionThickness: viewerSettings.transmissionThickness,
-      normalMapStrength: viewerSettings.normalMapStrength,
-      normalMapFlipGreen: viewerSettings.normalMapFlipGreen,
-      clearcoatScale: viewerSettings.clearcoatScale,
-      clearcoatRoughnessScale: viewerSettings.clearcoatRoughnessScale,
-      roughnessScale: viewerSettings.roughnessScale,
-      metalnessScale: viewerSettings.metalnessScale,
-      udimMipmaps: viewerSettings.udimMipmaps,
-      shadowBiasScale: viewerSettings.shadowBiasScale,
-      maxExrSize: viewerSettings.maxExrSize,
-    }),
-  );
+  try {
+    localStorage.setItem(
+      "usdbee_graphics",
+      JSON.stringify({
+        shadowsEnabled: viewerSettings.shadowsEnabled,
+        renderScale: viewerSettings.renderScale,
+        shadowMapSize: viewerSettings.shadowMapSize,
+        shadowMapType: viewerSettings.shadowMapType,
+        anisotropy: viewerSettings.anisotropy,
+        envMapIntensity: viewerSettings.envMapIntensity,
+        toneExposure: viewerSettings.toneExposure,
+        toneMapping: viewerSettings.toneMapping,
+        lightingSource: viewerSettings.lightingSource,
+        sceneLightScale: viewerSettings.sceneLightScale,
+        lightUnits: viewerSettings.lightUnits,
+        transmissionMode: viewerSettings.transmissionMode,
+        transmissionQuality: viewerSettings.transmissionQuality,
+        transmissionThickness: viewerSettings.transmissionThickness,
+        normalMapStrength: viewerSettings.normalMapStrength,
+        normalMapFlipGreen: viewerSettings.normalMapFlipGreen,
+        clearcoatScale: viewerSettings.clearcoatScale,
+        clearcoatRoughnessScale: viewerSettings.clearcoatRoughnessScale,
+        roughnessScale: viewerSettings.roughnessScale,
+        metalnessScale: viewerSettings.metalnessScale,
+        udimMipmaps: viewerSettings.udimMipmaps,
+        shadowBiasScale: viewerSettings.shadowBiasScale,
+        maxExrSize: viewerSettings.maxExrSize,
+      }),
+    );
+  } catch {
+    // Storage can be unavailable or full; keep the in-memory settings.
+  }
 }
 
 export function loadGraphicsPreferences() {
-  const savedGraphics = localStorage.getItem("usdbee_graphics");
+  const savedGraphics = readStorage("usdbee_graphics");
   if (savedGraphics) {
     try {
       const parsed = JSON.parse(savedGraphics);

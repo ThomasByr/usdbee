@@ -166,31 +166,45 @@ async function transformObject(args: Record<string, unknown>) {
   });
   if (requested.length === 0) throw new Error("transform_object needs position, rotation or scale");
 
-  for (const { mode, values } of requested) {
-    const details: PrimDetails | null = await stageState.fetchPrimDetails(path);
-    if (!details) throw new Error(`no prim at ${path}`);
-    if (!details.local_transform) throw new Error(`transform stack of ${path} is not editable`);
-    // Untouched channels keep the prim's current pose: the target is the
-    // composed local matrix with only this channel replaced.
-    const local = new THREE.Matrix4().fromArray(details.local_transform);
-    const position = new THREE.Vector3();
-    const rotation = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-    local.decompose(position, rotation, scale);
-    if (mode === "translate") position.fromArray(values);
-    else if (mode === "scale") scale.fromArray(values);
-    else
-      rotation.setFromEuler(
-        new THREE.Euler(
-          THREE.MathUtils.degToRad(values[0]),
-          THREE.MathUtils.degToRad(values[1]),
-          THREE.MathUtils.degToRad(values[2]),
-          "XYZ",
-        ),
-      );
-    local.compose(position, rotation, scale);
-    const error = await authorLocalTransform(details, mode, local.toArray() as number[]);
-    if (error) throw new Error(error);
+  let wroteAny = false;
+  try {
+    for (const { mode, values } of requested) {
+      const details: PrimDetails | null = await stageState.fetchPrimDetails(path);
+      if (!details) throw new Error(`no prim at ${path}`);
+      if (!details.local_transform) throw new Error(`transform stack of ${path} is not editable`);
+      // Untouched channels keep the prim's current pose: the target is the
+      // composed local matrix with only this channel replaced.
+      const local = new THREE.Matrix4().fromArray(details.local_transform);
+      const position = new THREE.Vector3();
+      const rotation = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      local.decompose(position, rotation, scale);
+      if (mode === "translate") position.fromArray(values);
+      else if (mode === "scale") scale.fromArray(values);
+      else
+        rotation.setFromEuler(
+          new THREE.Euler(
+            THREE.MathUtils.degToRad(values[0]),
+            THREE.MathUtils.degToRad(values[1]),
+            THREE.MathUtils.degToRad(values[2]),
+            "XYZ",
+          ),
+        );
+      local.compose(position, rotation, scale);
+      const error = await authorLocalTransform(details, mode, local.toArray() as number[]);
+      if (error) throw new Error(error);
+      wroteAny = true;
+    }
+  } catch (err) {
+    // Refresh only when an earlier channel landed before this failure.
+    if (wroteAny) {
+      try {
+        await stageState.refreshAfterEdit();
+      } catch {
+        /* keep the original commit error */
+      }
+    }
+    throw err;
   }
   await stageState.refreshAfterEdit();
   return { ok: true };

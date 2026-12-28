@@ -581,3 +581,81 @@ describe("dev-only command", () => {
     await expect(dispatchCommand(viewer(), "typod", {})).rejects.toThrow("unknown command: typod");
   });
 });
+
+describe("partial transform failure", () => {
+  it("refreshes after a partial transform failure", async () => {
+    const state = stageState as unknown as Record<string, any>;
+    const originalSet = state.setAttributeValues;
+    state.setAttributeValues = vi.fn(async () => null);
+    const fetch = vi.mocked(state.fetchPrimDetails as ReturnType<typeof vi.fn>);
+    const refresh = vi.mocked(state.refreshAfterEdit as ReturnType<typeof vi.fn>);
+    refresh.mockClear();
+    const details = {
+      path: "/Scene/Prim",
+      type_name: "Xform",
+      kind: "component",
+      is_active: true,
+      is_instance: false,
+      is_abstract: false,
+      instance_of: null,
+      attributes: [
+        {
+          name: "xformOpOrder",
+          type_name: "token[]",
+          variability: "uniform",
+          authored: true,
+          value: { type: "token_array", data: ["xformOp:translate"] },
+        },
+        {
+          name: "xformOp:translate",
+          type_name: "double3",
+          variability: "varying",
+          authored: true,
+          value: { type: "vec3d", data: [0, 0, 0] },
+        },
+      ],
+      metadata: [],
+      variant_sets: [],
+      composition_arcs: [],
+      local_transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      world_transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    };
+    fetch.mockReset().mockResolvedValueOnce(details).mockRejectedValueOnce(new Error("scale failed"));
+    try {
+      await expect(
+        dispatchCommand(viewer(), "transform_object", {
+          path: "/Scene/Prim",
+          position: [1, 0, 0],
+          scale: [2, 2, 2],
+        }),
+      ).rejects.toThrow("scale failed");
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      fetch.mockReset();
+      fetch.mockResolvedValue(null);
+      refresh.mockReset();
+      refresh.mockResolvedValue(undefined);
+      if (originalSet) state.setAttributeValues = originalSet;
+      else delete state.setAttributeValues;
+    }
+  });
+
+  it("does not refresh when no earlier channel landed a write", async () => {
+    const state = stageState as unknown as Record<string, any>;
+    const fetch = vi.mocked(state.fetchPrimDetails as ReturnType<typeof vi.fn>);
+    const refresh = vi.mocked(state.refreshAfterEdit as ReturnType<typeof vi.fn>);
+    refresh.mockClear();
+    fetch.mockReset().mockRejectedValueOnce(new Error("first channel refused"));
+    try {
+      await expect(
+        dispatchCommand(viewer(), "transform_object", { path: "/Scene/Prim", position: [1, 0, 0] }),
+      ).rejects.toThrow("first channel refused");
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockReset();
+      fetch.mockResolvedValue(null);
+      refresh.mockReset();
+      refresh.mockResolvedValue(undefined);
+    }
+  });
+});

@@ -56,6 +56,7 @@ export function initTheme(): () => void {
     themeState.resolved = systemTheme();
     applyResolvedTheme();
   };
-  window.matchMedia(MEDIA_QUERY).addEventListener("change", onSystemChange);
-  return () => window.matchMedia(MEDIA_QUERY).removeEventListener("change", onSystemChange);
+  const mql = window.matchMedia(MEDIA_QUERY);
+  mql.addEventListener("change", onSystemChange);
+  return () => mql.removeEventListener("change", onSystemChange);
 }

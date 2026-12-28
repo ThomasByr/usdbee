@@ -1633,3 +1633,82 @@ describe("udim atlas", () => {
     expect(material.roughnessMap).toBeInstanceOf(THREE.Texture);
   });
 });
+
+describe("opacity texture multiply", () => {
+  it("neutralizes the authored opacity constant when the map attaches", async () => {
+    const material = convertMaterial(
+      {
+        name: "Opacity",
+        surface: surface({
+          opacity: 0.4,
+          textures: [textureInput({ input: "opacity", file_path: "/cache/opacity.png" })],
+        }),
+      },
+      null,
+      loader,
+    );
+    expect(material.opacity).toBe(0.4);
+    await flush();
+
+    expect(material.opacity).toBe(1);
+    expect(material.transparent).toBe(true);
+    expect(material.alphaMap).toBeInstanceOf(THREE.Texture);
+  });
+
+  it("keeps the authored opacity constant when the map fails to load", async () => {
+    const failing: MaterialTextureLoader = async () => {
+      throw new Error("decode failed");
+    };
+    const material = convertMaterial(
+      {
+        name: "Opacity",
+        surface: surface({
+          opacity: 0.4,
+          textures: [textureInput({ input: "opacity", file_path: "/cache/opacity.png" })],
+        }),
+      },
+      null,
+      failing,
+    );
+    await flush();
+
+    expect(material.alphaMap).toBeNull();
+    expect(material.opacity).toBe(0.4);
+    expect(material.transparent).toBe(true);
+  });
+});
+
+describe("UDIM tile texture ownership", () => {
+  it("disposes source tile textures once the atlas is built", async () => {
+    const tile1 = new THREE.Texture();
+    const tile2 = new THREE.Texture();
+    const disposed1 = vi.spyOn(tile1, "dispose");
+    const disposed2 = vi.spyOn(tile2, "dispose");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      convertMaterial(
+        {
+          name: "Udim",
+          surface: surface({
+            textures: [
+              textureInput({
+                file_path: "/cache/tex.<UDIM>.png",
+                udim_tiles: [
+                  { tile: 1001, file_path: "/cache/tex.1001.png" },
+                  { tile: 1002, file_path: "/cache/tex.1002.png" },
+                ],
+              }),
+            ],
+          }),
+        },
+        null,
+        tileLoader({ "tex.1001.png": () => tile1, "tex.1002.png": () => tile2 }),
+      );
+      await flush();
+      expect(disposed1).toHaveBeenCalledTimes(1);
+      expect(disposed2).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});

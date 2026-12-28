@@ -134,9 +134,10 @@ export function createLayerTextEditor(port: LayerTextEditorPort = defaultPort) {
     // so the guard treats it as self-caused instead of an external change.
     const savedRevision = stageRevision + 1;
     selfSaveRevision = savedRevision;
+    const submittedText = text;
     try {
-      await port.importLayerText(stageState.activeStageId, selectedId, text);
-      loadedText = text;
+      await port.importLayerText(stageState.activeStageId, selectedId, submittedText);
+      loadedText = submittedText;
       loadedRevision = Math.max(savedRevision, stageRevision);
       // The backend emits usd-stage-changed, so the tree/manifest/edit
       // state refresh through their own listeners.

@@ -38,24 +38,40 @@ export const controlsState = $state({
   keybindings: { ...DEFAULT_KEYBINDINGS },
 });
 
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function saveControlPreferences() {
-  localStorage.setItem(
-    "usdbee_controls",
-    JSON.stringify({
-      moveSpeedFactor: controlsState.moveSpeedFactor,
-      rotSpeedFactor: controlsState.rotSpeedFactor,
-      invertMouseX: controlsState.invertMouseX,
-      invertMouseY: controlsState.invertMouseY,
-      mouseButtonLeft: controlsState.mouseButtonLeft,
-      mouseButtonMiddle: controlsState.mouseButtonMiddle,
-      mouseButtonRight: controlsState.mouseButtonRight,
-      paletteTabExecutes: controlsState.paletteTabExecutes,
-    }),
-  );
+  try {
+    localStorage.setItem(
+      "usdbee_controls",
+      JSON.stringify({
+        moveSpeedFactor: controlsState.moveSpeedFactor,
+        rotSpeedFactor: controlsState.rotSpeedFactor,
+        invertMouseX: controlsState.invertMouseX,
+        invertMouseY: controlsState.invertMouseY,
+        mouseButtonLeft: controlsState.mouseButtonLeft,
+        mouseButtonMiddle: controlsState.mouseButtonMiddle,
+        mouseButtonRight: controlsState.mouseButtonRight,
+        paletteTabExecutes: controlsState.paletteTabExecutes,
+      }),
+    );
+  } catch {
+    // Storage can be unavailable or full; keep the in-memory controls.
+  }
 }
 
 export function saveKeybindings() {
-  localStorage.setItem("usdbee_keybindings", JSON.stringify(controlsState.keybindings));
+  try {
+    localStorage.setItem("usdbee_keybindings", JSON.stringify(controlsState.keybindings));
+  } catch {
+    // Storage can be unavailable or full; keep the in-memory keybindings.
+  }
 }
 
 export function resetKeybindings() {
@@ -70,7 +86,7 @@ export function resetControls() {
 }
 
 export function loadControlPreferences() {
-  const savedControls = localStorage.getItem("usdbee_controls");
+  const savedControls = readStorage("usdbee_controls");
   if (savedControls) {
     try {
       const parsed = JSON.parse(savedControls);
@@ -88,7 +104,7 @@ export function loadControlPreferences() {
     }
   }
 
-  const savedKeys = localStorage.getItem("usdbee_keybindings");
+  const savedKeys = readStorage("usdbee_keybindings");
   if (savedKeys) {
     try {
       const parsed = JSON.parse(savedKeys);

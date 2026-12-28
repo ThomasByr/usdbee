@@ -10,6 +10,17 @@ export function keyToken(e: KeyboardEvent): string {
   return e.code.toLowerCase().replace(/^(key|digit)/, "");
 }
 
+export function shouldHandleGlobalKeydown(args: {
+  modalOpen: boolean;
+  paletteOpen: boolean;
+  tagName?: string;
+  hasModifier: boolean;
+}): boolean {
+  if (args.modalOpen || args.paletteOpen) return false;
+  const textField = args.tagName === "INPUT" || args.tagName === "TEXTAREA";
+  return !(textField && !args.hasModifier);
+}
+
 export function matchesBinding(e: KeyboardEvent, binding: string): boolean {
   // Not trimmed: space is a token of its own (camera up, and Shift+Space in a
   // chord), and a trim would turn the token after a prefix into nothing.
