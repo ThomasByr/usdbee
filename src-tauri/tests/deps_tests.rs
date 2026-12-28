@@ -537,3 +537,50 @@ fn every_fixture_scans_without_error() {
         assert!(scan.root.ends_with(name));
     }
 }
+
+#[test]
+fn disappeared_layer_reports_unresolved_after_the_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("scene.usda");
+    let sub = dir.path().join("sub.usda");
+    fs::write(
+        &root,
+        "#usda 1.0\n(\n subLayers = [@./sub.usda@]\n)\ndef \"W\"\n{\n}\n",
+    )
+    .unwrap();
+    fs::write(&sub, "#usda 1.0\n").unwrap();
+
+    let owner = spawn_stage_owner();
+    let info = owner.open(&root);
+    fs::remove_file(&sub).unwrap();
+
+    let scan = owner
+        .state
+        .get_dependencies(info.stage_id)
+        .expect("an open stage must report its dependencies");
+    let entry = scan
+        .entries
+        .iter()
+        .find(|e| e.key == "sub.usda")
+        .unwrap_or_else(|| panic!("sub.usda must be listed: {:?}", scan.entries));
+    assert!(
+        !entry.node.resolved,
+        "a missing layer must not claim to resolve: {:?}",
+        entry.node
+    );
+    assert!(
+        entry.node.error_msg.is_some(),
+        "the miss must carry an error: {:?}",
+        entry.node
+    );
+    assert!(
+        entry.node.size_bytes.is_none(),
+        "no size for a missing file: {:?}",
+        entry.node
+    );
+
+    owner
+        .state
+        .close_stage(info.stage_id)
+        .expect("the stage closes cleanly");
+}

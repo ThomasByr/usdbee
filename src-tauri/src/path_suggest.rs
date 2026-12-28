@@ -38,6 +38,11 @@ pub(crate) fn suggest_dir_entries_inner(
     } else {
         expanded.parent().map(Path::to_path_buf).unwrap_or_default()
     };
+    let dir = if dir.as_os_str().is_empty() {
+        std::path::PathBuf::from(".")
+    } else {
+        dir
+    };
 
     let mut entries: Vec<DirEntry> = list_dir(&dir)
         .unwrap_or_default()
@@ -139,7 +144,7 @@ mod tests {
         let home = Path::new("/home/beekeeper");
         let (seen, _) = listing_seen("", home);
 
-        assert_eq!(seen.borrow().as_slice(), [Path::new("")]);
+        assert_eq!(seen.borrow().as_slice(), [Path::new(".")]);
     }
 
     #[test]
@@ -229,5 +234,13 @@ mod tests {
         );
 
         assert_eq!(names(&result), vec!["assets", "model.usda"]);
+    }
+
+    #[test]
+    fn suggest_dir_lists_current_dir_for_bare_relative_prefix() {
+        let home = Path::new("/home/beekeeper");
+        let (seen, _) = listing_seen("foo", home);
+
+        assert_eq!(seen.borrow().as_slice(), [Path::new(".")]);
     }
 }

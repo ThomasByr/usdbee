@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+// Connect + idle read bound stalls; an overall deadline would abort slow transfers under the 512 MiB cap.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn get_usdbee_cache_dir() -> PathBuf {
@@ -90,7 +92,7 @@ pub fn fetch_and_cache_url(url: &str, cache_base_dir: &Path) -> Result<PathBuf, 
 
     log::info!("Downloading USD remote dependency into cache: {}", url);
     let agent = ureq::AgentBuilder::new()
-        .timeout(DOWNLOAD_TIMEOUT)
+        .timeout_connect(CONNECT_TIMEOUT)
         .timeout_read(DOWNLOAD_TIMEOUT)
         .build();
     let response = agent

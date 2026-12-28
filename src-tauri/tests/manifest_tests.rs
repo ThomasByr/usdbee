@@ -1725,3 +1725,48 @@ fn a_pose_after_a_warm_xform_edit_never_serves_the_cached_frame() {
         "the warm edit cleared the frame cache"
     );
 }
+
+#[test]
+fn animated_nurbs_curve_weights_mark_the_curve_geometry_animated() {
+    // `order`, `knots` and `pointWeights` drive NURBS curve geometry: a
+    // time-sampled one must flag the prim, a constant sibling must not.
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let path = dir.path().join("nurbs_motion.usda");
+    std::fs::write(
+        &path,
+        "#usda 1.0\n\
+def NurbsCurves \"Animated\"\n{\n\
+    int[] curveVertexCounts = [4]\n\
+    float[] knots = [0, 0, 0, 0, 1, 1, 1, 1]\n\
+    int[] order = [4]\n\
+    point3f[] points = [(0, 0, 0), (1, 1, 0), (2, 0, 0), (3, 1, 0)]\n\
+    float[] pointWeights.timeSamples = {\n\
+        0: [1, 1, 1, 1],\n\
+        1: [1, 2, 1, 1]\n\
+    }\n\
+}\n\
+def NurbsCurves \"Static\"\n{\n\
+    int[] curveVertexCounts = [4]\n\
+    float[] knots = [0, 0, 0, 0, 1, 1, 1, 1]\n\
+    int[] order = [4]\n\
+    point3f[] points = [(0, 0, 0), (1, 1, 0), (2, 0, 0), (3, 1, 0)]\n\
+}\n",
+    )
+    .expect("fixture should be written");
+    let (stage, info) = open_stage(&path).expect("nurbs stage should open");
+    assert!(
+        info.composition_errors.is_empty(),
+        "composition errors: {:?}",
+        info.composition_errors
+    );
+    let nodes = serialize_render_manifest(&stage, Some(0.0)).expect("manifest should serialize");
+
+    assert!(
+        expect(&nodes, "/Animated").geometry_animated,
+        "sampled pointWeights make the curve animated"
+    );
+    assert!(
+        !expect(&nodes, "/Static").geometry_animated,
+        "a static curve stays unflagged"
+    );
+}

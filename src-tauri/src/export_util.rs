@@ -1,19 +1,28 @@
 use std::path::Path;
 
 pub const EXPORT_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "mp4"];
+const VIDEO_EXPORT_EXTENSIONS: &[&str] = &["mp4"];
 const MAX_EXPORT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 pub(crate) fn validate_export(path: &str, bytes: &[u8]) -> Result<(), String> {
+    validate_export_exts(path, bytes, EXPORT_EXTENSIONS)
+}
+
+pub(crate) fn validate_video_export(path: &str, bytes: &[u8]) -> Result<(), String> {
+    validate_export_exts(path, bytes, VIDEO_EXPORT_EXTENSIONS)
+}
+
+fn validate_export_exts(path: &str, bytes: &[u8], allowed: &[&str]) -> Result<(), String> {
     let ext = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .map(|e| e.to_ascii_lowercase())
         .unwrap_or_default();
-    if !EXPORT_EXTENSIONS.contains(&ext.as_str()) {
+    if !allowed.contains(&ext.as_str()) {
         return Err(format!(
             "Unsupported export format '{}'. Allowed formats: {}.",
             ext,
-            EXPORT_EXTENSIONS.join(", ")
+            allowed.join(", ")
         ));
     }
     if bytes.is_empty() {
@@ -104,5 +113,39 @@ mod tests {
     fn percent_encoded_path_round_trips() {
         let encoded = "%2Ftmp%2FMy%20Videos%2FCaf%C3%A9%20%E6%BC%A2%E5%AD%97.mp4";
         assert_eq!(percent_decode(encoded), "/tmp/My Videos/Café 漢字.mp4");
+    }
+
+    #[test]
+    fn video_export_rejects_non_mp4_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["payload.png", "payload.jpg", "payload"] {
+            let path = dir.path().join(name);
+            let result =
+                validate_video_export(path.to_string_lossy().as_ref(), b"mp4 data".as_slice());
+            assert!(result.is_err(), "{name} must be rejected for video export");
+            let error = result.unwrap_err();
+            assert!(error.contains("mp4"), "error must list mp4: {error}");
+            assert!(
+                error.contains("Unsupported export format"),
+                "error names the format: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn video_export_accepts_mp4_and_rejects_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["payload.mp4", "payload.MP4"] {
+            let path = dir.path().join(name);
+            assert!(
+                validate_video_export(path.to_string_lossy().as_ref(), b"mp4 data".as_slice())
+                    .is_ok(),
+                "{name} must pass video validation"
+            );
+        }
+        let path = dir.path().join("payload.mp4");
+        let error = validate_video_export(path.to_string_lossy().as_ref(), b"".as_slice())
+            .expect_err("empty video payload must be rejected");
+        assert_eq!(error, "Cannot export an empty file.");
     }
 }

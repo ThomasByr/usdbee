@@ -126,7 +126,10 @@ pub(crate) fn expand_home_with(input: &str, home: &Path) -> std::path::PathBuf {
     if input == "~" {
         return home.to_path_buf();
     }
-    match input.strip_prefix("~/") {
+    match input
+        .strip_prefix("~/")
+        .or_else(|| input.strip_prefix("~\\"))
+    {
         Some(rest) => home.join(rest),
         None => std::path::PathBuf::from(input),
     }
@@ -299,5 +302,12 @@ mod tests {
             expand_home_with("/abs/bike.usd", home),
             Path::new("/abs/bike.usd")
         );
+    }
+
+    #[test]
+    fn expand_home_resolves_backslash_tilde_paths() {
+        let home = Path::new("/home/beekeeper");
+
+        assert_eq!(expand_home_with("~\\docs", home), home.join("docs"));
     }
 }

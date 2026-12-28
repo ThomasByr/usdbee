@@ -1031,7 +1031,7 @@ fn spawn_stage_owner_for(
                             .unwrap_or_else(panic_reply),
                             None => Err("no stage open".to_string()),
                         };
-                        if response.is_ok() {
+                        if matches!(response, Ok(true)) {
                             if let (Some(ref stage), Some(ref replay)) =
                                 (&current_stage, &current_replay)
                             {
@@ -1059,7 +1059,7 @@ fn spawn_stage_owner_for(
                                 );
                             }
                         }
-                        let _ = reply.send(response);
+                        let _ = reply.send(response.map(|_| ()));
                     }
                     StageRequest::GetEditTarget { reply } => {
                         let response = match current_stage {

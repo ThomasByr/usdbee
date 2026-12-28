@@ -512,7 +512,9 @@ fn samples_scene_motion(
                     | "faceVertexIndices"
                     | "curveVertexCounts"
             ) || name.starts_with("primvars:")
-                || sizes_geometry(type_name, name));
+                || sizes_geometry(type_name, name)
+                || (type_name == "NurbsCurves"
+                    && matches!(name, "order" | "knots" | "pointWeights" | "ranges")));
         let visibility_samples = imageable && name == "visibility";
         if !moves_transform && !deforms_geometry && !visibility_samples {
             continue;

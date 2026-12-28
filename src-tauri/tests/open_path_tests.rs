@@ -415,3 +415,59 @@ fn usdz_open_reports_the_unpack_step_between_the_two_shared_ones() {
         "a usdz open adds the unpack step to the plain sequence"
     );
 }
+
+#[test]
+fn opening_the_same_usdz_twice_keeps_both_extractions_alive() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let usdz = dir.path().join("shared.usdz");
+    let mut archive =
+        openusd::usdz::ArchiveWriter::create(&usdz).expect("archive should be created");
+    archive
+        .add_layer(
+            "root.usda",
+            b"#usda 1.0\ndef \"Root\" (\n    references = @./asset.usda@\n)\n{\n}\n",
+        )
+        .expect("root layer should be packed");
+    archive
+        .add_layer("asset.usda", b"#usda 1.0\ndef \"Asset\"\n{\n}\n")
+        .expect("referenced layer should be packed");
+    archive.finish().expect("archive should be finalized");
+
+    let app = mock_app();
+    let info1 = tauri::async_runtime::block_on(open_usd_file_path(
+        app.handle().clone(),
+        usdz.to_string_lossy().into_owned(),
+    ))
+    .expect("first open of the usdz should succeed");
+    let info2 = tauri::async_runtime::block_on(open_usd_file_path(
+        app.handle().clone(),
+        usdz.to_string_lossy().into_owned(),
+    ))
+    .expect("second open of the same usdz should succeed");
+
+    let root1 = PathBuf::from(&info1.root_layer);
+    let root2 = PathBuf::from(&info2.root_layer);
+    assert!(root1.exists(), "first extraction must exist");
+    assert!(root2.exists(), "second extraction must exist");
+    let dir1 = root1
+        .parent()
+        .expect("first root has a parent")
+        .to_path_buf();
+    let dir2 = root2
+        .parent()
+        .expect("second root has a parent")
+        .to_path_buf();
+    assert_ne!(dir1, dir2, "each open must extract into its own dir");
+
+    app.state::<usdbee_lib::stage::StageState>()
+        .close_stage(info1.stage_id)
+        .expect("first stage closes cleanly");
+    assert!(
+        !dir1.exists(),
+        "closing the first stage removes its extraction"
+    );
+    assert!(root2.exists(), "the second extraction must survive");
+    app.state::<usdbee_lib::stage::StageState>()
+        .close_stage(info2.stage_id)
+        .expect("second stage closes cleanly");
+}

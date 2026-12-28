@@ -220,14 +220,24 @@ fn is_shader_source(identifier: &str) -> bool {
 fn resolved_entry(identifier: &str, root_dir: &Path) -> DependencyEntry {
     let identifier = clean(identifier);
     let size = fs::metadata(&identifier).map(|m| m.len()).ok();
+    let package_relative = openusd::ar::is_package_relative_path(&identifier);
+    let (resolved, error_msg) = if package_relative {
+        (true, None)
+    } else {
+        (
+            size.is_some(),
+            size.is_none()
+                .then(|| "File not found at resolved location".to_string()),
+        )
+    };
     DependencyEntry {
         key: relative_key(&identifier, root_dir),
         node: UsdDependencyNode {
             path: identifier,
-            resolved: true,
+            resolved,
             size_bytes: size,
             fallback_color: None,
-            error_msg: None,
+            error_msg,
         },
     }
 }

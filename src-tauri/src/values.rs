@@ -421,6 +421,20 @@ fn whole_in_range(payload: &ValuePayload, min: i64, max: i64) -> Result<i64, Str
     Ok(value)
 }
 
+const F16_MAX_ABS: f64 = 65504.0;
+
+/// `payload_number` bounded to `[-max_abs, max_abs]`: out-of-range and
+/// non-finite values are refused instead of becoming `inf` on the cast.
+fn checked_f32(payload: &ValuePayload, value: f64, max_abs: f64) -> Result<f32, String> {
+    if !value.is_finite() || value.abs() > max_abs {
+        return Err(format!(
+            "{} value {} is out of range {}-{}",
+            payload.r#type, value, -max_abs, max_abs
+        ));
+    }
+    Ok(value as f32)
+}
+
 fn payload_string(payload: &ValuePayload) -> Result<String, String> {
     payload
         .data
@@ -463,8 +477,16 @@ pub fn value_payload_to_sdf(payload: &ValuePayload) -> Result<Value, String> {
             })?;
             Value::Uint64(value)
         }
-        "half" => Value::Half(gf::f16::from_f32(payload_number(payload)? as f32)),
-        "float" => Value::Float(payload_number(payload)? as f32),
+        "half" => Value::Half(gf::f16::from_f32(checked_f32(
+            payload,
+            payload_number(payload)?,
+            F16_MAX_ABS,
+        )?)),
+        "float" => Value::Float(checked_f32(
+            payload,
+            payload_number(payload)?,
+            f32::MAX as f64,
+        )?),
         "double" => Value::Double(payload_number(payload)?),
         "timecode" => Value::TimeCode(sdf::TimeCode(payload_number(payload)?)),
         "string" => Value::String(payload_string(payload)?),
@@ -482,9 +504,9 @@ pub fn value_payload_to_sdf(payload: &ValuePayload) -> Result<Value, String> {
         "float3" | "vec3f" => {
             let (x, y, z) = payload_vec3(payload)?;
             Value::Vec3f(gf::Vec3f {
-                x: x as f32,
-                y: y as f32,
-                z: z as f32,
+                x: checked_f32(payload, x, f32::MAX as f64)?,
+                y: checked_f32(payload, y, f32::MAX as f64)?,
+                z: checked_f32(payload, z, f32::MAX as f64)?,
             })
         }
         "double3" | "vec3d" => {
@@ -531,16 +553,17 @@ fn payload_single_color_element(payload: &ValuePayload) -> Result<gf::Vec3f, Str
             triple.len()
         ));
     }
-    let mut out = [0.0; 3];
+    let mut out = [0.0_f32; 3];
     for (index, item) in triple.iter().enumerate() {
-        out[index] = item
+        let component = item
             .as_f64()
             .ok_or_else(|| format!("{} component {} is not a number", payload.r#type, index))?;
+        out[index] = checked_f32(payload, component, f32::MAX as f64)?;
     }
     Ok(gf::Vec3f {
-        x: out[0] as f32,
-        y: out[1] as f32,
-        z: out[2] as f32,
+        x: out[0],
+        y: out[1],
+        z: out[2],
     })
 }
 
@@ -574,12 +597,17 @@ fn string_repr(value: &Value) -> String {
 }
 
 fn list_op_items<T: Default + Clone + PartialEq + std::hash::Hash>(op: &ListOp<T>) -> Vec<T> {
-    op.explicit_items()
-        .iter()
-        .chain(op.prepended_items())
-        .chain(op.appended_items())
-        .cloned()
-        .collect()
+    let mut items = Vec::new();
+    if op.is_explicit() {
+        items.extend(op.explicit_items().iter().cloned());
+    } else {
+        items.extend(op.prepended_items().iter().cloned());
+        items.extend(op.added_items().iter().cloned());
+        items.extend(op.appended_items().iter().cloned());
+    }
+    let deleted = op.deleted_items();
+    items.retain(|item| !deleted.contains(item));
+    items
 }
 
 fn push_unique(arcs: &mut Vec<String>, arc: String) {
@@ -1907,5 +1935,98 @@ mod tests {
         })
         .expect_err("a non-number where a float belongs must refuse");
         assert!(error.contains("float"), "{}", error);
+    }
+
+    #[test]
+    fn payload_to_sdf_refuses_float_and_half_overflow() {
+        let cases = [
+            ("float", json!(1e300)),
+            ("float", json!(-1e300)),
+            ("half", json!(70000.0)),
+            ("half", json!(-70000.0)),
+            ("float3", json!([1e300, 0.0, 0.0])),
+            ("vec3f", json!([0.0, -1e300, 0.0])),
+            ("color3f_array", json!([[1e300, 0.0, 0.0]])),
+        ];
+        for (r#type, data) in cases {
+            let error = value_payload_to_sdf(&ValuePayload {
+                r#type: r#type.to_string(),
+                data,
+                truncated: None,
+                count: None,
+            })
+            .expect_err("overflowing floats must refuse instead of becoming inf");
+            assert!(error.contains("out of range"), "{}: {}", r#type, error);
+        }
+    }
+
+    #[test]
+    fn payload_to_sdf_accepts_in_range_float_and_half_boundaries() {
+        let cases = [
+            (
+                "half",
+                json!(65504.0),
+                Value::Half(gf::f16::from_f32(65504.0)),
+            ),
+            (
+                "half",
+                json!(-65504.0),
+                Value::Half(gf::f16::from_f32(-65504.0)),
+            ),
+            ("float", json!(3.0e38), Value::Float(3.0e38)),
+            ("float", json!(-3.0e38), Value::Float(-3.0e38)),
+            (
+                "float3",
+                json!([1.0, 2.0, 3.0]),
+                Value::Vec3f(gf::Vec3f {
+                    x: 1.0,
+                    y: 2.0,
+                    z: 3.0,
+                }),
+            ),
+            (
+                "color3f_array",
+                json!([[0.1, 0.2, 0.3]]),
+                Value::Vec3fVec(vec![gf::Vec3f {
+                    x: 0.1,
+                    y: 0.2,
+                    z: 0.3,
+                }]),
+            ),
+        ];
+        for (r#type, data, expected) in cases {
+            let converted = value_payload_to_sdf(&ValuePayload {
+                r#type: r#type.to_string(),
+                data,
+                truncated: None,
+                count: None,
+            })
+            .unwrap_or_else(|e| panic!("{} should convert: {}", r#type, e));
+            assert_eq!(converted, expected, "{}", r#type);
+        }
+    }
+
+    #[test]
+    fn list_op_items_keeps_added_items_and_drops_deleted_items() {
+        use openusd::sdf::{ListOp, ListOpType};
+
+        let added = ListOp::<&str>::prepended(["a"])
+            .with(ListOpType::Added, ["b"])
+            .with(ListOpType::Appended, ["c"]);
+        assert_eq!(list_op_items(&added), ["a", "b", "c"]);
+
+        let deleted = added.with(ListOpType::Deleted, ["b"]);
+        assert_eq!(list_op_items(&deleted), ["a", "c"]);
+    }
+
+    #[test]
+    fn list_op_items_returns_only_explicit_items_for_an_explicit_op() {
+        use openusd::sdf::{ListOp, ListOpType};
+
+        let explicit = ListOp::<&str>::explicit(["x"]).with(ListOpType::Prepended, ["y"]);
+        assert_eq!(list_op_items(&explicit), ["x"]);
+
+        let deleted = explicit.with(ListOpType::Deleted, ["x"]);
+        assert_eq!(list_op_items(&deleted), Vec::<&str>::new());
     }
 }

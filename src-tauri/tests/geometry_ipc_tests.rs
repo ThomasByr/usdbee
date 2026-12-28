@@ -454,3 +454,23 @@ fn mesh_cache_refresh_of_capped_entry_does_not_clear() {
     );
     assert!(cache.get("/M255", None).is_some());
 }
+
+#[test]
+fn authored_proto_named_meshes_fetch_geometry() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("proto.usda"),
+        "#usda 1.0\ndef Xform \"World\"\n{\n    def Mesh \"__proto_foo\" { int[] faceVertexCounts = [3] int[] faceVertexIndices = [0, 1, 2] point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)] }\n    def Mesh \"__proto_0\" { int[] faceVertexCounts = [3] int[] faceVertexIndices = [0, 1, 2] point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)] }\n}\n",
+    )
+    .unwrap();
+    let state = spawn_stage_owner();
+    state.open(&dir.path().join("proto.usda"));
+
+    for path in ["/World/__proto_foo", "/World/__proto_0"] {
+        let bytes = request_geometry_data(&state.sender(), path, None)
+            .unwrap_or_else(|e| panic!("{} should fetch geometry: {}", path, e));
+        assert_eq!(u32_le(&bytes, 0), 0x5553_4442, "{}", path);
+        assert!(u32_le(&bytes, 8) > 0, "{} has vertices", path);
+        assert!(u32_le(&bytes, 12) > 0, "{} has triangles", path);
+    }
+}

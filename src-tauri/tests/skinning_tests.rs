@@ -500,3 +500,170 @@ fn skel_animated_mesh_is_geometry_animated() {
     );
     assert!(!rest.animated, "rest pose carries no motion signal");
 }
+
+const INDEXED_AND_SAMPLED_RIG: &str = r#"#usda 1.0
+(
+    defaultPrim = "Rig"
+    startTimeCode = 0
+    endTimeCode = 10
+)
+
+def SkelRoot "Rig"
+{
+    def Skeleton "Skel" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        uniform token[] joints = ["A", "A/B", "A/B/C"]
+        uniform matrix4d[] bindTransforms = [
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ),
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2, 0, 0, 1) ),
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (4, 0, 0, 1) )
+        ]
+        uniform matrix4d[] restTransforms = [
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1) ),
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2, 0, 0, 1) ),
+            ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (2, 0, 0, 1) )
+        ]
+        prepend rel skel:animationSource = </Rig/Anims/Swing>
+    }
+
+    def Scope "Anims"
+    {
+        def SkelAnimation "Swing"
+        {
+            uniform token[] joints = ["A", "A/B", "A/B/C"]
+            float3[] translations.timeSamples = {
+                0: [(0, 0, 0), (2, 0, 0), (2, 0, 0)],
+                10: [(0, 0, 0), (2, 0, 0), (2, 0, 1)]
+            }
+            quatf[] rotations.timeSamples = {
+                0: [(1, 0, 0, 0), (1, 0, 0, 0), (1, 0, 0, 0)],
+                10: [(1, 0, 0, 0), (1, 0, 0, 0), (0.7071067811865476, 0, 0, 0.7071067811865476)]
+            }
+            half3[] scales = [(1, 1, 1), (1, 1, 1), (1, 1, 1)]
+        }
+    }
+
+    def Mesh "Hose_indexed" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(2, 0, 0), (4, 0, 0), (4, 0, 0)]
+        int[] primvars:skel:jointIndices = [0, 2] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        int[] primvars:skel:jointIndices:indices = [0, 1, 1]
+        float[] primvars:skel:jointWeights = [1.0, 1.0] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        int[] primvars:skel:jointWeights:indices = [0, 1, 1]
+        prepend rel skel:skeleton = </Rig/Skel>
+    }
+
+    def Mesh "Hose_sampled_weights" (
+        prepend apiSchemas = ["SkelBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(2, 0, 0), (4, 0, 0), (4, 0, 0)]
+        int[] primvars:skel:jointIndices = [0, 1, 2] (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights (
+            elementSize = 1
+            interpolation = "vertex"
+        )
+        float[] primvars:skel:jointWeights.timeSamples = {
+            0: [1, 1, 1],
+            1: [2, 2, 2]
+        }
+        prepend rel skel:skeleton = </Rig/Skel>
+    }
+}
+"#;
+
+#[test]
+fn indexed_influence_primvars_are_validated_after_flattening() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("indexed_rig.usda");
+    std::fs::write(&path, INDEXED_AND_SAMPLED_RIG).expect("fixture written");
+    let (stage, info) = open_stage(&path).expect("indexed rig should open");
+    assert!(
+        info.composition_errors.is_empty(),
+        "composition errors: {:?}",
+        info.composition_errors
+    );
+
+    let mesh_prim = prim(&stage, "/Rig/Hose_indexed").expect("indexed prim resolves");
+    let mut points = vec![
+        openusd::gf::vec3f(2.0, 0.0, 0.0),
+        openusd::gf::vec3f(4.0, 0.0, 0.0),
+        openusd::gf::vec3f(4.0, 0.0, 0.0),
+    ];
+    let skinned = skin_mesh(
+        &mesh_prim,
+        Some(10.0),
+        &mut points,
+        None,
+        None,
+        &mut SkelCache::new(),
+    )
+    .expect("indexed influences must pass the guards");
+    assert!(skinned, "the indexed binding skins");
+    assert!(
+        (points[2][2] - 1.0).abs() < 1e-4,
+        "vertex bound to the animated joint follows it: {:?}",
+        points[2]
+    );
+}
+
+#[test]
+fn sampled_weight_guards_validate_the_requested_time() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("sampled_rig.usda");
+    std::fs::write(&path, INDEXED_AND_SAMPLED_RIG).expect("fixture written");
+    let (stage, _) = open_stage(&path).expect("sampled rig should open");
+    let mesh_prim = prim(&stage, "/Rig/Hose_sampled_weights").expect("sampled prim resolves");
+    let authored = vec![
+        openusd::gf::vec3f(2.0, 0.0, 0.0),
+        openusd::gf::vec3f(4.0, 0.0, 0.0),
+        openusd::gf::vec3f(4.0, 0.0, 0.0),
+    ];
+
+    let mut points = authored.clone();
+    let error = skin_mesh(
+        &mesh_prim,
+        Some(1.0),
+        &mut points,
+        None,
+        None,
+        &mut SkelCache::new(),
+    )
+    .expect_err("weights summing to 2 at t=1 must be rejected");
+    assert!(
+        error.contains("jointWeights") && error.contains("unit-weight"),
+        "error names the invalid sampled weights: {error}"
+    );
+    assert_eq!(points, authored, "failed skinning leaves points unskinned");
+
+    let mut points = authored.clone();
+    assert_eq!(
+        skin_mesh(
+            &mesh_prim,
+            Some(0.0),
+            &mut points,
+            None,
+            None,
+            &mut SkelCache::new()
+        ),
+        Ok(true),
+        "the same binding skins at its valid sample"
+    );
+}

@@ -479,3 +479,56 @@ fn unknown_stage_ids_fail_readably_across_command_shapes() {
         "no stage remains after closing the last one"
     );
 }
+
+#[test]
+fn set_prim_texture_clear_on_unbound_prim_is_a_no_op() {
+    let (state, events) = owner_with_events();
+    open_via_owner(&state, "basic.usda");
+    let dirty_before = request_list_dirty_layers(&state.sender())
+        .expect("dirty layers list")
+        .len();
+    assert!(!undo_state(&state).can_undo, "fresh open has no undo");
+
+    request_set_texture(&state, "/World/Ball", None)
+        .expect("clearing an unbound prim should succeed as a no-op");
+
+    let dirty_after = request_list_dirty_layers(&state.sender())
+        .expect("dirty layers list")
+        .len();
+    assert_eq!(
+        dirty_after, dirty_before,
+        "no-op clear must not dirty a layer"
+    );
+    assert!(
+        !undo_state(&state).can_undo,
+        "no-op clear must not add an undo entry"
+    );
+    assert!(
+        events
+            .recv_timeout(std::time::Duration::from_millis(200))
+            .is_err(),
+        "no-op clear must not emit usd-stage-changed"
+    );
+}
+
+#[test]
+fn clear_of_a_bound_texture_records_undo_that_restores_the_binding() {
+    let (state, events) = owner_with_events();
+    open_via_owner(&state, "basic.usda");
+    let texture = checker_texture();
+    request_set_texture(&state, "/World/Ball", Some(&texture)).expect("binding should succeed");
+    let _ = events
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("binding emits usd-stage-changed");
+
+    request_set_texture(&state, "/World/Ball", None).expect("clear should succeed");
+    let _ = events
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("clear emits usd-stage-changed");
+    assert!(undo_state(&state).can_undo);
+
+    assert!(request_undo(&state).expect("undo reverts the clear"));
+    let material = material_via_owner(&state, "/World/Ball");
+    let surface = material.surface.expect("undo restores the binding");
+    assert_eq!(surface.textures[0].file_path, texture);
+}

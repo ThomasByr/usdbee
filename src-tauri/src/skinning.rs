@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use openusd::gf::{Mat4d, Vec3f};
 use openusd::sdf;
 use openusd::usd::{Prim, PrimPredicate, SchemaBase, TimeCode};
+#[cfg(test)]
 use openusd::vt;
 use openusd_schemas::skel::{
     skinning, AnimQuery, Animation, BindingAPI, Cache, Pose, Root, Skeleton, SkeletonQuery,
@@ -201,7 +202,7 @@ pub fn skin_mesh(
     let path = prim.path().to_string();
     let time_code = time.map(TimeCode::new);
     let stage = prim.stage();
-    let Some(binding) = BindingAPI::get(stage, prim.path().clone()).map_err(|e| err(&path, e))?
+    let Some(_binding) = BindingAPI::get(stage, prim.path().clone()).map_err(|e| err(&path, e))?
     else {
         return Ok(false);
     };
@@ -319,34 +320,20 @@ pub fn skin_mesh(
 
     // Every guard below keeps user data away from a crate call that would
     // answer an error: a broken binding surfaces as a readable message here.
-    let indices = binding
-        .joint_indices()
-        .map_err(|e| err(&path, e))?
-        .unwrap_or_default();
+    // The crate flattens indexed primvars and time samples at `time_code`,
+    // which is what skinning actually reads.
     let influences = skinning_resolver.influences_per_component();
-    let weights: Vec<f32> = match binding
-        .joint_weights_attr()
-        .get::<vt::Value>()
-        .map_err(|e| err(&path, e))?
-    {
-        // The resolver widens double-authored weights, so decode the raw
-        // value either way (mirrors the crate's own decode).
-        Some(vt::Value::FloatVec(values)) => values,
-        Some(vt::Value::DoubleVec(values)) => {
-            values.into_iter().map(|weight| weight as f32).collect()
-        }
-        _ => Vec::new(),
-    };
-    if indices.len() != weights.len() {
-        return Err(format!(
-            "skel jointIndices/jointWeights length mismatch on {path}: {} != {}",
-            indices.len(),
-            weights.len()
-        ));
-    }
     let expected_indices = match rigid {
         true => influences,
         false => points.len() * influences,
+    };
+    let Some((indices, weights)) = skinning_resolver
+        .joint_influences(time_code)
+        .map_err(|e| err(&path, e))?
+    else {
+        return Err(format!(
+            "skel jointIndices/jointWeights do not resolve on {path}"
+        ));
     };
     if indices.len() != expected_indices {
         return Err(format!(

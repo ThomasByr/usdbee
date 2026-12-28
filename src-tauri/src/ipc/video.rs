@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::State;
 
-use crate::export_util::{percent_decode, validate_export};
+use crate::export_util::{percent_decode, validate_video_export};
 use crate::video_encode::{
     audio_channel_config, audio_freq_index, AudioFrame, AudioTrack, AudioTrackConfig, EncodeParams,
     VideoEncoder, DEFAULT_QUALITY,
@@ -280,7 +280,7 @@ pub fn video_encode_finish(
     let path = percent_decode(header_str(&request, PATH_HEADER)?);
     let EncodeSession { encoder, audio, .. } = session;
     let bytes = encoder.finish_with_audio(loop_enabled, audio)?;
-    validate_export(&path, &bytes)?;
+    validate_video_export(&path, &bytes)?;
     std::fs::write(&path, &bytes).map_err(|e| format!("failed to write {path}: {e}"))?;
     Ok(bytes.len() as u64)
 }
@@ -792,5 +792,72 @@ mod tests {
         prune_idle_sessions(&mut sessions, now);
         assert!(!sessions.contains_key(&1), "stale session must be removed");
         assert!(sessions.contains_key(&2), "fresh session must remain");
+    }
+
+    #[test]
+    fn finish_rejects_image_extension_for_video_export() {
+        let app = mock_app();
+        let webview = webview(&app);
+        let dir = tempfile::tempdir().expect("temp dir");
+        let baseline = sessions_len(&app);
+
+        let id = start_session(&webview, 16, 16, 30, None);
+        call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(id),
+            None,
+            None,
+        )
+        .expect("push fixture frame");
+
+        let png_path = dir.path().join("out.png");
+        let err = call(
+            &webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(png_path.to_string_lossy().as_ref()),
+            Some("0"),
+        )
+        .expect_err("finish to .png must fail for a video encode");
+        assert_eq!(
+            err, "Unsupported export format 'png'. Allowed formats: mp4.",
+            "video export only allows mp4"
+        );
+        assert!(
+            !png_path.exists(),
+            "rejected video export must not be written"
+        );
+        assert_eq!(sessions_len(&app), baseline, "finish must drop the session");
+
+        let id = start_session(&webview, 16, 16, 30, None);
+        call(
+            &webview,
+            "video_encode_frame",
+            tauri::ipc::InvokeBody::Raw(FRAME_16X16.to_vec()),
+            Some(id),
+            None,
+            None,
+        )
+        .expect("push fixture frame");
+        let mp4_path = dir.path().join("out.mp4");
+        let written = call(
+            &webview,
+            "video_encode_finish",
+            tauri::ipc::InvokeBody::Json(serde_json::json!({})),
+            Some(id),
+            Some(mp4_path.to_string_lossy().as_ref()),
+            Some("0"),
+        )
+        .expect("finish to .mp4 should succeed")
+        .deserialize::<u64>()
+        .expect("finish returns bytes written");
+        assert!(mp4_path.exists(), "accepted video export is written");
+        assert_eq!(
+            written,
+            std::fs::read(&mp4_path).expect("mp4 readable").len() as u64
+        );
     }
 }

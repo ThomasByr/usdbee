@@ -373,10 +373,10 @@ pub(crate) fn author_prim_texture(
     stage: &Stage,
     path: &str,
     texture: Option<&str>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let prim = editable_prim(stage, path, false)?;
     match texture {
-        Some(texture) => bind_prim_texture(stage, &prim, path, texture),
+        Some(texture) => bind_prim_texture(stage, &prim, path, texture).map(|_| true),
         None => clear_prim_texture(&prim, path),
     }
 }
@@ -481,17 +481,17 @@ fn bind_prim_texture(
 /// presses to put back one click. Rel targets list-compose, so a binding
 /// authored on a layer weaker than the current edit target can survive the
 /// clear; v1 clears what set_prim_texture itself authored.
-fn clear_prim_texture(prim: &openusd::usd::Prim, path: &str) -> Result<(), String> {
+fn clear_prim_texture(prim: &openusd::usd::Prim, path: &str) -> Result<bool, String> {
     let bound = MaterialBindingAPI::from_prim_unchecked(prim.clone())
         .direct_binding("")
         .map_err(|e| texture_err(path, e))?;
     if bound.is_none() {
         // Nothing is bound through this prim's own relationship; authoring
         // an empty target list would only create spec noise.
-        return Ok(());
+        return Ok(false);
     }
     prim.author_relationship_targets("material:binding", None::<sdf::Path>)
-        .map(|_| ())
+        .map(|_| true)
         .map_err(|e| texture_err(path, e))
 }
 

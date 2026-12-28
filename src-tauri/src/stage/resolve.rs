@@ -22,44 +22,53 @@ pub(crate) fn resolve_render_path(stage: &Stage, path: &str) -> Result<sdf::Path
         sdf::try_into_path(path).map_err(|e| format!("invalid prim path '{}': {}", path, e))?;
     let mut resolved = parsed;
     let mut ancestor = resolved.clone();
+    let mut proto_rejection: Option<String> = None;
     loop {
         if let Some((index, parent)) = synthetic_prototype(&ancestor)? {
-            let parent_prim = stage
-                .prim(parent.clone())
-                .map_err(|e| format!("invalid prim path '{}': {}", parent, e))?;
-            if !parent_prim.is_valid().map_err(stage_err)? {
-                return Err(format!("prim not found: {}", parent));
+            match stage.prim(parent.clone()) {
+                Ok(parent_prim) if parent_prim.is_valid().map_err(stage_err)? => {
+                    let type_name = parent_prim
+                        .type_name()
+                        .map_err(stage_err)?
+                        .map(|token| token.to_string())
+                        .unwrap_or_default();
+                    if type_name == "PointInstancer" {
+                        let prototypes = PointInstancer::from_prim_unchecked(parent_prim)
+                            .prototypes_rel()
+                            .forwarded_targets()
+                            .map_err(stage_err)?;
+                        let prototype = prototypes.get(index).cloned().ok_or_else(|| {
+                            format!(
+                                "prototype index {} out of range: {} has {} prototypes",
+                                index,
+                                parent,
+                                prototypes.len()
+                            )
+                        })?;
+                        let suffix = resolved
+                            .as_str()
+                            .strip_prefix(ancestor.as_str())
+                            .ok_or_else(|| format!("invalid synthetic prototype path: {}", path))?;
+                        resolved = sdf::try_into_path(format!("{}{}", prototype, suffix)).map_err(
+                            |e| format!("invalid resolved prototype path '{}': {}", path, e),
+                        )?;
+                        break;
+                    }
+                    proto_rejection.get_or_insert_with(|| {
+                        format!(
+                            "invalid prototype path {}: {} is not a PointInstancer",
+                            path, parent
+                        )
+                    });
+                }
+                Ok(_) => {
+                    proto_rejection.get_or_insert_with(|| format!("prim not found: {}", parent));
+                }
+                Err(e) => {
+                    proto_rejection
+                        .get_or_insert_with(|| format!("invalid prim path '{}': {}", parent, e));
+                }
             }
-            let type_name = parent_prim
-                .type_name()
-                .map_err(stage_err)?
-                .map(|token| token.to_string())
-                .unwrap_or_default();
-            if type_name != "PointInstancer" {
-                return Err(format!(
-                    "invalid prototype path {}: {} is not a PointInstancer",
-                    path, parent
-                ));
-            }
-            let prototypes = PointInstancer::from_prim_unchecked(parent_prim)
-                .prototypes_rel()
-                .forwarded_targets()
-                .map_err(stage_err)?;
-            let prototype = prototypes.get(index).cloned().ok_or_else(|| {
-                format!(
-                    "prototype index {} out of range: {} has {} prototypes",
-                    index,
-                    parent,
-                    prototypes.len()
-                )
-            })?;
-            let suffix = resolved
-                .as_str()
-                .strip_prefix(ancestor.as_str())
-                .ok_or_else(|| format!("invalid synthetic prototype path: {}", path))?;
-            resolved = sdf::try_into_path(format!("{}{}", prototype, suffix))
-                .map_err(|e| format!("invalid resolved prototype path '{}': {}", path, e))?;
-            break;
         }
         let Some(parent) = ancestor.parent() else {
             break;
@@ -70,6 +79,11 @@ pub(crate) fn resolve_render_path(stage: &Stage, path: &str) -> Result<sdf::Path
     let prim = stage
         .prim(resolved.clone())
         .map_err(|e| format!("invalid prim path '{}': {}", path, e))?;
+    if let Some(rejection) = proto_rejection {
+        if !prim.is_valid().map_err(stage_err)? {
+            return Err(rejection);
+        }
+    }
     if prim.is_instance_proxy().map_err(stage_err)? {
         if let Some(prototype_prim) = prim.prim_in_prototype().map_err(stage_err)? {
             return Ok(prototype_prim.path().clone());
@@ -87,12 +101,9 @@ pub(crate) fn synthetic_prototype(path: &sdf::Path) -> Result<Option<(usize, sdf
     let Some(suffix) = segment.strip_prefix(PROTO_PREFIX) else {
         return Ok(None);
     };
-    let index: usize = suffix.parse().map_err(|_| {
-        format!(
-            "invalid prototype path {}: expected {}<index>",
-            path, PROTO_PREFIX
-        )
-    })?;
+    let Some(index) = suffix.parse::<usize>().ok() else {
+        return Ok(None);
+    };
     match path.parent() {
         Some(parent) => Ok(Some((index, parent))),
         None => Ok(None),

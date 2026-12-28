@@ -94,6 +94,20 @@ pub async fn trigger_open_usd_dialog(app: tauri::AppHandle) -> Result<(), String
     Ok(())
 }
 
+static EXTRACTION_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn extraction_dir_for(root: &Path, input_path: &str, nonce: u64) -> std::path::PathBuf {
+    let mut hasher = DefaultHasher::new();
+    input_path.hash(&mut hasher);
+    let hash = hasher.finish();
+    root.join("extracted").join(format!(
+        "{:016x}-{:x}-{:x}",
+        hash,
+        std::process::id(),
+        nonce
+    ))
+}
+
 async fn unpack_usdz(path: &str) -> Result<(String, std::path::PathBuf), String> {
     let p_str = path.to_string();
     let res = tauri::async_runtime::spawn_blocking(
@@ -101,13 +115,8 @@ async fn unpack_usdz(path: &str) -> Result<(String, std::path::PathBuf), String>
             let p = Path::new(&p_str);
             let file = fs::File::open(p).map_err(|e| e.to_string())?;
 
-            let mut hasher = DefaultHasher::new();
-            p_str.hash(&mut hasher);
-            let hash = hasher.finish();
-
-            let mut out_dir = get_usdbee_cache_dir();
-            out_dir.push("extracted");
-            out_dir.push(format!("{:016x}", hash));
+            let nonce = EXTRACTION_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let out_dir = extraction_dir_for(&get_usdbee_cache_dir(), &p_str, nonce);
 
             if out_dir.exists() {
                 let _ = fs::remove_dir_all(&out_dir);
@@ -627,5 +636,16 @@ mod tests {
             dialog_load_error("File does not exist"),
             Some("File does not exist".to_string())
         );
+    }
+
+    #[test]
+    fn extraction_dir_is_unique_per_open() {
+        let root = Path::new("/cache");
+        let first = extraction_dir_for(root, "/models/scene.usdz", 0);
+
+        assert_eq!(first, extraction_dir_for(root, "/models/scene.usdz", 0));
+        assert!(first.starts_with(root.join("extracted")));
+        assert_ne!(first, extraction_dir_for(root, "/models/scene.usdz", 1));
+        assert_ne!(first, extraction_dir_for(root, "/models/other.usdz", 0));
     }
 }
