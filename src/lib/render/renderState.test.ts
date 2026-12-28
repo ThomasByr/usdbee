@@ -3651,3 +3651,48 @@ describe("renderState cache clear", () => {
     expect(renderState.status).not.toBe("ready");
   });
 });
+
+describe("renderState.refreshAfterEdit MaterialX notices", () => {
+  it("publishes MaterialX failures found during an in-place edit refresh", async () => {
+    mtlxResolver.mockReset();
+    mtlxResolver.mockImplementation(async (infos: MaterialInfo[]) => ({
+      resolved: infos,
+      ignored: [],
+      failed: ["edit-missing.mtlx"],
+    }));
+    const shape = node({
+      path: "/Scene/Shape",
+      name: "Shape",
+      type_name: "Mesh",
+      has_geometry: true,
+      material: "/Looks/EditMat",
+    });
+    const info: MaterialInfo = {
+      name: "M_Edit",
+      surface: null,
+      mtlx_source: { file_path: "/looks/edit-missing.mtlx", material_name: "M_Edit" },
+    };
+    mockedInvoke.mockImplementation(async (cmd: string, args: any) => {
+      if (cmd === "get_scene_manifest") return [shape];
+      if (cmd === "get_time_codes") return [];
+      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
+      if (cmd === "get_material_batch") return materialBatch([info]);
+      if (cmd === "get_material_data") return info;
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    try {
+      await renderState.loadRenderScene();
+      notificationStore.clearAll();
+      const rebuild = await renderState.refreshAfterEdit(["/Scene/Shape"]);
+      expect(rebuild).toBe(false);
+      expect(
+        notificationStore.history.some(
+          (notice) => notice.kind === "warning" && notice.id.startsWith("mtlx:warning:"),
+        ),
+      ).toBe(true);
+    } finally {
+      notificationStore.clearAll();
+      mtlxResolver.mockReset();
+    }
+  });
+});

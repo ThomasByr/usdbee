@@ -120,8 +120,8 @@ fn extract_into<R: std::io::Read + std::io::Seek>(
         .ok_or_else(|| "Empty USDZ archive".into())
 }
 
-/// Expands a leading `~` (`~` or `~/...`) against `home`; anything else is
-/// returned verbatim. Takes the home so tests stay deterministic.
+/// Expands a leading `~` (`~`, `~/...`, or `~\...`) against `home`; anything
+/// else is returned verbatim. Takes the home so tests stay deterministic.
 pub(crate) fn expand_home_with(input: &str, home: &Path) -> std::path::PathBuf {
     if input == "~" {
         return home.to_path_buf();

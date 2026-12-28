@@ -47,8 +47,11 @@ export function formatValue(value: ValuePayload): string {
   if (size !== null && Array.isArray(data)) {
     formatted = formatMatrix(data, size);
   } else if (type.startsWith("matrix") && type.endsWith("_array") && Array.isArray(data)) {
-    const inner = matrixSize(type.slice(0, -6))!;
-    formatted = (data as unknown[][]).map((m) => formatMatrix(m, inner)).join("\n\n");
+    const inner = matrixSize(type.slice(0, -6));
+    formatted =
+      inner === null
+        ? formatScalar(data)
+        : (data as unknown[][]).map((m) => formatMatrix(m, inner)).join("\n\n");
   } else {
     formatted = formatScalar(data);
   }

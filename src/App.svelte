@@ -141,6 +141,14 @@
       await setOmniverseUrl(omniverseUrl);
     } catch (e) {
       console.error("Failed to save Omniverse URL:", e);
+      notificationStore.push({
+        id: "omniverse:save-error",
+        kind: "error",
+        text: `Omniverse URL save failed: ${e instanceof Error ? e.message : String(e)}`,
+      });
+      try {
+        omniverseUrl = await getOmniverseUrl();
+      } catch {}
     }
   }
 
@@ -527,6 +535,13 @@
     };
   });
 
+  // Storage can be unavailable or full; width state already updated.
+  function persistSidebarWidth(width: number) {
+    try {
+      localStorage.setItem("sidebarWidth", width.toString());
+    } catch {}
+  }
+
   // Sidebar drag logic
   function startResize(e: MouseEvent) {
     isResizing = true;
@@ -540,7 +555,7 @@
     const onMouseUp = () => {
       isResizing = false;
       document.body.style.cursor = "";
-      localStorage.setItem("sidebarWidth", sidebarWidth.toString());
+      persistSidebarWidth(sidebarWidth);
       document.removeEventListener("mousemove", onMouseMove);
       document.removeEventListener("mouseup", onMouseUp);
       // Trigger resize for Three.js
@@ -564,7 +579,7 @@
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     sidebarWidth = clampSidebarWidth(sidebarWidth + (e.key === "ArrowLeft" ? -SIDEBAR_STEP : SIDEBAR_STEP));
-    localStorage.setItem("sidebarWidth", sidebarWidth.toString());
+    persistSidebarWidth(sidebarWidth);
     window.dispatchEvent(new Event("resize"));
   }
 </script>

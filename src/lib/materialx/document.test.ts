@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadMtlxCore, type MtlxCoreModule } from "./core";
 import { readDocument } from "./document";
+import { joinPath } from "./document";
 
 const CORE_URL = new URL("../../../static/materialx/JsMaterialXCore.js", import.meta.url).href;
 const FIXTURES = new URL("./fixtures/", import.meta.url);
@@ -160,5 +161,19 @@ describe("readDocument", () => {
 
     expect(materials).toHaveLength(1);
     expect(materials[0].unresolved).toEqual(["base_color"]);
+  });
+});
+
+describe("joinPath", () => {
+  it("keeps absolute POSIX, drive and UNC paths unchanged", () => {
+    expect(joinPath("looks", "/shared/a.png")).toBe("/shared/a.png");
+    expect(joinPath("looks", "C:\\tex\\a.png")).toBe("C:\\tex\\a.png");
+    expect(joinPath("looks", "\\\\srv\\share\\a.png")).toBe("\\\\srv\\share\\a.png");
+  });
+
+  it("joins relative paths with the base separator", () => {
+    expect(joinPath("looks", "tex/a.png")).toBe("looks/tex/a.png");
+    expect(joinPath("C:\\looks", "tex\\a.png")).toBe("C:\\looks\\tex\\a.png");
+    expect(joinPath("", "tex/a.png")).toBe("tex/a.png");
   });
 });

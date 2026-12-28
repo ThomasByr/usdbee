@@ -18,6 +18,13 @@ const SUGGEST_ROW_CAP = 100;
 export function splitPrefix(prefix: string): { parent: string; seed: string } {
   if (prefix === "" || prefix === "~" || prefix.endsWith("/") || prefix.endsWith("\\"))
     return { parent: prefix, seed: "" };
+  if (prefix.startsWith("\\\\") && prefix.length > 2) {
+    const rest = prefix.slice(2);
+    const sep = rest.indexOf("\\");
+    if (sep < 0) return rest ? { parent: `${prefix}\\`, seed: "" } : { parent: "\\\\", seed: "" };
+    const after = rest.slice(sep + 1);
+    if (sep > 0 && after !== "" && !after.includes("\\")) return { parent: prefix, seed: "" };
+  }
   const at = Math.max(prefix.lastIndexOf("/"), prefix.lastIndexOf("\\"));
   if (at < 0) return { parent: "", seed: prefix };
   return { parent: prefix.slice(0, at) || prefix.slice(0, 1), seed: prefix.slice(at + 1) };

@@ -41,7 +41,7 @@ export interface DragState {
 export const DRAG_THRESHOLD = 4;
 
 export interface DragStartInput {
-  id: number | null;
+  id: number;
   button: number;
   closeButton: boolean;
   stageCount: number;
@@ -51,7 +51,7 @@ export interface DragStartInput {
 }
 
 export function dragStart(input: DragStartInput): DragState | null {
-  if (input.id === null) return null;
+  if (!Number.isFinite(input.id)) return null;
   if (input.button !== 0) return null;
   if (input.closeButton) return null;
   if (input.stageCount < 2) return null;

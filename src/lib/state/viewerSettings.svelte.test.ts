@@ -24,6 +24,9 @@ beforeEach(() => {
   viewerSettings.toneExposure = 0.4;
   viewerSettings.shadowMapType = "PCF";
   viewerSettings.maxExrSize = 2048;
+  viewerSettings.maxFps = 60;
+  viewerSettings.ambientIntensity = 0.4;
+  viewerSettings.dirIntensity = 2.0;
 });
 
 describe("graphics preferences", () => {
@@ -152,6 +155,31 @@ describe("graphics preferences", () => {
     loadGraphicsPreferences();
 
     expect(viewerSettings.maxExrSize).toBe(2048);
+  });
+
+  it("round-trips max FPS, ambient intensity and directional intensity", () => {
+    viewerSettings.maxFps = 30;
+    viewerSettings.ambientIntensity = 1.2;
+    viewerSettings.dirIntensity = 3.5;
+    saveGraphicsPreferences();
+
+    viewerSettings.maxFps = 60;
+    viewerSettings.ambientIntensity = 0.4;
+    viewerSettings.dirIntensity = 2.0;
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.maxFps).toBe(30);
+    expect(viewerSettings.ambientIntensity).toBe(1.2);
+    expect(viewerSettings.dirIntensity).toBe(3.5);
+  });
+
+  it("rejects an invalid stored max FPS", () => {
+    viewerSettings.maxFps = 60;
+    localStorage.setItem("usdbee_graphics", JSON.stringify({ maxFps: -10 }));
+
+    loadGraphicsPreferences();
+
+    expect(viewerSettings.maxFps).toBe(60);
   });
 
   it("keeps the defaults when an older blob carries no lighting keys", () => {

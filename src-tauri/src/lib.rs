@@ -149,8 +149,50 @@ fn build_system_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<
         .build()
 }
 
+#[derive(Debug)]
+enum CliStartup {
+    Help,
+    Launch(cli::LaunchOptions),
+    Error(String),
+}
+
+fn classify_cli_args(args: &[String]) -> CliStartup {
+    if cli::wants_help(args) {
+        return CliStartup::Help;
+    }
+    match cli::parse_launch_args(args) {
+        Ok(options) => CliStartup::Launch(options),
+        Err(message) => CliStartup::Error(message),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let args: Vec<String> = match std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string())
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(args) => args,
+        Err(_) => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "usdbee: command-line arguments must be valid UTF-8"
+            );
+            std::process::exit(1);
+        }
+    };
+    let launch_options = match classify_cli_args(&args) {
+        CliStartup::Help => {
+            let _ = writeln!(std::io::stdout().lock(), "{}", cli::USAGE);
+            std::process::exit(0);
+        }
+        CliStartup::Error(message) => {
+            let _ = writeln!(std::io::stderr().lock(), "{message}");
+            std::process::exit(1);
+        }
+        CliStartup::Launch(options) => options,
+    };
     // Must run before Tauri starts: the web process reads the variable at spawn.
     let webkit_report = webkit_compat::init();
     // Must run before Tauri creates the webview: WebView2 reads the arguments at spawn.
@@ -168,31 +210,6 @@ pub fn run() {
                 log::info!("Evicted {} stale cache files", evicted);
             }
         });
-    let args: Vec<String> = match std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.into_string())
-        .collect::<Result<Vec<_>, _>>()
-    {
-        Ok(args) => args,
-        Err(_) => {
-            let _ = writeln!(
-                std::io::stderr().lock(),
-                "usdbee: command-line arguments must be valid UTF-8"
-            );
-            std::process::exit(1);
-        }
-    };
-    if cli::wants_help(&args) {
-        let _ = writeln!(std::io::stdout().lock(), "{}", cli::USAGE);
-        std::process::exit(0);
-    }
-    let launch_options = match cli::parse_launch_args(&args) {
-        Ok(options) => options,
-        Err(message) => {
-            let _ = writeln!(std::io::stderr().lock(), "{message}");
-            std::process::exit(1);
-        }
-    };
 
     let app = match tauri::Builder::default()
         .plugin(logging::plugin())
@@ -411,5 +428,44 @@ mod csp_tests {
             tokens.contains(&"'unsafe-eval'"),
             "script-src: {script_src}"
         );
+    }
+}
+
+#[cfg(test)]
+mod cli_bootstrap_tests {
+    use super::{classify_cli_args, CliStartup};
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|arg| arg.to_string()).collect()
+    }
+
+    #[test]
+    fn help_flags_classify_as_help() {
+        assert!(matches!(
+            classify_cli_args(&args(&["--help"])),
+            CliStartup::Help
+        ));
+        assert!(matches!(
+            classify_cli_args(&args(&["-h"])),
+            CliStartup::Help
+        ));
+    }
+
+    #[test]
+    fn unknown_flag_classifies_as_error() {
+        match classify_cli_args(&args(&["--definitely-bad-flag"])) {
+            CliStartup::Error(message) => assert!(!message.is_empty()),
+            other => panic!("expected an error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn plain_file_classifies_as_launch() {
+        match classify_cli_args(&args(&["scene.usda"])) {
+            CliStartup::Launch(options) => {
+                assert_eq!(options.files, vec!["scene.usda".to_string()])
+            }
+            other => panic!("expected a launch, got {other:?}"),
+        }
     }
 }

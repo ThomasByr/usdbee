@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { matchesBinding, shouldHandleGlobalKeydown } from "./keys";
+import { keyToken } from "./keys";
 
 function key(init: KeyboardEventInit & { key: string }): KeyboardEvent {
   return new KeyboardEvent("keydown", init);
@@ -149,5 +150,12 @@ describe("shouldHandleGlobalKeydown", () => {
     expect(
       shouldHandleGlobalKeydown({ modalOpen: false, paletteOpen: true, hasModifier: true, tagName: "BODY" }),
     ).toBe(false);
+  });
+});
+
+describe("keyToken", () => {
+  it("falls back to a lowercased physical code and tolerates a missing code", () => {
+    expect(keyToken({ key: "Unidentified", code: "KeyA" })).toBe("a");
+    expect(keyToken({ key: "Unidentified" })).toBe("");
   });
 });

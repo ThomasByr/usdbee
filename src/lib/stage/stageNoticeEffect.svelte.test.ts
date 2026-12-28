@@ -9,6 +9,7 @@ let cleanup: (() => void) | undefined;
 
 afterEach(() => {
   cleanup?.();
+  cleanup = undefined;
   notificationStore.clearAll();
 });
 

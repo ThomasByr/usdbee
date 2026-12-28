@@ -5,6 +5,7 @@
   import { collectSubtreeGprims, type SubtreeGprims } from "#lib/stage/treeUtils.js";
   import type { MaterialInfo, PrimDetails, ValuePayload } from "#lib/stage/types.js";
   import { bindPopoverDismiss } from "#lib/utils/popoverDismiss.js";
+  import { TEXTURE_PICKER_EXTENSIONS } from "#lib/utils/format.js";
   import Icon from "#lib/components/icons/Icon.svelte";
   import AttributeEditor from "./AttributeEditor.svelte";
 
@@ -117,7 +118,7 @@
     const picked = await open({
       multiple: false,
       title: "Choose a texture image",
-      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "tiff", "exr", "hdr"] }],
+      filters: [{ name: "Images", extensions: [...TEXTURE_PICKER_EXTENSIONS] }],
     });
     const file = Array.isArray(picked) ? picked[0] : picked;
     if (file) await applyTexture(file);

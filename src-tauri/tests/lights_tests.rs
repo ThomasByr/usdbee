@@ -791,3 +791,68 @@ fn the_lights_command_answers_through_the_stage_owner() {
         "all eight fixture lights reach the command"
     );
 }
+
+#[test]
+fn animated_camera_and_light_read_at_the_requested_time() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let root = dir.path().join("animated_camera_light.usda");
+    fs::write(
+        &root,
+        r#"#usda 1.0
+
+def Xform "World"
+{
+    def Camera "Cam_anim"
+    {
+        float focalLength.timeSamples = {
+            1: 35,
+            2: 85,
+        }
+        float2 clippingRange.timeSamples = {
+            1: (0.5, 50),
+            2: (2, 200),
+        }
+    }
+
+    def SphereLight "L_anim"
+    {
+        float inputs:intensity.timeSamples = {
+            1: 100,
+            2: 2500,
+        }
+        float inputs:radius.timeSamples = {
+            1: 0.25,
+            2: 2.5,
+        }
+    }
+}
+"#,
+    )
+    .expect("test stage should be written");
+
+    let (stage, _) = open_stage(&root).expect("stage should open");
+
+    let at_one = stage_cameras(&stage, Some(1.0));
+    assert_eq!(at_one.len(), 1, "one animated camera");
+    let cam_one = camera(&at_one, "/World/Cam_anim");
+    closed(35.0, cam_one.focal_length);
+    assert_eq!(cam_one.clipping_range, Some([0.5, 50.0]));
+
+    let at_two = stage_cameras(&stage, Some(2.0));
+    let cam_two = camera(&at_two, "/World/Cam_anim");
+    closed(85.0, cam_two.focal_length);
+    assert_eq!(cam_two.clipping_range, Some([2.0, 200.0]));
+
+    let lights_one = stage_lights(&stage, Some(1.0));
+    let light_one = light(&lights_one, "/World/L_anim");
+    assert_eq!(light_one.intensity, 100.0);
+    assert_eq!(light_one.radius, Some(0.25));
+
+    let lights_two = stage_lights(&stage, Some(2.0));
+    let light_two = light(&lights_two, "/World/L_anim");
+    assert_eq!(light_two.intensity, 2500.0);
+    assert_eq!(light_two.radius, Some(2.5));
+
+    assert_eq!(stage_cameras(&stage, None).len(), 1);
+    assert_eq!(stage_lights(&stage, None).len(), 1);
+}

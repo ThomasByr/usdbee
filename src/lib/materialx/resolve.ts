@@ -136,7 +136,8 @@ async function resolveInfo(
       return info;
     }
 
-    const mapping = mapToPreviewSurface(material, documentDir(source.file_path));
+    // readDocument already joined image.file_path against the document folder.
+    const mapping = mapToPreviewSurface(material, "");
     // Two documents can spell the same material name; the path keeps their
     // lists apart, while the notice still prints the bare name.
     recordIgnored(ignored, `${source.file_path}\0${source.material_name}`, material, mapping);
@@ -206,7 +207,8 @@ function basename(filePath: string): string {
 }
 
 // The document's own folder: readDocument joins the document's image paths
-// against it and mapToPreviewSurface the still-relative ones.
+// against it (mapToPreviewSurface receives "" because external paths are
+// already joined).
 function documentDir(filePath: string): string {
   const separator = filePath.includes("\\") ? "\\" : "/";
   return filePath.slice(0, filePath.lastIndexOf(separator) + 1);

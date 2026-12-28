@@ -26,6 +26,24 @@ pub(crate) fn read_dir_entries(dir: &Path) -> std::io::Result<Vec<(String, bool)
     Ok(entries)
 }
 
+/// A bare UNC server or share root (`\\server` or `\\server\share`): it lists
+/// itself, never a `.` fallback.
+fn is_bare_unc_root(prefix: &str) -> bool {
+    let Some(rest) = prefix.strip_prefix("\\\\") else {
+        return false;
+    };
+    if rest.is_empty() || rest.ends_with(['/', '\\']) {
+        return false;
+    }
+    if !rest.contains('\\') {
+        return true;
+    }
+    let Some((server, share)) = rest.split_once('\\') else {
+        return false;
+    };
+    !server.is_empty() && !share.is_empty() && !share.contains('\\')
+}
+
 /// Sync and framework-free so unit tests inject their own lister.
 pub(crate) fn suggest_dir_entries_inner(
     prefix: &str,
@@ -33,7 +51,11 @@ pub(crate) fn suggest_dir_entries_inner(
     list_dir: impl Fn(&Path) -> std::io::Result<Vec<(String, bool)>>,
 ) -> SuggestEntries {
     let expanded = expand_home_with(prefix, home);
-    let dir = if prefix.is_empty() || prefix == "~" || prefix.ends_with(['/', '\\']) {
+    let dir = if prefix.is_empty()
+        || prefix == "~"
+        || prefix.ends_with(['/', '\\'])
+        || is_bare_unc_root(prefix)
+    {
         expanded
     } else {
         expanded.parent().map(Path::to_path_buf).unwrap_or_default()
@@ -242,5 +264,48 @@ mod tests {
         let (seen, _) = listing_seen("foo", home);
 
         assert_eq!(seen.borrow().as_slice(), [Path::new(".")]);
+    }
+
+    #[test]
+    fn is_bare_unc_root_only_matches_server_and_share_roots() {
+        assert!(is_bare_unc_root(r"\\server"));
+        assert!(is_bare_unc_root(r"\\server\share"));
+        assert!(!is_bare_unc_root(r"\\server\share\dir"));
+        assert!(!is_bare_unc_root(r"\\server\share\"));
+        assert!(!is_bare_unc_root(r"C:\foo"));
+    }
+
+    #[test]
+    fn suggest_dir_lists_a_bare_unc_share_root() {
+        let home = Path::new("/home/beekeeper");
+        let seen: std::cell::RefCell<Vec<std::path::PathBuf>> = Default::default();
+        let result = suggest_dir_entries_inner(r"\\server\share", home, |dir| {
+            seen.borrow_mut().push(dir.to_path_buf());
+            Ok(vec![("docs".to_string(), true)])
+        });
+
+        assert_eq!(
+            seen.borrow().as_slice(),
+            [std::path::PathBuf::from(r"\\server\share")]
+        );
+        assert_ne!(seen.borrow().as_slice(), [std::path::PathBuf::from(".")]);
+        assert_eq!(names(&result), vec!["docs"]);
+    }
+
+    #[test]
+    fn suggest_dir_lists_a_bare_unc_server_root() {
+        let home = Path::new("/home/beekeeper");
+        let seen: std::cell::RefCell<Vec<std::path::PathBuf>> = Default::default();
+        let result = suggest_dir_entries_inner(r"\\server", home, |dir| {
+            seen.borrow_mut().push(dir.to_path_buf());
+            Ok(vec![("docs".to_string(), true)])
+        });
+
+        assert_eq!(
+            seen.borrow().as_slice(),
+            [std::path::PathBuf::from(r"\\server")]
+        );
+        assert_ne!(seen.borrow().as_slice(), [std::path::PathBuf::from(".")]);
+        assert_eq!(names(&result), vec!["docs"]);
     }
 }

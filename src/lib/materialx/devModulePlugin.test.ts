@@ -129,4 +129,35 @@ describe("materialxDevModulePlugin", () => {
     expect(next).toHaveBeenCalledWith();
     expect(res.endCount).toBe(0);
   });
+
+  it("passes through a missing asset file without ending the response", async () => {
+    const next = vi.fn();
+    const res = makeRes();
+    await captureHandler()(
+      { method: "GET", url: "/materialx/__missing_test_asset_12345.js?import" },
+      res,
+      next,
+    );
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next.mock.calls[0]?.[0]).toBeUndefined();
+    expect(res.endCount).toBe(0);
+  });
+
+  it("routes a header write failure to next without ending the response", async () => {
+    const next = vi.fn();
+    const res = makeRes();
+    res.setHeader = () => {
+      throw new Error("boom-header");
+    };
+
+    await expect(
+      Promise.resolve(captureHandler()({ method: "GET", url: "/materialx/JsMaterialXCore.js" }, res, next)),
+    ).resolves.toBeUndefined();
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(next.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    expect((next.mock.calls[0]?.[0] as Error).message).toBe("boom-header");
+    expect(res.endCount).toBe(0);
+  });
 });

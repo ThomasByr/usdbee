@@ -24,7 +24,7 @@ export interface KeyCaptureStep {
   handled: boolean;
 }
 
-export function toBinding(e: KeyboardEvent): string {
+export function toBinding(e: KeyCaptureEvent): string {
   const key = keyToken(e);
   const mod = e.ctrlKey || e.metaKey ? "mod+" : "";
   // A named key is unambiguous, so shift belongs in its binding: Ctrl+Tab and
@@ -40,9 +40,9 @@ export function toBinding(e: KeyboardEvent): string {
 // continues rather than recording the plain key (Alt+G would fire on G).
 // Shift-held captures are fine: a single-key binding ignores shiftKey, so
 // Shift+1 on a French layout records "1" — the key that gets pressed.
-export function unbindable(e: KeyboardEvent): boolean {
+export function unbindable(e: KeyCaptureEvent): boolean {
   if (MODIFIERS.includes(e.key.toLowerCase())) return false;
-  return e.altKey;
+  return e.altKey ?? false;
 }
 
 export function stepKeyCapture(state: KeyCaptureState, event: KeyCaptureEvent): KeyCaptureStep {
@@ -65,10 +65,10 @@ export function stepKeyCapture(state: KeyCaptureState, event: KeyCaptureEvent): 
   if (MODIFIERS.includes(key)) {
     return { state: { recording: true, pending: key }, binding: null, handled: true };
   }
-  if (unbindable(event as KeyboardEvent)) return { state, binding: null, handled: true };
+  if (unbindable(event)) return { state, binding: null, handled: true };
   return {
     state: { recording: false, pending: state.pending },
-    binding: toBinding(event as KeyboardEvent),
+    binding: toBinding(event),
     handled: true,
   };
 }

@@ -173,3 +173,25 @@ describe("Windows paths", () => {
     ]);
   });
 });
+
+describe("UNC paths", () => {
+  it("lists a UNC share root as a directory with no seed", () => {
+    const prefix = "\\\\server\\share";
+    expect(splitPrefix(prefix)).toEqual({ parent: prefix, seed: "" });
+    expect(dirKey(prefix)).toBe("\\\\server\\share\\");
+    expect(filterDirEntries(prefix, [{ name: "docs", is_dir: true }])).toEqual([
+      { value: "\\\\server\\share\\docs\\", is_dir: true },
+    ]);
+  });
+
+  it("lists a bare UNC server root as a directory with no seed", () => {
+    const prefix = "\\\\server";
+    expect(splitPrefix(prefix)).toEqual({ parent: "\\\\server\\", seed: "" });
+    expect(dirKey(prefix)).toBe("\\\\server\\");
+  });
+
+  it("keys trailing and non-trailing share roots to the same directory", () => {
+    expect(dirKey("\\\\server\\share\\")).toBe("\\\\server\\share\\");
+    expect(dirKey("\\\\server\\share\\")).toBe(dirKey("\\\\server\\share"));
+  });
+});

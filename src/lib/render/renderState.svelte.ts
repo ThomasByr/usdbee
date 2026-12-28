@@ -244,8 +244,8 @@ async function refreshAudioSources(stageId: number, isCurrent: () => boolean): P
 
 // One MaterialX resolution pass: one read and parse per document, cached in
 // materialx/resolve.ts, mapped per material name onto the preview surface.
-// The load path wraps it per load to collect its `ignored` lists; pose-step
-// builds use it as is and collect nothing.
+// The load and non-structural edit-refresh paths wrap it to collect notices;
+// pose-step builds use it as is and collect nothing.
 function resolveMtlx(infos: MaterialInfo[]) {
   return applyMtlxResolution(infos, mtlxDeps(stageState.activeStageId));
 }
@@ -1319,14 +1319,26 @@ export const renderState = $state({
         await updateScene(manifest, time, isStale, refreshPaths, prefetched);
         if (isStale()) return true;
         if (!structural) {
+          const ignored: MtlxIgnoredEntry[] = [];
+          const failed: string[] = [];
+          const editFetchers: SceneFetchers = {
+            ...fetchers,
+            resolveMtlx: async (infos: MaterialInfo[]) => {
+              const resolution = await resolveMtlx(infos);
+              ignored.push(...resolution.ignored);
+              failed.push(...resolution.failed);
+              return resolution;
+            },
+          };
           await refreshMaterials(
             manifestSlice(manifest, refreshPaths),
-            fetchers,
+            editFetchers,
             currentFallbacks,
             currentPaths,
             isStale,
           );
           if (isStale()) return true;
+          publishMtlxNotices(ignored, failed);
         }
         await refreshAudioSources(stageState.activeStageId, () => !isStale());
         return structural;

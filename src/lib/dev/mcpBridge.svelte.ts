@@ -87,11 +87,12 @@ export function uiAction(args: Record<string, unknown>): UiActionResult {
     case "click":
       if (!element.isConnected)
         return { ok: false, matched: 1, error: "element is detached from the document" };
-      // Svelte handlers listen on click; pointer events come first so a
-      // control that acts on pointerdown sees the same sequence as a user's.
-      for (const type of ["pointerdown", "pointerup"]) {
-        element.dispatchEvent(new PointerEvent(type, { bubbles: true }));
-      }
+      // Pointer, mouse, then click reaches onmousedown handlers (palette
+      // backdrop) as well as pointer and click handlers.
+      element.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+      element.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
       (element as HTMLElement).click();
       return { ok: true, matched: 1, label };
     case "fill": {
@@ -158,7 +159,7 @@ export function startMcpBridge(viewer: BridgeViewer): (() => void) | null {
     };
     fresh.onmessage = (event) => {
       void handleMessage(viewer, String(event.data)).then((reply) => {
-        if (reply !== null && socket?.readyState === WebSocket.OPEN) socket.send(reply);
+        if (reply !== null && fresh.readyState === WebSocket.OPEN) fresh.send(reply);
       });
     };
     // A refused connection closes too, so one backoff path serves both.

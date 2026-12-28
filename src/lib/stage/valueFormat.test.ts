@@ -78,3 +78,26 @@ describe("formatValue", () => {
     expect(formatValue(payload("color3f", [0.5, 0.5, 0.5]))).toBe("[0.5, 0.5, 0.5]");
   });
 });
+
+describe("matrix array with unknown element size", () => {
+  it("formats via scalar instead of looping forever", () => {
+    let reads = 0;
+    const inner = new Proxy([1, 2], {
+      get(target, property, receiver) {
+        if (property === "length") {
+          reads += 1;
+          return reads <= 2 ? 2 : 0;
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+
+    expect(formatValue(payload("matrixXd_array", [inner]))).toBe("[[1, 2]]");
+  });
+
+  it("keeps known matrix arrays bracketed per row", () => {
+    expect(formatValue(payload("matrix3d_array", [[1, 2, 3, 4, 5, 6, 7, 8, 9]]))).toBe(
+      "[1, 2, 3]\n[4, 5, 6]\n[7, 8, 9]",
+    );
+  });
+});

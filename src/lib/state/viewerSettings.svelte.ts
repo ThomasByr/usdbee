@@ -45,6 +45,9 @@ export function saveGraphicsPreferences() {
     localStorage.setItem(
       "usdbee_graphics",
       JSON.stringify({
+        maxFps: viewerSettings.maxFps,
+        ambientIntensity: viewerSettings.ambientIntensity,
+        dirIntensity: viewerSettings.dirIntensity,
         shadowsEnabled: viewerSettings.shadowsEnabled,
         renderScale: viewerSettings.renderScale,
         shadowMapSize: viewerSettings.shadowMapSize,
@@ -80,6 +83,12 @@ export function loadGraphicsPreferences() {
   if (savedGraphics) {
     try {
       const parsed = JSON.parse(savedGraphics);
+      if (typeof parsed.maxFps === "number" && Number.isFinite(parsed.maxFps) && parsed.maxFps >= 0)
+        viewerSettings.maxFps = parsed.maxFps;
+      if (typeof parsed.ambientIntensity === "number" && Number.isFinite(parsed.ambientIntensity))
+        viewerSettings.ambientIntensity = parsed.ambientIntensity;
+      if (typeof parsed.dirIntensity === "number" && Number.isFinite(parsed.dirIntensity))
+        viewerSettings.dirIntensity = parsed.dirIntensity;
       if (parsed.shadowsEnabled !== undefined) viewerSettings.shadowsEnabled = parsed.shadowsEnabled;
       if (parsed.renderScale !== undefined) viewerSettings.renderScale = parsed.renderScale;
       if (parsed.shadowMapSize !== undefined) viewerSettings.shadowMapSize = parsed.shadowMapSize;

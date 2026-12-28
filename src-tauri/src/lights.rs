@@ -98,7 +98,8 @@ fn light_info(
     if !prim.is_valid().map_err(err)? {
         return Ok(None);
     }
-    let Some(facts) = kind_facts(&prim)? else {
+    let tc = time.map(TimeCode::new);
+    let Some(facts) = kind_facts(&prim, tc)? else {
         return Ok(None);
     };
 
@@ -110,7 +111,7 @@ fn light_info(
     // registry.
     let light = LightAPI::from_prim_unchecked(prim.clone());
     let color = light
-        .color()
+        .color_at(tc)
         .map_err(err)?
         .unwrap_or(gf::vec3f(1.0, 1.0, 1.0));
 
@@ -118,12 +119,7 @@ fn light_info(
     // the computed visibility is the switch; upgrade if the schema gains an
     // enable input
     let enabled = match Imageable::from_prim(prim.clone()).map_err(err)? {
-        Some(imageable) => {
-            imageable
-                .compute_visibility(time.map(TimeCode::new))
-                .map_err(err)?
-                != Visibility::Invisible
-        }
+        Some(imageable) => imageable.compute_visibility(tc).map_err(err)? != Visibility::Invisible,
         None => true,
     };
 
@@ -131,8 +127,11 @@ fn light_info(
     // answers only for a light that applies ShapingAPI.
     let shaping = match ShapingAPI::from_prim(prim.clone()).map_err(err)? {
         Some(api) => Some(Shaping {
-            cone_angle: api.shaping_cone_angle().map_err(err)?.unwrap_or(90.0) as f64,
-            cone_softness: api.shaping_cone_softness().map_err(err)?.unwrap_or(0.0) as f64,
+            cone_angle: api.shaping_cone_angle_at(tc).map_err(err)?.unwrap_or(90.0) as f64,
+            cone_softness: api
+                .shaping_cone_softness_at(tc)
+                .map_err(err)?
+                .unwrap_or(0.0) as f64,
         }),
         None => None,
     };
@@ -140,7 +139,7 @@ fn light_info(
     // A light that applies no ShadowAPI is not shadow-disabled: the schema's
     // own `shadow:enable` fallback (true) is what every renderer uses there.
     let casts_shadow = match ShadowAPI::from_prim(prim.clone()).map_err(err)? {
-        Some(api) => api.shadow_enable().map_err(err)?.unwrap_or(true),
+        Some(api) => api.shadow_enable_at(tc).map_err(err)?.unwrap_or(true),
         None => true,
     };
 
@@ -151,11 +150,11 @@ fn light_info(
         // its own fallback (DistantLight's `inputs:intensity` is 50000), and
         // the getter already folds it. These stand in only for a stage
         // opened without the lux registry.
-        intensity: wide(light.intensity().map_err(err)?).unwrap_or(1.0),
-        exposure: wide(light.exposure().map_err(err)?).unwrap_or(0.0),
+        intensity: wide(light.intensity_at(tc).map_err(err)?).unwrap_or(1.0),
+        exposure: wide(light.exposure_at(tc).map_err(err)?).unwrap_or(0.0),
         color: [color[0] as f64, color[1] as f64, color[2] as f64],
         enabled,
-        normalize: light.normalize().map_err(err)?.unwrap_or(false),
+        normalize: light.normalize_at(tc).map_err(err)?.unwrap_or(false),
         casts_shadow,
         radius: facts.radius,
         angle: facts.angle,
@@ -186,26 +185,26 @@ struct KindFacts {
 /// the stage's schema registry, subtypes included) and read that kind's own
 /// accessors. Each size folds the schema fallback; `texture_file` is
 /// authored-only because the schema declares no fallback for it.
-fn kind_facts(prim: &Prim) -> Result<Option<KindFacts>, String> {
+fn kind_facts(prim: &Prim, tc: Option<TimeCode>) -> Result<Option<KindFacts>, String> {
     if let Some(light) = SphereLight::from_prim(prim.clone()).map_err(err)? {
         return Ok(Some(KindFacts {
             kind: "sphere",
-            radius: wide(light.radius().map_err(err)?),
+            radius: wide(light.radius_at(tc).map_err(err)?),
             ..KindFacts::default()
         }));
     }
     if let Some(light) = DiskLight::from_prim(prim.clone()).map_err(err)? {
         return Ok(Some(KindFacts {
             kind: "disk",
-            radius: wide(light.radius().map_err(err)?),
+            radius: wide(light.radius_at(tc).map_err(err)?),
             ..KindFacts::default()
         }));
     }
     if let Some(light) = RectLight::from_prim(prim.clone()).map_err(err)? {
         return Ok(Some(KindFacts {
             kind: "rect",
-            width: wide(light.width().map_err(err)?),
-            height: wide(light.height().map_err(err)?),
+            width: wide(light.width_at(tc).map_err(err)?),
+            height: wide(light.height_at(tc).map_err(err)?),
             texture_file: texture_file(light.texture_file().map_err(err)?),
             ..KindFacts::default()
         }));
@@ -213,15 +212,15 @@ fn kind_facts(prim: &Prim) -> Result<Option<KindFacts>, String> {
     if let Some(light) = CylinderLight::from_prim(prim.clone()).map_err(err)? {
         return Ok(Some(KindFacts {
             kind: "cylinder",
-            length: wide(light.length().map_err(err)?),
-            radius: wide(light.radius().map_err(err)?),
+            length: wide(light.length_at(tc).map_err(err)?),
+            radius: wide(light.radius_at(tc).map_err(err)?),
             ..KindFacts::default()
         }));
     }
     if let Some(light) = DistantLight::from_prim(prim.clone()).map_err(err)? {
         return Ok(Some(KindFacts {
             kind: "distant",
-            angle: wide(light.angle().map_err(err)?),
+            angle: wide(light.angle_at(tc).map_err(err)?),
             ..KindFacts::default()
         }));
     }

@@ -4,10 +4,10 @@
 
 // WebKitGTK reports chords it cannot resolve (Ctrl+Shift+Tab) as "Unidentified";
 // e.code still names the physical key.
-export function keyToken(e: KeyboardEvent): string {
+export function keyToken(e: { key: string; code?: string }): string {
   const key = e.key.toLowerCase();
   if (key !== "unidentified") return key;
-  return e.code.toLowerCase().replace(/^(key|digit)/, "");
+  return (e.code ?? "").toLowerCase().replace(/^(key|digit)/, "");
 }
 
 export function shouldHandleGlobalKeydown(args: {

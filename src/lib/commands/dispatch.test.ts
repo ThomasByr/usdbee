@@ -570,6 +570,34 @@ describe("variants", () => {
     ).rejects.toThrow("no variant set look");
     expect(stage.refreshVariantInventory).not.toHaveBeenCalled();
   });
+
+  it("set_variant applies selection, refreshes inventory, and returns outcome", async () => {
+    stage.setVariantSelectionAt.mockResolvedValue(null);
+    stage.refreshVariantInventory.mockClear();
+
+    expect(
+      await dispatchCommand(viewer(), "set_variant", {
+        path: "/World/Chair",
+        variant_set: "look",
+        selection: "metal",
+      }),
+    ).toEqual({ path: "/World/Chair", variant_set: "look", selection: "metal" });
+    expect(stage.refreshVariantInventory).toHaveBeenCalled();
+  });
+
+  it("set_variant with an empty selection clears the authored selection", async () => {
+    stage.setVariantSelectionAt.mockResolvedValue(null);
+    stage.refreshVariantInventory.mockClear();
+
+    expect(
+      await dispatchCommand(viewer(), "set_variant", {
+        path: "/World/Chair",
+        variant_set: "look",
+        selection: "",
+      }),
+    ).toEqual({ path: "/World/Chair", variant_set: "look", selection: null });
+    expect(stage.refreshVariantInventory).toHaveBeenCalled();
+  });
 });
 
 describe("dev-only command", () => {

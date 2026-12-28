@@ -203,8 +203,11 @@ function imageColorSpace(node: MtlxNode, file: MtlxPort | null): MtlxImageInput[
   return colorSpace === SRGB_TEXTURE ? "sRGB" : "raw";
 }
 
+const ABSOLUTE_PATH = /^(?:[\\/]|[A-Za-z]:[\\/])/;
+
 // path.join equivalent for Windows and POSIX spellings; there is no fs here.
 export function joinPath(baseDir: string, filePath: string): string {
+  if (ABSOLUTE_PATH.test(filePath)) return filePath;
   const separator = baseDir.includes("\\") ? "\\" : "/";
   const base = baseDir.replace(/[\\/]+$/, "");
   const file = filePath.replace(/^[\\/]+/, "").replace(/[\\/]+/g, separator);

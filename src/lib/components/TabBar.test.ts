@@ -116,3 +116,29 @@ describe("tab drag reducers", () => {
     expect(tabsState.stages.map((tab) => tab.stage_id)).toEqual([1, 2, 3]);
   });
 });
+
+describe("tab drag start id guard", () => {
+  it("rejects a non-finite id and carries a finite one", () => {
+    expect(
+      dragStart({
+        id: Number.NaN,
+        button: 0,
+        closeButton: false,
+        stageCount: 3,
+        from: 0,
+        clientX: 10,
+        pointerId: 1,
+      }),
+    ).toBeNull();
+    const drag = dragStart({
+      id: 2,
+      button: 0,
+      closeButton: false,
+      stageCount: 3,
+      from: 1,
+      clientX: 10,
+      pointerId: 1,
+    });
+    expect(drag?.id).toBe(2);
+  });
+});

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatKeyName, isShaderAsset } from "./format";
+import { TEXTURE_PICKER_EXTENSIONS } from "./format";
 
 describe("isShaderAsset", () => {
   it("recognises the shader dialects usdbee cannot read", () => {
@@ -44,5 +45,21 @@ describe("formatKeyName", () => {
     expect(formatKeyName("arrowright")).toBe("Arrow Right");
     expect(formatKeyName("arrowleft")).toBe("Arrow Left");
     expect(formatKeyName("arrowup")).toBe("Arrow Up");
+  });
+});
+
+describe("formatKeyName platform modifier", () => {
+  it("labels mod as Cmd on macOS and Ctrl elsewhere", () => {
+    expect(formatKeyName("mod+p", true)).toBe("Cmd+P");
+    expect(formatKeyName("mod+shift+tab", true)).toBe("Cmd+Shift+Tab");
+    expect(formatKeyName("mod+p", false)).toBe("Ctrl+P");
+  });
+});
+
+describe("TEXTURE_PICKER_EXTENSIONS", () => {
+  it("matches the textures the renderer can sample", () => {
+    expect(TEXTURE_PICKER_EXTENSIONS).not.toContain("hdr");
+    expect(TEXTURE_PICKER_EXTENSIONS).toContain("exr");
+    expect(TEXTURE_PICKER_EXTENSIONS).toContain("png");
   });
 });

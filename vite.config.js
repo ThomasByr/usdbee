@@ -40,13 +40,17 @@ export function materialxDevModulePlugin() {
           next(err);
           return;
         }
-        res.statusCode = 200;
-        res.setHeader(
-          "Content-Type",
-          name.endsWith(".wasm") ? "application/wasm" : "text/javascript; charset=utf-8",
-        );
-        res.setHeader("Content-Length", data.byteLength);
-        res.end(data);
+        try {
+          res.statusCode = 200;
+          res.setHeader(
+            "Content-Type",
+            name.endsWith(".wasm") ? "application/wasm" : "text/javascript; charset=utf-8",
+          );
+          res.setHeader("Content-Length", data.byteLength);
+          res.end(data);
+        } catch (err) {
+          next(err);
+        }
       });
     },
   };

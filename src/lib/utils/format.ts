@@ -1,8 +1,12 @@
 const NAMED_KEYS: Record<string, string> = { tab: "Tab", pageup: "Page Up", pagedown: "Page Down" };
 
-export function formatKeyName(key: string): string {
-  if (key.startsWith("shift+")) return "Shift+" + formatKeyName(key.slice(6));
-  if (key.startsWith("mod+")) return "Ctrl+" + formatKeyName(key.slice(4));
+function isMacPlatform(): boolean {
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.userAgent ?? "");
+}
+
+export function formatKeyName(key: string, mac: boolean = isMacPlatform()): string {
+  if (key.startsWith("shift+")) return "Shift+" + formatKeyName(key.slice(6), mac);
+  if (key.startsWith("mod+")) return (mac ? "Cmd+" : "Ctrl+") + formatKeyName(key.slice(4), mac);
   if (key === " ") return "Space";
   if (key === "control") return "Ctrl";
   if (key === "shift") return "Shift";
@@ -18,6 +22,8 @@ export function formatBytes(bytes: number) {
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
 }
+
+export const TEXTURE_PICKER_EXTENSIONS: string[] = ["png", "jpg", "jpeg", "webp", "tiff", "exr"];
 
 export function isTexture(path: string) {
   return /\.(png|jpe?g|exr|tiff?)$/i.test(path);

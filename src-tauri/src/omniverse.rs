@@ -25,24 +25,38 @@ pub fn load_omniverse_url_from_disk() -> String {
     "http://localhost:34080".to_string()
 }
 
-pub fn save_omniverse_url_to_disk(url: &str) {
-    let path = get_settings_path();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+fn validated_omniverse_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("Omniverse URL must not be empty".to_string());
     }
-    let _ = fs::write(path, url);
+    Ok(trimmed.to_string())
+}
+
+fn save_omniverse_url_to(path: &std::path::Path, url: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create {}: {e}", parent.display()))?;
+    }
+    fs::write(path, url).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
+pub fn save_omniverse_url_to_disk(url: &str) -> Result<(), String> {
+    save_omniverse_url_to(&get_settings_path(), url)
 }
 
 #[tauri::command]
-pub fn set_omniverse_url(url: String, state: State<'_, AppState>) {
+pub fn set_omniverse_url(url: String, state: State<'_, AppState>) -> Result<(), String> {
+    let clean = validated_omniverse_url(&url)?;
     // Recover a poisoned lock instead of panicking across IPC: the currently
     // stored URL is still valid data, and the caller can overwrite it.
     let mut st = state
         .omniverse_server
         .lock()
         .unwrap_or_else(|p| p.into_inner());
-    *st = url.clone();
-    save_omniverse_url_to_disk(&url);
+    save_omniverse_url_to_disk(&clean)?;
+    *st = clean;
+    Ok(())
 }
 
 #[tauri::command]
@@ -67,4 +81,42 @@ pub fn resolve_omniverse_uri(uri: &str, server_url: &str) -> String {
         }
     }
     uri.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{save_omniverse_url_to, validated_omniverse_url};
+
+    #[test]
+    fn validated_url_trims_and_rejects_empty() {
+        assert_eq!(
+            validated_omniverse_url(" http://localhost:34080 "),
+            Ok("http://localhost:34080".to_string())
+        );
+        assert!(validated_omniverse_url("").is_err());
+        assert!(validated_omniverse_url(" \t\n ").is_err());
+    }
+
+    #[test]
+    fn save_url_writes_to_a_nested_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("nested").join("s.txt");
+
+        save_omniverse_url_to(&target, "http://localhost:34080").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "http://localhost:34080"
+        );
+    }
+
+    #[test]
+    fn save_url_reports_write_failures() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "not a directory").unwrap();
+        let target = blocker.join("s.txt");
+
+        assert!(save_omniverse_url_to(&target, "http://localhost:34080").is_err());
+    }
 }

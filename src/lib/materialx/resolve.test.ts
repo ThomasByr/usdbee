@@ -312,3 +312,39 @@ describe("applyMtlxResolution", () => {
     warn.mockRestore();
   });
 });
+
+const IMAGE_COLOR = (file: string) => `<materialx version="1.39">
+  <image name="img" type="color3">
+    <input name="file" type="filename" value="${file}" colorspace="srgb_texture" />
+  </image>
+  <standard_surface name="SR_Img" type="surfaceshader">
+    <input name="base_color" type="color3" nodename="img" />
+  </standard_surface>
+  <surfacematerial name="M_Img" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_Img" />
+  </surfacematerial>
+</materialx>`;
+
+describe("relative document paths", () => {
+  it("joins a relative image once against a relative document folder", async () => {
+    const { resolved } = await applyMtlxResolution([info("M_Img", "looks-rel-case-a/mat.mtlx")], {
+      fetchDocument: async () => IMAGE_COLOR("tex/albedo.png"),
+      coreUrl: CORE_URL,
+    });
+
+    expect(resolved[0].surface?.textures.find((texture) => texture.input === "diffuseColor")?.file_path).toBe(
+      "looks-rel-case-a/tex/albedo.png",
+    );
+  });
+
+  it("keeps an absolute image path when the document path is relative", async () => {
+    const { resolved } = await applyMtlxResolution([info("M_Img", "looks-rel-case-b/mat.mtlx")], {
+      fetchDocument: async () => IMAGE_COLOR("/shared/albedo.png"),
+      coreUrl: CORE_URL,
+    });
+
+    expect(resolved[0].surface?.textures.find((texture) => texture.input === "diffuseColor")?.file_path).toBe(
+      "/shared/albedo.png",
+    );
+  });
+});

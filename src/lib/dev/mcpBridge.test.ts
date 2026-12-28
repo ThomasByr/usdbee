@@ -247,6 +247,31 @@ describe("ws client", () => {
     expect(reconnectDelay(4)).toBe(16000);
     expect(reconnectDelay(10)).toBe(30000);
   });
+
+  it("does not send a reply from a dropped socket on the reconnected one", async () => {
+    vi.useFakeTimers();
+    let stop: (() => void) | null = null;
+    try {
+      stop = startMcpBridge(viewer());
+      const s1 = FakeSocket.instances[0];
+      s1.readyState = FakeSocket.OPEN;
+      s1.onmessage?.({ data: JSON.stringify({ id: 4242, cmd: "status", args: {} }) });
+      s1.readyState = 3;
+      s1.onclose?.();
+      vi.advanceTimersByTime(1000);
+      const s2 = FakeSocket.instances[1];
+      expect(s2).toBeDefined();
+      s2.readyState = FakeSocket.OPEN;
+      await vi.advanceTimersByTimeAsync(0);
+      await Promise.resolve();
+
+      expect(s1.sent).toEqual([]);
+      expect(s2.sent).toEqual([]);
+    } finally {
+      stop?.();
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("envelope", () => {
@@ -652,5 +677,19 @@ describe("ui_action", () => {
 
     expect(answer.result).toMatchObject({ ok: true, matched: 1 });
     expect(clicks).toEqual(["b"]);
+  });
+
+  it("ui_action_click_dispatches_pointer_mouse_then_click_in_order", async () => {
+    document.body.innerHTML = "<button>Appearance</button>";
+    const button = document.querySelector("button")!;
+    const seen: string[] = [];
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+      button.addEventListener(type, (event) => seen.push(event.type));
+    }
+
+    const answer = await act({ kind: "click", selector: "button", text: "Appearance" });
+
+    expect(answer.result).toMatchObject({ ok: true, matched: 1 });
+    expect(seen).toEqual(["pointerdown", "mousedown", "pointerup", "mouseup", "click"]);
   });
 });

@@ -164,7 +164,10 @@
           { value: 30, label: "30 FPS" },
           { value: 15, label: "15 FPS" },
         ]}
-        onchange={(v) => (maxFps = v as number)}
+        onchange={(v) => {
+          maxFps = v as number;
+          saveGraphicsPreferences();
+        }}
       />
     </div>
   </div>
@@ -251,6 +254,7 @@
       step={0.1}
       defaultValue={0.4}
       valueText={ambientIntensity.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
     />
     <SliderField
       caption="Directional Light Intensity"
@@ -260,6 +264,7 @@
       step={0.1}
       defaultValue={2.0}
       valueText={dirIntensity.toFixed(1)}
+      oncommit={saveGraphicsPreferences}
     />
     <SliderField
       caption="Shadow Bias Scale"

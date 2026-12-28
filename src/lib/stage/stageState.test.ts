@@ -1062,14 +1062,17 @@ describe("stageState", () => {
       .mockResolvedValueOnce([]);
 
     const p = stageState.resetAllVariants();
-    stageState.activeStageId = 8;
-    first.resolve(undefined);
-    const err = await p;
+    try {
+      stageState.activeStageId = 8;
+      first.resolve(undefined);
+      const err = await p;
 
-    expect(err).toBeNull();
-    expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "set_variant_selection")).toEqual([
-      ["set_variant_selection", { stageId: 7, path: "/A", variantSet: "color", selection: "blue" }],
-    ]);
-    stageState.activeStageId = 7;
+      expect(err).toBeNull();
+      expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "set_variant_selection")).toEqual([
+        ["set_variant_selection", { stageId: 7, path: "/A", variantSet: "color", selection: "blue" }],
+      ]);
+    } finally {
+      stageState.activeStageId = 7;
+    }
   });
 });

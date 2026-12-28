@@ -225,3 +225,18 @@ describe("isUnchangedEdit", () => {
     expect(isUnchangedEdit(payload("bool", true), payload("bool", true))).toBe(true);
   });
 });
+
+describe("parseEditedValue explicit string family", () => {
+  it("rejects non-scalar payload types instead of passing raw text", () => {
+    expect(parseEditedValue("vector3f", "1 2 3").ok).toBe(false);
+    expect(parseEditedValue("quaternionf", "0 0 0 1").ok).toBe(false);
+    expect(parseEditedValue("matrix4d", "1").ok).toBe(false);
+    expect(parseEditedValue("color3f_array", "1 0 0").ok).toBe(false);
+  });
+
+  it("keeps whitespace and empty strings for the string family", () => {
+    expect(parseEditedValue("string", "  a b  ")).toEqual({ ok: true, data: "  a b  " });
+    expect(parseEditedValue("token", "")).toEqual({ ok: true, data: "" });
+    expect(parseEditedValue("assetpath", " a ")).toEqual({ ok: true, data: " a " });
+  });
+});

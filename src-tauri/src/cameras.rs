@@ -12,7 +12,7 @@
 
 use crate::values;
 use openusd::sdf;
-use openusd::usd::{PrimPredicate, Stage};
+use openusd::usd::{PrimPredicate, Stage, TimeCode};
 use openusd_schemas::geom::{Camera, CameraSchema};
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +71,7 @@ fn camera_info(
     let Some(world_transform) = values::world_transform(&prim, time).map_err(err)? else {
         return Ok(None);
     };
+    let tc = time.map(TimeCode::new);
 
     // The `unwrap_or` values are USD's declared fallbacks; the getter already
     // folds them. These stand in only for a stage opened without the geom
@@ -79,22 +80,26 @@ fn camera_info(
         path: path.to_string(),
         name: path.name().unwrap_or_default().to_string(),
         projection: camera
-            .projection()
+            .projection_at(tc)
             .map_err(err)?
             .unwrap_or_default()
             .as_token()
             .to_string(),
-        focal_length: wide(camera.focal_length().map_err(err)?).unwrap_or(50.0),
-        horizontal_aperture: wide(camera.horizontal_aperture().map_err(err)?).unwrap_or(20.955),
-        vertical_aperture: wide(camera.vertical_aperture().map_err(err)?).unwrap_or(15.2908),
-        clipping_range: authored_clipping_range(&camera)?,
+        focal_length: wide(camera.focal_length_at(tc).map_err(err)?).unwrap_or(50.0),
+        horizontal_aperture: wide(camera.horizontal_aperture_at(tc).map_err(err)?)
+            .unwrap_or(20.955),
+        vertical_aperture: wide(camera.vertical_aperture_at(tc).map_err(err)?).unwrap_or(15.2908),
+        clipping_range: authored_clipping_range(&camera, tc)?,
         world_transform,
     }))
 }
 
 /// The clipping range only where a layer authors it: the schema fallback is a
 /// placeholder, not a viewport's near/far.
-fn authored_clipping_range(camera: &Camera) -> Result<Option<[f64; 2]>, String> {
+fn authored_clipping_range(
+    camera: &Camera,
+    tc: Option<TimeCode>,
+) -> Result<Option<[f64; 2]>, String> {
     if !camera
         .clipping_range_attr()
         .has_authored_value()
@@ -103,7 +108,7 @@ fn authored_clipping_range(camera: &Camera) -> Result<Option<[f64; 2]>, String> 
         return Ok(None);
     }
     Ok(camera
-        .clipping_range()
+        .clipping_range_at(tc)
         .map_err(err)?
         .map(|range| [range.x as f64, range.y as f64]))
 }

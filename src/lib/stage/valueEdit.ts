@@ -93,7 +93,7 @@ export function parseEditedValue(type: string, raw: string | boolean): ParseResu
     if (typeof raw === "boolean") return { ok: true, data: raw };
     return { ok: false, error: "bool needs a checkbox value" };
   }
-  if (!INT_TYPES.has(type) && !FLOAT_TYPES.has(type)) {
+  if (type === "string" || type === "token" || type === "assetpath") {
     // string, token, assetpath: whitespace and empty values are data.
     return { ok: true, data: String(raw) };
   }
