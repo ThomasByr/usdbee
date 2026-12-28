@@ -1,4 +1,4 @@
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { listenDragDrop } from "#lib/platform/events.js";
 
 // Drag-and-drop opening (Task 12): dropped paths open through
 // tabsState.openTab only when EVERY dropped path is a USD file — a mixed
@@ -29,7 +29,7 @@ export async function initDragDrop(
   open: (path: string) => Promise<void>,
   onError: (msg: string) => void,
 ): Promise<() => void> {
-  return getCurrentWebview().onDragDropEvent((event) => {
+  return listenDragDrop((event) => {
     if (event.payload.type !== "drop") return;
     const paths = droppedUsdPaths(event.payload.paths);
     if (paths.length === 0) {

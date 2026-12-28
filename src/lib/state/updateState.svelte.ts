@@ -2,8 +2,8 @@
 // only place a check or an install is started from. Menu clicks and the
 // startup auto-check both land in `checkForUpdates`.
 
-import { invoke } from "@tauri-apps/api/core";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { getUpdateAutoCheck, isSelfUpdateSupported } from "#lib/platform/commands.js";
+import { check, type Update } from "#lib/platform/desktop.js";
 import { isDevRuntime, restartApp } from "#lib/utils/appRestart.js";
 
 export type UpdateStatus =
@@ -32,7 +32,7 @@ function errorMessage(e: unknown): string {
 }
 
 export function selfUpdateSupported(): Promise<boolean> {
-  supported ??= invoke<boolean>("is_self_update_supported").catch(() => false);
+  supported ??= isSelfUpdateSupported().catch(() => false);
   return supported;
 }
 
@@ -95,7 +95,7 @@ async function runCheck(): Promise<void> {
 // Startup gate: only a user who ticked the preference gets a silent check, and
 // it waits for the first stage load. A missing or broken preference reads as off.
 export async function startupAutoCheck(delayMs = 3000): Promise<void> {
-  const enabled = await invoke<boolean>("get_update_auto_check").catch(() => false);
+  const enabled = await getUpdateAutoCheck().catch(() => false);
   if (!enabled) return;
   setTimeout(() => void checkForUpdates({ silent: true }), delayMs);
 }

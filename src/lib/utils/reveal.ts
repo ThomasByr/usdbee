@@ -1,4 +1,4 @@
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { revealItemInDir } from "#lib/platform/desktop.js";
 
 // Reveal a file in the OS file manager (Recent Files entries, the active
 // stage's root file). The opener plugin throws on permission or platform

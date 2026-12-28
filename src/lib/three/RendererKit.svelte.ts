@@ -6,7 +6,7 @@ import { RectAreaLightUniformsLib } from "three/addons/lights/RectAreaLightUnifo
 import Stats from "three/addons/libs/stats.module.js";
 import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
 import { controlsState } from "#lib/state/controlsState.svelte.js";
-import { invoke } from "@tauri-apps/api/core";
+import { showMainWindow } from "#lib/platform/commands.js";
 import * as frameDiag from "#lib/perf/frameDiag.js";
 import {
   SHADOW_BASE_BIAS,
@@ -422,7 +422,7 @@ export class RendererKit {
 
     if (!this.hasShownWindow) {
       this.hasShownWindow = true;
-      invoke("show_main_window").catch((err) => console.error("Could not show window", err));
+      showMainWindow().catch((err) => console.error("Could not show window", err));
     }
   };
 

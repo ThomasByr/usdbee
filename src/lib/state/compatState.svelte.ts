@@ -2,7 +2,7 @@
 // the preference the user picked. Only the file changes: the running web
 // process already read the variable, so a new mode needs a restart.
 
-import { invoke } from "@tauri-apps/api/core";
+import { compatStatus, setCompatPref } from "#lib/platform/commands.js";
 
 export type CompatMode = "auto" | "on" | "off";
 
@@ -45,7 +45,7 @@ export const compatState = $state({
 // report", which hides the banner and the details row.
 export async function loadCompatReport(): Promise<void> {
   try {
-    compatState.report = await invoke<CompatReport>("compat_status");
+    compatState.report = await compatStatus<CompatReport>();
     // Only seed an unknown mode: a remount after a save must not replace what
     // the file now holds with the mode the running process started with.
     compatState.storedMode ??= compatState.report.mode;
@@ -56,7 +56,7 @@ export async function loadCompatReport(): Promise<void> {
 
 export async function setCompatMode(mode: CompatMode): Promise<string | null> {
   try {
-    await invoke("set_compat_pref", { mode });
+    await setCompatPref(mode);
   } catch (error) {
     // The file never received this mode, so the stored mode and the hint stay
     // as they were.

@@ -1,8 +1,7 @@
 <script lang="ts">
-  import { invoke } from "@tauri-apps/api/core";
+  import { appBuildInfo } from "#lib/platform/commands.js";
   import { onMount } from "svelte";
-  import { getVersion } from "@tauri-apps/api/app";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { getVersion, openUrl } from "#lib/platform/desktop.js";
   import Modal from "#lib/components/Modal.svelte";
   import { updateState, checkForUpdates, installUpdate } from "#lib/state/updateState.svelte.js";
 
@@ -44,7 +43,7 @@
     // Memory changes while the dialog is open, so the block refreshes once a
     // second. A failed poll keeps the last good reading instead of blanking.
     const refresh = () => {
-      void invoke<BuildInfo>("app_build_info")
+      void appBuildInfo<BuildInfo>()
         .then((info) => (build = info))
         .catch(() => {});
     };

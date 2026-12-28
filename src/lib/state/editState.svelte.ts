@@ -1,7 +1,16 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import {
+  getEditTarget,
+  getUndoState,
+  listDirtyLayers,
+  redoStageEdit,
+  saveLayers,
+  saveStageAsUsdz,
+  setEditTarget as setEditTargetCommand,
+  undoStageEdit,
+} from "#lib/platform/commands.js";
+import { onUsdStageChanged } from "#lib/platform/events.js";
 import { stageState } from "../stage/stageState.svelte";
-import type { EditTargetInfo, LayerInfo, LayerSaveRequest, UndoState } from "../stage/types";
+import type { EditTargetInfo, LayerInfo, LayerSaveRequest } from "../stage/types";
 
 // Editing state (Phase 3): the current edit target, the dirty layers and
 // the undo/redo availability. Dirty layers and undo state re-query on every
@@ -21,9 +30,9 @@ export const editState = $state({
     const stageId = stageState.activeStageId;
     try {
       const [editTarget, dirtyLayers, undoState] = await Promise.all([
-        invoke<EditTargetInfo>("get_edit_target", { stageId }),
-        invoke<LayerInfo[]>("list_dirty_layers", { stageId }),
-        invoke<UndoState>("get_undo_state", { stageId }),
+        getEditTarget(stageId),
+        listDirtyLayers(stageId),
+        getUndoState(stageId),
       ]);
       // The active tab switched while the refresh was in flight: the answers
       // belong to the previous stage, so they must not land elsewhere.
@@ -46,7 +55,7 @@ export const editState = $state({
   // null selects the session layer; an identifier switches to that layer.
   async setEditTarget(identifier: string | null): Promise<string | null> {
     try {
-      await invoke("set_edit_target", { stageId: stageState.activeStageId, identifier });
+      await setEditTargetCommand(stageState.activeStageId, identifier);
       await this.refresh();
       return null;
     } catch (e) {
@@ -60,7 +69,7 @@ export const editState = $state({
     this.saving = true;
     this.saveError = null;
     try {
-      await invoke("save_layers", { stageId: stageState.activeStageId, requests });
+      await saveLayers(stageState.activeStageId, requests);
       await this.refresh();
       return null;
     } catch (e) {
@@ -79,7 +88,7 @@ export const editState = $state({
     this.saving = true;
     this.saveError = null;
     try {
-      await invoke("save_stage_as_usdz", { stageId: stageState.activeStageId, path });
+      await saveStageAsUsdz(stageState.activeStageId, path);
       return null;
     } catch (e) {
       this.saveError = typeof e === "string" ? e : String(e);
@@ -95,7 +104,7 @@ export const editState = $state({
   // event races.
   async undo(): Promise<string | null> {
     try {
-      await invoke("undo_stage_edit", { stageId: stageState.activeStageId });
+      await undoStageEdit(stageState.activeStageId);
       await this.refresh();
       return null;
     } catch (e) {
@@ -106,7 +115,7 @@ export const editState = $state({
   // Re-apply the newest undone mutation.
   async redo(): Promise<string | null> {
     try {
-      await invoke("redo_stage_edit", { stageId: stageState.activeStageId });
+      await redoStageEdit(stageState.activeStageId);
       await this.refresh();
       return null;
     } catch (e) {
@@ -117,7 +126,7 @@ export const editState = $state({
   // Subscribe to backend events; returns the unlisten fn for cleanup.
   // Only the active stage's events refresh (Task 11 filters per tab).
   async init(): Promise<() => void> {
-    const unlisten = await listen("usd-stage-changed", (event) => {
+    const unlisten = await onUsdStageChanged((event) => {
       const payload = event.payload as { stage_id?: number } | null;
       if (payload?.stage_id !== stageState.activeStageId) return;
       void this.refresh();

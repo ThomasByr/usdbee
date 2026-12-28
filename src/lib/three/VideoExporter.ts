@@ -1,6 +1,14 @@
 import * as THREE from "three";
-import { save } from "@tauri-apps/plugin-dialog";
-import { invoke } from "@tauri-apps/api/core";
+import {
+  getAnimatedPoseBatch,
+  saveExportFile,
+  videoEncodeAbort,
+  videoEncodeAudio,
+  videoEncodeFinish,
+  videoEncodeFrame,
+  videoEncodeStart,
+} from "#lib/platform/commands.js";
+import { save } from "#lib/platform/desktop.js";
 import { renderWithShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 import { encodeAudioBody, mixdownExportAudio } from "#lib/audio/exportMixdown.js";
 import {
@@ -178,9 +186,7 @@ export async function runExport(
       throwIfAborted(signal);
 
       if (path) {
-        await invoke("save_export_file", array, {
-          headers: { "x-usdbee-path": encodeURIComponent(path) },
-        });
+        await saveExportFile(path, array);
       }
       onComplete();
     } else if (format === "mp4") {
@@ -212,12 +218,7 @@ export async function runExport(
         let finished = false;
         let pendingEncode: Promise<void> | null = null;
         try {
-          sessionId = await invoke<number>("video_encode_start", {
-            width,
-            height,
-            fps,
-            quality: config.quality ?? 0.5,
-          });
+          sessionId = await videoEncodeStart(width, height, fps, config.quality ?? 0.5);
 
           if (config.exportSound) {
             let uploadedFrames = 0;
@@ -237,13 +238,10 @@ export async function runExport(
                 for (let i = 0; i < track.frames.length; i += AUDIO_BATCH_FRAMES) {
                   const batch = track.frames.slice(i, i + AUDIO_BATCH_FRAMES);
                   const body = encodeAudioBody(batch);
-                  const headers: Record<string, string> = {
-                    "x-usdbee-session": String(sessionId),
-                  };
-                  if (!configSent) {
-                    headers["x-usdbee-audio"] = `${track.sampleRate}/${track.channels}/${track.bitrate}`;
-                  }
-                  await invoke("video_encode_audio", body, { headers });
+                  const audioConfig = configSent
+                    ? undefined
+                    : `${track.sampleRate}/${track.channels}/${track.bitrate}`;
+                  await videoEncodeAudio(body, sessionId, audioConfig);
                   uploadedFrames += batch.length;
                   configSent = true;
                 }
@@ -293,10 +291,7 @@ export async function runExport(
             const epoch = currentExportPoseEpoch();
             return (async () => {
               try {
-                const payload = await invoke<ArrayBuffer>("get_animated_pose_batch", {
-                  stageId: stageState.activeStageId,
-                  times,
-                });
+                const payload = await getAnimatedPoseBatch(stageState.activeStageId, times);
                 if (exportPoseDone || signal?.aborted) return;
                 primeExportPoseBatch(times, payload, epoch);
               } catch (e) {
@@ -356,9 +351,7 @@ export async function runExport(
             }
 
             const pct = Math.floor(((i + 1) / totalFrames) * 100);
-            const encoding = invoke("video_encode_frame", array, {
-              headers: { "x-usdbee-session": String(sessionId) },
-            }).then(() => {
+            const encoding = videoEncodeFrame(array, sessionId).then(() => {
               onProgress("Rendering Frames...", pct, "render");
             });
             // A later throw must not surface this rejection as unhandled.
@@ -369,17 +362,7 @@ export async function runExport(
 
           onProgress("Rendering Frames...", 100, "render");
           onProgress("Encoding MP4...", 100, "export");
-          await invoke(
-            "video_encode_finish",
-            {},
-            {
-              headers: {
-                "x-usdbee-session": String(sessionId),
-                "x-usdbee-path": encodeURIComponent(path),
-                "x-usdbee-loop": config.loop ? "1" : "0",
-              },
-            },
-          );
+          await videoEncodeFinish(sessionId, path, Boolean(config.loop));
           finished = true;
 
           onProgress("Saving File...", 100, "export");
@@ -398,13 +381,7 @@ export async function runExport(
           }
           if (sessionId !== null && !finished) {
             try {
-              await invoke(
-                "video_encode_abort",
-                {},
-                {
-                  headers: { "x-usdbee-session": String(sessionId) },
-                },
-              );
+              await videoEncodeAbort(sessionId);
             } catch {}
           }
           throw failure;

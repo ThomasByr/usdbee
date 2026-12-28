@@ -1,4 +1,4 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { assetUrl } from "#lib/platform/assets.js";
 import { notificationStore } from "../notifications/notificationStore.svelte";
 import type { AudioSourceInfo } from "../stage/types";
 import { exportAudioSegments, type ExportWindow } from "./exportAudioSegments";
@@ -67,7 +67,7 @@ async function decodeSources(sources: AudioSourceInfo[]): Promise<DecodedSource[
   for (const info of sources) {
     if (info.file_path === null) continue;
     try {
-      const response = await fetch(convertFileSrc(info.file_path));
+      const response = await fetch(assetUrl(info.file_path));
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const bytes = await response.arrayBuffer();
       const buffer = await decodeContext.decodeAudioData(bytes);

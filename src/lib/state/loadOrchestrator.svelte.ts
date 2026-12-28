@@ -1,5 +1,12 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { closeStage, triggerOpenUsdDialog } from "#lib/platform/commands.js";
+import {
+  onUsdLoadError,
+  onUsdLoadProgress,
+  onUsdLoadRefused,
+  onUsdLoadStart,
+  onUsdSceneLoaded,
+  onUsdStageOpened,
+} from "#lib/platform/events.js";
 import { stageState } from "../stage/stageState.svelte";
 import type { StageInfo } from "../stage/types";
 
@@ -127,6 +134,16 @@ export const loadOrchestrator = $state({
     loadOrchestrator.modalError = null;
   },
 
+  setRootAndDeps(rootFile: string | null, dependencies: DependencyMap | null): void {
+    this.rootFile = rootFile;
+    this.dependencies = dependencies;
+  },
+
+  clearRootAndDeps(): void {
+    this.rootFile = null;
+    this.dependencies = null;
+  },
+
   // The requested path pinned on the active open's load-start; tab
   // adoption consumes this per-operation value, never a shared global.
   openRequestedPath(): string | null {
@@ -175,7 +192,7 @@ export const loadOrchestrator = $state({
       return;
     }
     try {
-      await invoke("trigger_open_usd_dialog");
+      await triggerOpenUsdDialog();
     } catch (e) {
       this.openErrorModal("Failed to open USD:\n\n" + (typeof e === "string" ? e : String(e)));
     }
@@ -231,7 +248,7 @@ export const loadOrchestrator = $state({
   async init(hooks: LoadHooks): Promise<() => void> {
     sceneHooks = hooks;
     const unlistens = await Promise.all([
-      listen<string>("usd-load-error", (event) => {
+      onUsdLoadError<string>((event) => {
         // Belt-and-suspenders: the dialog wrapper already skips emitting a
         // gate refusal here; drop it anyway so it can never run the first
         // open's failure restoration.
@@ -245,7 +262,7 @@ export const loadOrchestrator = $state({
         }
         void this.failOpen(loadErrorMessage(event.payload));
       }),
-      listen<string>("usd-load-start", (event) => {
+      onUsdLoadStart<string>((event) => {
         const operation = activeOpen ?? startOpen();
         if (operation.started) {
           // A second load-start (dialog/native-menu flow) while this open
@@ -270,42 +287,39 @@ export const loadOrchestrator = $state({
 
         hooks.resetScene();
       }),
-      listen<LoadProgress>("usd-load-progress", (event) => {
+      onUsdLoadProgress<LoadProgress>((event) => {
         if (activeOpen?.ignoringForeign) return;
         if (!activeOpen && refusedOpen) return;
         this.loadingProgress = event.payload;
       }),
-      listen<StageInfo>("usd-stage-opened", (event) => {
+      onUsdStageOpened<StageInfo>((event) => {
         const info = event.payload;
         if (!this.acceptsStageOpened(info)) {
           // A refused open completed backend-side with no tab: close its
           // stage so it does not linger invisibly.
           refusedOpen = false;
-          void invoke("close_stage", { stageId: info.stage_id }).catch(() => {});
+          void closeStage(info.stage_id).catch(() => {});
           return;
         }
         // Adoption belongs to the tab store (tabsState.adoptOpened ->
         // setActive), which re-queries the edit target + dirty layers once
         // the new stage is active.
       }),
-      listen<{ root_file: string; dependencies: DependencyMap; stage_id: number }>(
-        "usd-scene-loaded",
-        (event) => {
-          const rootFile = event.payload.root_file;
-          if (!this.acceptsSceneLoaded(rootFile)) {
-            // A refused stream's scene-loaded: its stage-opened is dropped
-            // (and its orphan stage closed) even after the active open
-            // finishes.
-            return;
-          }
-          if (activeOpen) {
-            activeOpen.sceneRoot = rootFile;
-            activeOpen.expectedStageId = event.payload.stage_id;
-          }
-          void this.handleSceneLoaded(event.payload);
-        },
-      ),
-      listen<string>("usd-load-refused", (event) => {
+      onUsdSceneLoaded<{ root_file: string; dependencies: DependencyMap; stage_id: number }>((event) => {
+        const rootFile = event.payload.root_file;
+        if (!this.acceptsSceneLoaded(rootFile)) {
+          // A refused stream's scene-loaded: its stage-opened is dropped
+          // (and its orphan stage closed) even after the active open
+          // finishes.
+          return;
+        }
+        if (activeOpen) {
+          activeOpen.sceneRoot = rootFile;
+          activeOpen.expectedStageId = event.payload.stage_id;
+        }
+        void this.handleSceneLoaded(event.payload);
+      }),
+      onUsdLoadRefused<string>((event) => {
         // The backend refused to start a load while one was running
         // (native menu); surface it once, without touching the in-flight
         // open or a failure restore in progress.

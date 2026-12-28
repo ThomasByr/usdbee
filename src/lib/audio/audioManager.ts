@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { assetUrl } from "#lib/platform/assets.js";
 import type { AudioSourceInfo } from "../stage/types";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { applyTransform } from "#lib/render/sceneBuilder.js";
@@ -199,7 +199,7 @@ export function createAudioManager(context: AudioManagerContext): AudioManager {
       };
       entries.set(info.path, entry);
       loader.load(
-        convertFileSrc(filePath),
+        assetUrl(filePath),
         (buffer) => {
           if (disposed || gen !== generation) return;
           entry.buffer = buffer;

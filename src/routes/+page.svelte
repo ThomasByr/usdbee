@@ -1,9 +1,20 @@
 <script lang="ts">
   import "../lib/styles/tokens.css";
   import "./page.css";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
-  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import {
+    frontendReady,
+    getOmniverseUrl,
+    listStages,
+    saveWindowState,
+    setOmniverseUrl,
+  } from "#lib/platform/commands.js";
+  import { getCurrentWindow } from "#lib/platform/desktop.js";
+  import {
+    onOpenAbout,
+    onOpenExportModal,
+    onOpenSaveDialog,
+    onUsdStageChanged,
+  } from "#lib/platform/events.js";
   import { onMount, tick, untrack } from "svelte";
   import ErrorModal from "#lib/components/ErrorModal.svelte";
   import TabBar from "#lib/components/TabBar.svelte";
@@ -36,7 +47,6 @@
   import { loadCompatReport } from "#lib/state/compatState.svelte.js";
   import { loadGpuStatus } from "#lib/state/gpuState.svelte.js";
   import { windowCloseConfirmNeeded } from "#lib/state/closeGuard.js";
-  import type { StageSummary } from "#lib/stage/types.js";
   import { layerTextState } from "#lib/state/layerTextState.svelte.js";
   import { renderState, toAbsoluteTime } from "#lib/render/renderState.svelte.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
@@ -127,7 +137,7 @@
 
   async function updateOmniverseUrl() {
     try {
-      await invoke("set_omniverse_url", { url: omniverseUrl });
+      await setOmniverseUrl(omniverseUrl);
     } catch (e) {
       console.error("Failed to save Omniverse URL:", e);
     }
@@ -396,7 +406,7 @@
     window.addEventListener("keyup", handleGlobalKeyup);
 
     // Initialize backend config
-    invoke<string>("get_omniverse_url")
+    getOmniverseUrl()
       .then((url) => {
         if (url) omniverseUrl = url;
       })
@@ -428,21 +438,21 @@
 
     // Listeners for Rust events
     const unlisteners = [
-      listen<{ check: boolean; full: boolean }>("open-about", (event) => {
+      onOpenAbout<{ check: boolean; full: boolean }>((event) => {
         aboutFull = event.payload?.full === true;
         showAboutModal = true;
         if (event.payload?.check) void checkForUpdates();
       }),
-      listen("open-export-modal", () => {
+      onOpenExportModal(() => {
         console.log("RECEIVED open-export-modal from Rust!");
         openExport();
       }),
-      listen("open-save-dialog", () => {
+      onOpenSaveDialog(() => {
         void openSaveDialog();
       }),
       // The scene-side of usd-stage-changed moves with the Viewport; the
       // page keeps the selected-prim details refresh for the inspector.
-      listen("usd-stage-changed", (event) => {
+      onUsdStageChanged((event) => {
         const payload = event.payload as { stage_id?: number } | null;
         if (payload?.stage_id !== stageState.activeStageId) return;
         void stageState.refreshAfterEdit();
@@ -472,7 +482,7 @@
       getCurrentWindow().onCloseRequested((event) => {
         event.preventDefault();
         void (async () => {
-          const summaries = (await invoke<StageSummary[]>("list_stages").catch(() => null)) ?? [
+          const summaries = (await listStages().catch(() => null)) ?? [
             {
               stage_id: stageState.activeStageId,
               root_identifier: "",
@@ -485,7 +495,7 @@
             showCloseConfirm = true;
           } else {
             // destroy() bypasses the CloseRequested hook, so save here first.
-            await invoke("save_window_state").catch(console.warn);
+            await saveWindowState().catch(console.warn);
             getCurrentWindow().destroy().catch(console.warn);
           }
         })();
@@ -495,7 +505,7 @@
     // Register first, then tell Rust the page is ready: a menu click that lands
     // in between is held in Rust and flushed by this call.
     void Promise.allSettled(unlisteners)
-      .then(() => invoke("frontend_ready"))
+      .then(() => frontendReady())
       .catch(console.warn);
 
     // Silent startup check, gated on the persisted preference and delayed past
@@ -786,7 +796,7 @@
     onCancel={() => (showCloseConfirm = false)}
     onConfirm={() => {
       showCloseConfirm = false;
-      void invoke("save_window_state")
+      void saveWindowState()
         .catch(console.warn)
         .finally(() => getCurrentWindow().destroy().catch(console.warn));
     }}

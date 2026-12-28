@@ -1,4 +1,4 @@
-import { relaunch } from "@tauri-apps/plugin-process";
+import { relaunch } from "#lib/platform/desktop.js";
 
 export const DEV_RESTART_COMMAND = "npm run tauri dev";
 

@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { closeStage, listStages, openUsdFilePath } from "#lib/platform/commands.js";
+import { onUsdStageChanged, onUsdStageOpened } from "#lib/platform/events.js";
 import { stageState } from "../stage/stageState.svelte";
 import { editState } from "./editState.svelte";
 import { layerTextState } from "./layerTextState.svelte";
@@ -79,7 +79,7 @@ export const tabsState = $state({
   // whose stage vanished backend-side.
   async refreshSummaries(): Promise<void> {
     try {
-      const summaries = await invoke<StageSummary[]>("list_stages");
+      const summaries = await listStages();
       const keptIds = new Set(summaries.map((summary) => summary.stage_id));
       for (const tab of this.stages) {
         if (!keptIds.has(tab.stage_id)) this.forgetCamera(tab.stage_id);
@@ -110,14 +110,14 @@ export const tabsState = $state({
     if (hooks.readCamera) this.readCamera = hooks.readCamera;
     if (hooks.applyCamera) this.applyCamera = hooks.applyCamera;
     const unlistens = await Promise.all([
-      listen("usd-stage-changed", (event) => {
+      onUsdStageChanged((event) => {
         // Any stage's edit can move its dirty count (the tab dot). The
         // ACTIVE stage's tree/details/scene refreshes stay with their own
         // activeStageId-filtered listeners — an inactive stage's event
         // must not touch the active view.
         void this.refreshSummaries();
       }),
-      listen<StageInfo>("usd-stage-opened", (event) => {
+      onUsdStageOpened<StageInfo>((event) => {
         void this.adoptOpened(event.payload);
       }),
     ]);
@@ -167,7 +167,7 @@ export const tabsState = $state({
     const completion = loadOrchestrator.beginPathOpen();
     if (!completion) return;
     try {
-      await invoke<StageInfo>("open_usd_file_path", { path });
+      await openUsdFilePath(path);
       await completion;
     } catch (e) {
       const message = typeof e === "string" ? e : String(e);
@@ -203,8 +203,7 @@ export const tabsState = $state({
     try {
       const generation = ++activationGeneration;
       this.activeId = id;
-      loadOrchestrator.rootFile = tab.root_file;
-      loadOrchestrator.dependencies = tab.dependencies;
+      loadOrchestrator.setRootAndDeps(tab.root_file, tab.dependencies);
       await stageState.adoptOpenedStage(tab.stage_info);
       if (generation !== activationGeneration || id !== this.activeId) return;
       void editState.refresh();
@@ -269,7 +268,7 @@ export const tabsState = $state({
   async closeConfirmed(id: number): Promise<void> {
     this.pendingCloseId = null;
     try {
-      await invoke("close_stage", { stageId: id });
+      await closeStage(id);
     } catch (e) {
       loadOrchestrator.openErrorModal("Failed to close stage:\n\n" + (typeof e === "string" ? e : String(e)));
       return;
@@ -288,8 +287,7 @@ export const tabsState = $state({
       ++activationGeneration;
       this.activeId = 0;
       stageState.clear();
-      loadOrchestrator.rootFile = null;
-      loadOrchestrator.dependencies = null;
+      loadOrchestrator.clearRootAndDeps();
       this.resetScene();
       void editState.refresh();
     }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { listen } from "@tauri-apps/api/event";
+  import { onUsdStageChanged } from "#lib/platform/events.js";
   import { onMount } from "svelte";
   import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
   import { tabsState } from "#lib/state/tabsState.svelte.js";
@@ -275,7 +275,7 @@
           requestShadowUpdate();
         },
       }),
-      listen("usd-stage-changed", (event) => {
+      onUsdStageChanged((event) => {
         const payload = event.payload as { stage_id?: number; paths?: string[] } | null;
         if (payload?.stage_id !== stageState.activeStageId) return;
         const paths = (payload?.paths ?? []) as string[];

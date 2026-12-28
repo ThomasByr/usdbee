@@ -9,7 +9,22 @@
 // ones (whose own geometry attrs carry time samples); transform-only
 // animated nodes keep their load-time geometry, and the scene is not
 // rebuilt.
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import {
+  getAnimatedPose,
+  getAnimatedPoseBatch,
+  getAudioSources,
+  getExrTexture,
+  getGeometryBatch,
+  getGeometryData,
+  getMaterialBatch,
+  getMaterialData,
+  getSceneManifest,
+  getStageCameras as fetchStageCameras,
+  getStageLights as fetchStageLights,
+  getTimeCodes as fetchTimeCodes,
+} from "#lib/platform/commands.js";
+import { assetUrl } from "#lib/platform/assets.js";
+import { setStageTimeReader } from "./timeReader.js";
 import * as THREE from "three";
 import type { AudioSourceInfo, CameraInfo, MaterialInfo, LightInfo, RenderNode } from "../stage/types";
 import { stageState } from "../stage/stageState.svelte";
@@ -168,7 +183,7 @@ const scratchInstance = new THREE.Matrix4();
 // empty when nothing is time-sampled. Playback/scrubbing snaps to these
 // so repeated visits hit the Rust MeshCache.
 export function getTimeCodes(stageId: number): Promise<number[]> {
-  return invoke<number[]>("get_time_codes", { stageId });
+  return fetchTimeCodes(stageId);
 }
 
 // F4: the stage's light prims, one entry per light prim (the list is small and
@@ -176,7 +191,7 @@ export function getTimeCodes(stageId: number): Promise<number[]> {
 // studio rig rather than failing the load.
 export async function getStageLights(stageId: number): Promise<LightInfo[]> {
   try {
-    return (await invoke<LightInfo[]>("get_stage_lights", { stageId })) ?? [];
+    return (await fetchStageLights(stageId)) ?? [];
   } catch (e) {
     console.warn("usdbee: stage lights unavailable; keeping the studio rig:", e);
     return [];
@@ -188,7 +203,7 @@ export async function getStageLights(stageId: number): Promise<LightInfo[]> {
 // empty rather than failing the load.
 export async function getStageCameras(stageId: number): Promise<CameraInfo[]> {
   try {
-    return (await invoke<CameraInfo[]>("get_stage_cameras", { stageId })) ?? [];
+    return (await fetchStageCameras(stageId)) ?? [];
   } catch (e) {
     console.warn("usdbee: stage cameras unavailable; the look-through picker is empty:", e);
     return [];
@@ -200,7 +215,7 @@ export async function getStageCameras(stageId: number): Promise<CameraInfo[]> {
 async function refreshAudioSources(stageId: number, isCurrent: () => boolean): Promise<void> {
   let sources: AudioSourceInfo[];
   try {
-    const reply = await invoke<AudioSourceInfo[]>("get_audio_sources", { stageId });
+    const reply = await getAudioSources(stageId);
     if (!isCurrent()) return;
     sources = Array.isArray(reply) ? reply : [];
   } catch (e) {
@@ -264,12 +279,12 @@ async function loadRenderTexture(filePath: string, onError: () => void): Promise
         return loadRustExrTexture(
           filePath,
           viewerSettings.maxExrSize,
-          (path, maxSize) => invoke<ArrayBuffer>("get_exr_texture", { path, maxSize }),
+          (path, maxSize) => getExrTexture(path, maxSize),
           onLoad,
           onImageError,
         );
       }
-      return loadTexture(filePath, convertFileSrc(filePath), onLoad, onImageError);
+      return loadTexture(filePath, assetUrl(filePath), onLoad, onImageError);
     } catch {
       return null;
     }
@@ -278,52 +293,27 @@ async function loadRenderTexture(filePath: string, onError: () => void): Promise
 
 const fetchers: SceneFetchers = {
   getGeometry: (path: string, time = renderState.time) =>
-    invoke<ArrayBuffer>("get_geometry_data", {
-      stageId: stageState.activeStageId,
-      path,
-      time,
-    }),
+    getGeometryData(stageState.activeStageId, path, time),
   // Load-time batch prefill: one invoke per slice of GEOMETRY_BATCH_SIZE
   // paths, slots decoded here so sceneBuilder only sees per-path results.
   getGeometryBatch: async (paths: string[], time = renderState.time) =>
-    decodeGeometryBatch(
-      await invoke<ArrayBuffer>("get_geometry_batch", {
-        stageId: stageState.activeStageId,
-        paths,
-        time,
-      }),
-    ),
+    decodeGeometryBatch(await getGeometryBatch(stageState.activeStageId, paths, time)),
   // Playback pose: one invoke carries the delta manifest AND its
   // animated-geometry slots (two serial round trips per pose dropped frames
   // in dev). Decoded here so the step only applies the result.
   getAnimatedPose: async (time: number) =>
-    decodeAnimatedPose(
-      await invoke<ArrayBuffer>("get_animated_pose", { stageId: stageState.activeStageId, time }),
-    ),
+    decodeAnimatedPose(await getAnimatedPose(stageState.activeStageId, time)),
   // Playback prefetch: K poses in ONE invoke, the raw batch payload — the
   // settle splits it into per-code frames and takePose decodes one per step
   // (never all K in one between-frame task). The backend omits out-of-stage
   // times, so the splitter asserts frame_count === times.length.
-  getAnimatedPoseBatch: async (times: number[]) =>
-    invoke<ArrayBuffer>("get_animated_pose_batch", {
-      stageId: stageState.activeStageId,
-      times,
-    }),
-  getMaterial: (path: string) =>
-    invoke<MaterialInfo>("get_material_data", {
-      stageId: stageState.activeStageId,
-      path,
-    }).catch(() => null),
+  getAnimatedPoseBatch: async (times: number[]) => getAnimatedPoseBatch(stageState.activeStageId, times),
+  getMaterial: (path: string) => getMaterialData(stageState.activeStageId, path).catch(() => null),
   // Load-time material prefill (Phase 2 Task 3): one invoke per slice of
   // GEOMETRY_BATCH_SIZE paths, the material slots decoded here so sceneBuilder
   // only sees per-path results.
   getMaterialBatch: async (paths: string[]) =>
-    decodeMaterialBatch(
-      await invoke<ArrayBuffer>("get_material_batch", {
-        stageId: stageState.activeStageId,
-        paths,
-      }),
-    ),
+    decodeMaterialBatch(await getMaterialBatch(stageState.activeStageId, paths)),
   // MaterialX (materialx/resolve.ts): one document read and parse per file,
   // cached there, mapped per material name onto the preview surface.
   resolveMtlx,
@@ -1083,10 +1073,7 @@ export const renderState = $state({
     this.status = "loading";
     this.error = null;
     try {
-      const manifest = await invoke<RenderNode[]>("get_scene_manifest", {
-        stageId: stageState.activeStageId,
-        time: startTime,
-      });
+      const manifest = await getSceneManifest(stageState.activeStageId, startTime);
       if (generation !== loadGeneration) return null;
       this.hasAnimated = anyAnimated(manifest);
       currentFallbacks = fallbackColors;
@@ -1321,10 +1308,7 @@ export const renderState = $state({
     activeTimeStep = (async (): Promise<boolean> => {
       try {
         const time = this.time ?? 0;
-        const manifest = await invoke<RenderNode[]>("get_scene_manifest", {
-          stageId: stageState.activeStageId,
-          time,
-        });
+        const manifest = await getSceneManifest(stageState.activeStageId, time);
         if (generation !== loadGeneration || currentGroup !== group) return true;
         const refreshPaths = subtreePaths(manifest, paths);
         const prefetched = await prefetchEditGeometry(manifest, refreshPaths, time);
@@ -1402,3 +1386,5 @@ export const renderState = $state({
     return this.loadRenderScene(this.time !== null ? this.time : 0, currentFallbacks);
   },
 });
+
+setStageTimeReader(() => renderState.time);

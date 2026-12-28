@@ -2768,3 +2768,29 @@ describe("texture attach gate", () => {
     }
   });
 });
+
+describe("syncGraphicsSettings reactivity", () => {
+  it("reads loadedGroup so $effect subscribers rerun on rebuilt scenes", () => {
+    const baseGroup = new THREE.Group();
+    const kit = {
+      renderer: null,
+      scene: null,
+      sceneSize: 10,
+      dirLight: null,
+      sceneLights: [],
+      loadedGroup: baseGroup,
+    } as unknown as RendererKit;
+    let groupReads = 0;
+    Object.defineProperty(kit, "loadedGroup", {
+      get() {
+        groupReads++;
+        return baseGroup;
+      },
+      configurable: true,
+    });
+
+    syncGraphicsSettings(kit);
+
+    expect(groupReads).toBeGreaterThanOrEqual(1);
+  });
+});

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { open } from "#lib/platform/desktop.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import { applyToBranch, branchSummary } from "#lib/stage/appearance.js";
   import { collectSubtreeGprims, type SubtreeGprims } from "#lib/stage/treeUtils.js";

@@ -2,7 +2,7 @@
 // picked. The running process keeps the switch it launched with, so a change
 // needs a restart.
 
-import { invoke } from "@tauri-apps/api/core";
+import { gpuStatus, setGpuPref } from "#lib/platform/commands.js";
 
 export type GpuMode = "auto" | "high" | "low";
 
@@ -49,7 +49,7 @@ export const gpuState = $state({
 // to "no report", which hides the GPU row.
 export async function loadGpuStatus(): Promise<void> {
   try {
-    const report = await invoke<unknown>("gpu_status");
+    const report = await gpuStatus();
     if (!isReport(report)) {
       gpuState.report = null;
       return;
@@ -64,7 +64,7 @@ export async function loadGpuStatus(): Promise<void> {
 
 export async function setGpuMode(mode: GpuMode): Promise<string | null> {
   try {
-    await invoke("set_gpu_pref", { mode });
+    await setGpuPref(mode);
   } catch (error) {
     // The file never received this mode, so the stored mode and the hint stay
     // as they were.

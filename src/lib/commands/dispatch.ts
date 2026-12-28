@@ -3,8 +3,8 @@
 // frameDiag, export render, camera framing); this module owns no behavior of
 // its own and imports no dev code, so a release bundle can carry it.
 
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getSceneManifest, saveWindowState } from "#lib/platform/commands.js";
+import { getCurrentWindow } from "#lib/platform/desktop.js";
 import * as THREE from "three";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { renderState, stepFrameTime } from "#lib/render/renderState.svelte.js";
@@ -92,10 +92,7 @@ function vec3(value: unknown): [number, number, number] | null {
 // builds from.
 export function fetchManifest(): Promise<RenderNode[]> {
   if (!stageState.activeStageId) return Promise.reject(new Error("no stage loaded"));
-  return invoke<RenderNode[]>("get_scene_manifest", {
-    stageId: stageState.activeStageId,
-    time: renderState.time ?? 0,
-  });
+  return getSceneManifest(stageState.activeStageId, renderState.time ?? 0);
 }
 
 function forEachNode(nodes: RenderNode[], visit: (node: RenderNode, depth: number) => void, depth = 0): void {
@@ -607,7 +604,7 @@ export async function dispatchCommand(
       // Answer before the window goes away: nothing can be sent after it.
       setTimeout(() => {
         void (async () => {
-          await invoke("save_window_state").catch(() => {});
+          await saveWindowState().catch(() => {});
           await getCurrentWindow().destroy();
         })();
       }, 0);

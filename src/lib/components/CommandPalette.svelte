@@ -2,7 +2,7 @@
   // The palette UI: the command list, the argument form with its suggestion
   // lists, and the result panel. Keys and suggestions live here; the state
   // module owns what the palette remembers and the dispatcher runs commands.
-  import { invoke } from "@tauri-apps/api/core";
+  import { suggestDirEntries } from "#lib/platform/commands.js";
   import { tick } from "svelte";
   import { commandTitle, type Command } from "#lib/commands/registry.mjs";
   import { fetchManifest } from "#lib/commands/dispatch.js";
@@ -37,7 +37,7 @@
   }
 
   const suggestionEngine = createPaletteSuggestions({
-    suggestDirEntries: (prefix) => invoke("suggest_dir_entries", { prefix }),
+    suggestDirEntries,
     fetchManifest,
     stageId: () => stageState.activeStageId,
     typed,

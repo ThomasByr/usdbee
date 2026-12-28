@@ -1,4 +1,15 @@
-import { invoke } from "@tauri-apps/api/core";
+import {
+  getMaterialData,
+  getPrimDetails,
+  getStageTree,
+  listVariantSets,
+  openUsdPath,
+  setAttributeValue as setAttributeValueCommand,
+  setAttributeValues as setAttributeValuesCommand,
+  setPrimMetadata as setPrimMetadataCommand,
+  setPrimTexture as setPrimTextureCommand,
+  setVariantSelection as setVariantSelectionCommand,
+} from "#lib/platform/commands.js";
 import type {
   AttributeWritePayload,
   MaterialInfo,
@@ -8,7 +19,7 @@ import type {
   StageInfo,
   ValuePayload,
 } from "./types";
-import { renderState } from "../render/renderState.svelte";
+import { readStageTime } from "../render/timeReader.js";
 import { notificationStore } from "../notifications/notificationStore.svelte";
 import { resolveOne } from "../materialx/resolve";
 import { mtlxDeps } from "../materialx/deps";
@@ -100,7 +111,7 @@ export const stageState = $state({
     this.variantInventory = [];
     this.variantBaseline = {};
     try {
-      const stageInfo = await invoke<StageInfo>("open_usd_path", { path });
+      const stageInfo = await openUsdPath(path);
       if (generation !== loadGeneration) return;
       this.activeStageId = stageInfo.stage_id;
       this.stageInfo = stageInfo;
@@ -170,7 +181,7 @@ export const stageState = $state({
     treeInFlight = inFlight;
     inFlight.promise = (async () => {
       try {
-        const tree = await invoke<PrimNode[]>("get_stage_tree", { stageId });
+        const tree = await getStageTree(stageId);
         if (generation !== loadGeneration) return;
         this.tree = tree;
         this.treeError = null;
@@ -207,7 +218,7 @@ export const stageState = $state({
       try {
         do {
           inFlight.pending = false;
-          const response = await invoke<PrimVariantSets[]>("list_variant_sets", { stageId });
+          const response = await listVariantSets(stageId);
           if (generation !== loadGeneration || this.activeStageId !== stageId) return;
           const inventory = Array.isArray(response) ? response : [];
           this.variantInventory = inventory;
@@ -272,11 +283,7 @@ export const stageState = $state({
     this.selectedPath = path;
     if (this.status !== "ready") return true;
     try {
-      const details = await invoke<PrimDetails>("get_prim_details", {
-        stageId: this.activeStageId,
-        path,
-        time: renderState.time,
-      });
+      const details = await getPrimDetails(this.activeStageId, path, readStageTime());
       if (generation !== selectionGeneration) return false;
       this.details = details;
       return true;
@@ -377,11 +384,7 @@ export const stageState = $state({
   // the appearance popover reads non-selected rows through this.
   async fetchPrimDetails(path: string): Promise<PrimDetails | null> {
     try {
-      return await invoke<PrimDetails>("get_prim_details", {
-        stageId: this.activeStageId,
-        path,
-        time: renderState.time,
-      });
+      return await getPrimDetails(this.activeStageId, path, readStageTime());
     } catch {
       return null;
     }
@@ -394,10 +397,7 @@ export const stageState = $state({
   // the viewport draws.
   async getMaterialInfo(path: string): Promise<MaterialInfo | null> {
     try {
-      const info = await invoke<MaterialInfo>("get_material_data", {
-        stageId: this.activeStageId,
-        path,
-      });
+      const info = await getMaterialData(this.activeStageId, path);
       if (!info.mtlx_source && !info.embedded_mtlx) return info;
       return await resolveOne(info, mtlxDeps(this.activeStageId)).catch(() => info);
     } catch {
@@ -414,20 +414,14 @@ export const stageState = $state({
   async setAttributeValue(
     name: string,
     value: ValuePayload,
-    time: number | null = renderState.time,
+    time: number | null = readStageTime(),
     path: string | null = null,
     stageId: number | null = null,
   ): Promise<string | null> {
     const target = path ?? this.selectedPath;
     if (!target) return "no prim selected";
     try {
-      await invoke("set_attribute_value", {
-        stageId: stageId ?? this.activeStageId,
-        path: target,
-        name,
-        value,
-        time,
-      });
+      await setAttributeValueCommand(stageId ?? this.activeStageId, target, name, value, time);
       return null;
     } catch (e) {
       return typeof e === "string" ? e : String(e);
@@ -445,11 +439,7 @@ export const stageState = $state({
     const target = path ?? this.selectedPath;
     if (!target) return "no prim selected";
     try {
-      await invoke("set_attribute_values", {
-        stageId: stageId ?? this.activeStageId,
-        path: target,
-        writes,
-      });
+      await setAttributeValuesCommand(stageId ?? this.activeStageId, target, writes);
       return null;
     } catch (e) {
       return typeof e === "string" ? e : String(e);
@@ -468,12 +458,7 @@ export const stageState = $state({
     const target = path ?? this.selectedPath;
     if (!target) return "no prim selected";
     try {
-      await invoke("set_prim_metadata", {
-        stageId: stageId ?? this.activeStageId,
-        path: target,
-        key,
-        value,
-      });
+      await setPrimMetadataCommand(stageId ?? this.activeStageId, target, key, value);
       return null;
     } catch (e) {
       return typeof e === "string" ? e : String(e);
@@ -489,12 +474,7 @@ export const stageState = $state({
     selection: string | null,
   ): Promise<string | null> {
     try {
-      await invoke("set_variant_selection", {
-        stageId: this.activeStageId,
-        path,
-        variantSet,
-        selection,
-      });
+      await setVariantSelectionCommand(this.activeStageId, path, variantSet, selection);
       return null;
     } catch (e) {
       return typeof e === "string" ? e : String(e);
@@ -519,11 +499,7 @@ export const stageState = $state({
     stageId: number | null = null,
   ): Promise<string | null> {
     try {
-      await invoke("set_prim_texture", {
-        stageId: stageId ?? this.activeStageId,
-        path,
-        texturePath: texture,
-      });
+      await setPrimTextureCommand(stageId ?? this.activeStageId, path, texture);
       return null;
     } catch (e) {
       return typeof e === "string" ? e : String(e);

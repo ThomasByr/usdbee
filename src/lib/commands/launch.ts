@@ -2,7 +2,7 @@
 // the camera options pin the view through the same command the palette runs.
 // Runs once per app start, after the Viewport publishes its viewer.
 
-import { invoke } from "@tauri-apps/api/core";
+import { getLaunchOptions } from "#lib/platform/commands.js";
 import { tabsState } from "#lib/state/tabsState.svelte.js";
 import { dispatchCommand } from "./dispatch";
 import { bridgeViewer } from "./viewerRef";
@@ -22,7 +22,7 @@ export async function consumeLaunchOptions(): Promise<void> {
 
   let options: LaunchOptions;
   try {
-    options = await invoke<LaunchOptions>("get_launch_options");
+    options = await getLaunchOptions<LaunchOptions>();
   } catch {
     // No managed options (a dev server or an older backend): nothing to do.
     return;

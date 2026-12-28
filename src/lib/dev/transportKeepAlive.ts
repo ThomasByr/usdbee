@@ -9,7 +9,7 @@
 // changed the first batch after a resume — the sleep did not reproduce there.
 // It stays as idle-time insurance, out of every release build.
 // shortcut: WebKitGTK dev-origin transport only; revisit if a release build ever shows a first-invoke stall.
-import { invoke } from "@tauri-apps/api/core";
+import { getOmniverseUrl } from "#lib/platform/commands.js";
 
 // Largest interval tested that still keeps one ping inside the suspected ~2 s
 // sleep window, with room for the reply.
@@ -18,7 +18,7 @@ export const KEEP_ALIVE_MS = 1000;
 /** The cheapest invoke in the app: no args, a state read, no USD work. */
 export async function pingTransport(): Promise<number> {
   const startedAt = performance.now();
-  await invoke<string>("get_omniverse_url");
+  await getOmniverseUrl();
   return performance.now() - startedAt;
 }
 

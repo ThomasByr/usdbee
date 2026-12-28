@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { save } from "@tauri-apps/plugin-dialog";
-  import { invoke } from "@tauri-apps/api/core";
+  import { listStageLayers } from "#lib/platform/commands.js";
+  import { save } from "#lib/platform/desktop.js";
   import Modal from "#lib/components/Modal.svelte";
   import Dropdown from "#lib/components/Dropdown.svelte";
   import { editState } from "#lib/state/editState.svelte.js";
@@ -22,9 +22,7 @@
 
   async function refreshTargetLayers(): Promise<void> {
     try {
-      targetLayers = await invoke<LayerInfo[]>("list_stage_layers", {
-        stageId: stageState.activeStageId,
-      });
+      targetLayers = await listStageLayers(stageState.activeStageId);
     } catch {
       targetLayers = [];
     }
