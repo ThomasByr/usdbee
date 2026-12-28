@@ -785,7 +785,7 @@ function applyConstantColor(material: THREE.MeshPhysicalMaterial, surface: Previ
   if (color) material.color = color;
 }
 
-// Fallback color, ported from the +page.svelte replaceWithColor logic: apply
+// Fallback color, ported from the src/App.svelte replaceWithColor logic: apply
 // the chosen color only when the material name matches a texture stem, or when
 // it has no textures and the caller matched the missing dependency by name.
 function applyFallbackColor(

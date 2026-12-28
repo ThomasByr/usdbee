@@ -7,8 +7,8 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-    "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check:watch": "svelte-check --tsconfig ./tsconfig.json --watch",
     "test": "vitest run",
     "mcp": "node mcp/server.mjs",
     "tauri": "tauri",
@@ -24,7 +24,7 @@
     "check:rust": "cargo check --manifest-path src-tauri/Cargo.toml",
     "validate": "npm run format:check && npm run test:rust && npm test && npm run check && npm run clippy",
     "probe": "cargo run --manifest-path src-tauri/Cargo.toml --example",
-    "clean": "cargo clean --manifest-path src-tauri/Cargo.toml && rimraf dist node_modules"
+    "clean": "rimraf build node_modules"
   },
   "license": "MIT",
   "dependencies": {
@@ -38,8 +38,6 @@
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@release-it/bumper": "^8.0.1",
-    "@sveltejs/adapter-static": "^4.0.1",
-    "@sveltejs/kit": "^3.5.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tauri-apps/cli": "^2",
     "@types/three": "^0.183.1",

@@ -1,6 +1,6 @@
 // Pure decoder for the Rust `get_geometry_data` binary payload — no Svelte,
 // no invoke: ArrayBuffer in, typed arrays out. Any invoke/Response
-// conversion wiring belongs to the +page layer (Task 4). The returned
+// conversion wiring belongs to the app layer. The returned
 // arrays are zero-copy views into `buffer`, so the caller must keep the
 // payload alive while they are in use. Layout (little-endian) mirrors
 // tessellation.rs::pack_geometry: magic u32, version u32, vertex_count u32,

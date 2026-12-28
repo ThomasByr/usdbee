@@ -1,24 +1,60 @@
-// Tauri doesn't have a Node.js server to do proper SSR
-// so we use adapter-static with a fallback to index.html to put the site in SPA mode
-// See: https://svelte.dev/docs/kit/single-page-apps
-// See: https://v2.tauri.app/start/frontend/sveltekit/ for more info
-import adapter from "@sveltejs/adapter-static";
-
-import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
-import { sveltekit } from "@sveltejs/kit/vite";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const host = process.env.TAURI_DEV_HOST;
+const materialxDir = fileURLToPath(new URL("./static/materialx", import.meta.url));
 
-// https://vite.dev/config/
+// Vite dev appends `?import` to dynamic imports and rejects publicDir JS from the module graph,
+// so serve the vendored MaterialX ESM/WASM directly in dev. Production imports natively via publicDir.
+/** @returns {import("vite").Plugin} */
+export function materialxDevModulePlugin() {
+  return {
+    name: "usdbee-materialx-dev-module",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (req.method !== "GET") {
+          next();
+          return;
+        }
+        const raw = req.url ?? "";
+        const q = raw.indexOf("?");
+        const pathname = q === -1 ? raw : raw.slice(0, q);
+        const match = /^\/materialx\/([A-Za-z0-9][A-Za-z0-9._-]*\.(js|wasm))$/.exec(pathname);
+        if (!match || match[1].includes("..")) {
+          next();
+          return;
+        }
+        const name = match[1];
+        let data;
+        try {
+          data = await readFile(join(materialxDir, name));
+        } catch (err) {
+          if (typeof err === "object" && err !== null && "code" in err && err.code === "ENOENT") {
+            next();
+            return;
+          }
+          next(err);
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader(
+          "Content-Type",
+          name.endsWith(".wasm") ? "application/wasm" : "text/javascript; charset=utf-8",
+        );
+        res.setHeader("Content-Length", data.byteLength);
+        res.end(data);
+      });
+    },
+  };
+}
+
 export default defineConfig(async () => ({
-  plugins: [
-    sveltekit({
-      preprocess: vitePreprocess(),
-      adapter: adapter({ fallback: "index.html" }),
-    }),
-  ],
+  plugins: [svelte(), materialxDevModulePlugin()],
+  publicDir: "static",
 
   // Vitest resolves bare imports with SSR conditions, which lands on
   // svelte's server runtime (mount is unavailable there). Pin the browser
@@ -28,16 +64,13 @@ export default defineConfig(async () => ({
     ? {
         resolve: {
           conditions: ["browser"],
-          alias: { "/materialx": fileURLToPath(new URL("./static/materialx", import.meta.url)) },
+          alias: { "/materialx": materialxDir },
         },
       }
     : {}),
 
-  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-  //
-  // 1. prevent Vite from obscuring rust errors
+  // Tauri expects a fixed port, fail if that port is not available.
   clearScreen: false,
-  // 2. tauri expects a fixed port, fail if that port is not available
   server: {
     port: 1420,
     strictPort: true,
@@ -50,11 +83,11 @@ export default defineConfig(async () => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
       ignored: ["**/src-tauri/**"],
     },
   },
   build: {
+    outDir: "build",
     chunkSizeWarningLimit: 2000,
     rolldownOptions: {
       output: {

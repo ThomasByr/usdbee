@@ -1,6 +1,6 @@
 <script lang="ts">
-  import "../lib/styles/tokens.css";
-  import "./page.css";
+  import "./lib/styles/tokens.css";
+  import "./app.css";
   import {
     frontendReady,
     getOmniverseUrl,

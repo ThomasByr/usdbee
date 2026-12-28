@@ -77,8 +77,12 @@ npm run tauri dev
 
 ### Generating unsigned bundles for yourself
 
-Bundles are located in `src-tauri/target/release/bundle`. You can generate unsigned bundles --
-given you remove the `"updater"` entry in [tauri.conf.json](src-tauri/tauri.conf.json), with:
+Bundles are located in `src-tauri/target/release/bundle`. Removing only the `"updater"` entry from
+[tauri.conf.json](src-tauri/tauri.conf.json) is not enough: `lib.rs` registers `tauri_plugin_updater`
+unconditionally, and the plugin requires the `plugins.updater` `pubkey` at startup. To build without
+the updater, also remove or gate `tauri_plugin_updater` in `src-tauri/src/lib.rs`, the menu items
+`about_check_updates` and `about_auto_check` and their handlers (`updater_prefs` calls), and
+remove `updater:default` from `src-tauri/capabilities/default.json` if you remove the updater capability. Then build with:
 
 ```sh
 npm run tauri bundle
@@ -144,9 +148,13 @@ meshes, basis and NURBS curves, points, spheres, point instancers, variants, ski
 EXR and GPU-native KTX2 textures and UDIM tiles on the diffuse slot. NURBS surfaces are not drawn, basis-compressed
 KTX2 falls back to the material colour, and `.hdr` files are not sampled.
 
-Materials are UsdPreviewSurface only. Some MTLX materials are rendered through a best effort translation layer.
-MDL shaders are not read: a scene that references one still opens, and the skipped files are listed
-in the Stage messages dialog.
+Native surface extraction reads `UsdPreviewSurface` inputs. `.mtlx` MaterialX documents bound to a
+material are read with the bundled MaterialX WASM build, and `standard_surface` or `open_pbr_surface`
+materials are mapped to preview surfaces on a best effort basis. Node types and inputs that cannot be
+mapped are listed in an approximation notice, and `.mtlx` documents that cannot be read post a warning
+notice. Notices appear as corner toasts and in the notification bell. MDL shaders are not rendered: a
+scene that references one still opens, and its mesh draws without that material. Files the USD loader
+skips as unsupported formats are reported in notifications as well.
 
 </details>
 
