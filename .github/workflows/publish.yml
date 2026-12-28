@@ -61,13 +61,13 @@ jobs:
       # cargo test runs only on the ubuntu jobs: linux is the fastest runner and running it on every OS would slow the matrix without extra coverage.
       - name: run Rust tests
         if: matrix.platform == 'ubuntu-24.04' || matrix.platform == 'ubuntu-24.04-arm'
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: npm run test:rs
 
       - name: run frontend tests
-        run: npm test
+        run: npm run test:ts
 
       - name: type check frontend
-        run: npm run check
+        run: npm run check:ts
 
       - name: Extract version from tag
         run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_ENV

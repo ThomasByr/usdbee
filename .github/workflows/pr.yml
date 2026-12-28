@@ -44,13 +44,13 @@ jobs:
       # cargo test runs only on the ubuntu job: linux is the fastest runner and running it on every OS would slow the matrix without extra coverage.
       - name: run Rust tests
         if: matrix.platform == 'ubuntu-22.04'
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: npm run test:rs
 
       - name: run frontend tests
-        run: npm test
+        run: npm run test:ts
 
       - name: type check frontend
-        run: npm run check
+        run: npm run check:ts
 
       # If tagName and releaseId are omitted tauri-action will only build the app and won't try to upload any assets.
       - uses: tauri-apps/tauri-action@v0

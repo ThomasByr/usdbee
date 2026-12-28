@@ -75,6 +75,30 @@ You can also run the application in development mode with:
 npm run tauri dev
 ```
 
+### npm scripts
+
+Language scripts use `:ts` for the frontend/MCP TypeScript and JavaScript side and `:rs` for the Rust side.
+A combined script runs `:ts` first and stops on the first failure.
+
+| Script | What it runs |
+| --- | --- |
+| `npm run dev` | Vite dev server on port 1420 (used by `npm run tauri dev`) |
+| `npm run build` | `build:ts` (`vite build`) then `build:rs` (`cargo build`); `tauri build` uses `build:ts` |
+| `npm run test` (or `npm test`) | `test:ts` (`vitest run`) then `test:rs` (`cargo test`) |
+| `npm run check` | `check:ts` (`svelte-check`) then `check:rs` (`cargo check`) |
+| `npm run check:watch` | Watch frontend types with `svelte-check --watch` |
+| `npm run format` | `format:ts` (`prettier --write src`) then `format:rs` (`cargo fmt`) |
+| `npm run format:check` | Check formatting (`format:check:ts` then `format:check:rs`) |
+| `npm run clippy` | `cargo clippy -- -D warnings` on the Rust crate (Rust-only lint) |
+| `npm run validate` | `format:check`, then `check`, then `clippy`, then `test` |
+| `npm run tauri:nobundle` | Release binary without installer bundles (`tauri build --no-bundle`) |
+| `npm run probe -- <example>` | Run a Rust example from `src-tauri/examples/` |
+| `npm run clean` | `clean:ts` (`rimraf build node_modules`) then `clean:rs` (`cargo clean`) |
+
+Run a `:ts` or `:rs` script directly for one side only. Pass extra flags after `--`, for example
+`npm run test:ts -- path/to/file.test.ts`. `npm run clean` also removes `src-tauri/target` via `cargo clean`,
+and removes `node_modules`, so run `npm install` before building again after a full clean.
+
 ### Generating unsigned bundles for yourself
 
 Bundles are located in `src-tauri/target/release/bundle`. Removing only the `"updater"` entry from
