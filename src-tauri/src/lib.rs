@@ -3,10 +3,12 @@ pub mod audio;
 pub mod cameras;
 mod cli;
 mod commands;
+mod export_util;
 pub mod exr_decode;
 pub mod exr_texture;
 mod fetcher;
 pub mod gpu_prefs;
+mod ipc;
 pub use commands::{open_usd_file_path, LoadGate, OPEN_IN_FLIGHT_MESSAGE};
 pub use fetcher::get_usdbee_cache_dir;
 pub mod lights;
@@ -17,11 +19,13 @@ pub mod mtlx;
 mod omniverse;
 pub use omniverse::AppState;
 pub mod parser;
+mod path_suggest;
 mod resolver;
 pub mod skinning;
 pub mod stage;
 pub mod tessellation;
 mod updater_prefs;
+mod usdz;
 pub mod values;
 pub mod video_encode;
 pub mod webkit_compat;
@@ -202,7 +206,7 @@ pub fn run() {
             log::info!("GPU preference: {}", gpu_report.stored_mode.label());
             app.manage(launch_options);
             app.manage(LoadGate::default());
-            app.manage(video_encode::VideoEncodeState::default());
+            app.manage(ipc::video::VideoEncodeState::default());
             app.manage(window_state::WindowStateStore::load(app.handle()));
             app.manage(FrontendReady {
                 ready: AtomicBool::new(false),
@@ -284,39 +288,39 @@ pub fn run() {
             commands::read_file_bytes,
             commands::save_export_file,
             commands::suggest_dir_entries,
-            stage::open_usd_path,
-            stage::close_stage,
-            stage::list_stages,
-            stage::get_stage_tree,
-            stage::get_prim_details,
-            stage::list_variant_sets,
-            stage::get_scene_manifest,
-            stage::get_audio_sources,
-            stage::get_time_codes,
-            stage::get_geometry_data,
-            stage::get_geometry_batch,
-            stage::get_animated_pose,
-            stage::get_animated_pose_batch,
-            stage::get_material_data,
-            stage::get_material_batch,
-            stage::get_stage_lights,
-            stage::get_stage_cameras,
-            stage::set_attribute_value,
-            stage::set_attribute_values,
-            stage::set_prim_metadata,
-            stage::set_variant_selection,
-            stage::set_prim_texture,
-            stage::get_edit_target,
-            stage::set_edit_target,
-            stage::list_dirty_layers,
-            stage::save_layers,
-            stage::save_stage_as_usdz,
-            stage::undo_stage_edit,
-            stage::redo_stage_edit,
-            stage::get_undo_state,
-            stage::export_layer_text,
-            stage::import_layer_text,
-            stage::list_stage_layers,
+            ipc::stage::open_usd_path,
+            ipc::stage::close_stage,
+            ipc::stage::list_stages,
+            ipc::stage::get_stage_tree,
+            ipc::stage::get_prim_details,
+            ipc::stage::list_variant_sets,
+            ipc::stage::get_scene_manifest,
+            ipc::stage::get_audio_sources,
+            ipc::stage::get_time_codes,
+            ipc::stage::get_geometry_data,
+            ipc::stage::get_geometry_batch,
+            ipc::stage::get_animated_pose,
+            ipc::stage::get_animated_pose_batch,
+            ipc::stage::get_material_data,
+            ipc::stage::get_material_batch,
+            ipc::stage::get_stage_lights,
+            ipc::stage::get_stage_cameras,
+            ipc::stage::set_attribute_value,
+            ipc::stage::set_attribute_values,
+            ipc::stage::set_prim_metadata,
+            ipc::stage::set_variant_selection,
+            ipc::stage::set_prim_texture,
+            ipc::stage::get_edit_target,
+            ipc::stage::set_edit_target,
+            ipc::stage::list_dirty_layers,
+            ipc::stage::save_layers,
+            ipc::stage::save_stage_as_usdz,
+            ipc::stage::undo_stage_edit,
+            ipc::stage::redo_stage_edit,
+            ipc::stage::get_undo_state,
+            ipc::stage::export_layer_text,
+            ipc::stage::import_layer_text,
+            ipc::stage::list_stage_layers,
             mtlx::get_mtlx_document,
             exr_texture::get_exr_texture,
             omniverse::set_omniverse_url,
@@ -333,11 +337,11 @@ pub fn run() {
             webkit_compat::set_compat_pref,
             gpu_prefs::gpu_status,
             gpu_prefs::set_gpu_pref,
-            video_encode::video_encode_start,
-            video_encode::video_encode_frame,
-            video_encode::video_encode_audio,
-            video_encode::video_encode_finish,
-            video_encode::video_encode_abort
+            ipc::video::video_encode_start,
+            ipc::video::video_encode_frame,
+            ipc::video::video_encode_audio,
+            ipc::video::video_encode_finish,
+            ipc::video::video_encode_abort
         ])
         .build(tauri::generate_context!())
     {

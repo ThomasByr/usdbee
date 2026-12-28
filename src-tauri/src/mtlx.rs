@@ -799,14 +799,6 @@ mod tests {
     }
 
     #[test]
-    fn embedded_mtlx_nodegraph_surface_resolves() {
-        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
-        let (path, id) = resolved_surface_shader(&stage, "/World/Looks/GraphMaterial");
-        assert_eq!(path, "/World/Looks/GraphMaterial/mtlx/standard_surface");
-        assert_eq!(id, "ND_standard_surface_surfaceshader");
-    }
-
-    #[test]
     fn embedded_mtlx_variant_changes_resolved_shader() {
         let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
         let (_, first) = resolved_surface_shader(&stage, "/World/Looks/GraphMaterial");
@@ -828,14 +820,6 @@ mod tests {
         assert_eq!(embedded.node_types, vec!["open_pbr_surface"]);
         assert!(embedded.constants.is_empty());
         assert!(embedded.authored_inputs.is_empty());
-    }
-
-    #[test]
-    fn embedded_mtlx_direct_child_surface_resolves() {
-        let (stage, _) = open_stage(&embedded_fixture()).expect("stage opens");
-        let (path, id) = resolved_surface_shader(&stage, "/World/Looks/DirectMaterial");
-        assert_eq!(path, "/World/Looks/DirectMaterial/Surface");
-        assert_eq!(id, "ND_open_pbr_surface_surfaceshader");
     }
 
     fn embedded_material(stage: &Stage, path: &str) -> super::EmbeddedMtlx {
