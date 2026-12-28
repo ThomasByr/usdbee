@@ -1,39 +1,12 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mount, tick, unmount } from "svelte";
+import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), convertFileSrc: (p: string) => p }));
+
 import { buildScene } from "#lib/render/sceneBuilder.js";
-import type { PrimNode, RenderNode } from "#lib/stage/types.js";
-import HierarchyTab from "./HierarchyTab.svelte";
-
-const mocks = vi.hoisted(() => ({
-  selectPrim: vi.fn(),
-  ensureTree: vi.fn(),
-  tree: [] as PrimNode[],
-}));
-
-vi.mock("#lib/stage/stageState.svelte.js", () => ({
-  stageState: {
-    selectPrim: mocks.selectPrim,
-    ensureTree: mocks.ensureTree,
-    fetchPrimDetails: vi.fn(),
-    setPrimMetadata: vi.fn(),
-    get tree() {
-      return mocks.tree;
-    },
-    get status() {
-      return "ready";
-    },
-    get selectedPath() {
-      return null;
-    },
-    get details() {
-      return null;
-    },
-  },
-}));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("#lib/components/stage/PropertyInspector.svelte", () => import("./__tests__/inspector-mock.svelte"));
+import { bindSelectionBox } from "#lib/render/sceneIntegration.js";
+import type { RenderNode } from "#lib/stage/types.js";
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 function node(overrides: Partial<RenderNode>): RenderNode {
@@ -67,7 +40,12 @@ function packedTriangle(): ArrayBuffer {
   return buffer;
 }
 
-const mesh = node({ path: "/World/PlasticBall", name: "PlasticBall", type_name: "Mesh", has_geometry: true });
+const mesh = node({
+  path: "/World/PlasticBall",
+  name: "PlasticBall",
+  type_name: "Mesh",
+  has_geometry: true,
+});
 const material = node({
   path: "/World/Looks/Plastic",
   name: "Plastic",
@@ -78,30 +56,8 @@ const manifest = [
     children: [mesh, node({ path: "/World/Looks", name: "Looks", type_name: "Scope", children: [material] })],
   }),
 ];
-function prim(path: string, name: string, typeName: string, children: PrimNode[] = []): PrimNode {
-  return {
-    path,
-    name,
-    type_name: typeName,
-    kind: "",
-    is_active: true,
-    is_instance: false,
-    is_abstract: false,
-    children,
-  };
-}
-const tree = [
-  prim("/World", "World", "Xform", [
-    prim(mesh.path, mesh.name, mesh.type_name),
-    prim("/World/Looks", "Looks", "Scope", [prim(material.path, material.name, material.type_name)]),
-  ]),
-];
 
-let instance: ReturnType<typeof mount> | null = null;
-let viewer: any;
-
-beforeEach(async () => {
-  mocks.tree = tree;
+async function buildViewer() {
   const loadedGroup = await buildScene(manifest, {
     getGeometry: async () => packedTriangle(),
     getMaterial: async () => ({ name: "Plastic", surface: null }),
@@ -109,39 +65,37 @@ beforeEach(async () => {
   });
   const scene = new THREE.Scene();
   scene.add(loadedGroup);
-  viewer = { scene, loadedGroup, selectedNode: null, selectionHelper: null };
-  instance = mount(HierarchyTab, { target: document.body, props: { viewer } });
-  await tick();
-  ([...document.querySelectorAll("button")] as HTMLButtonElement[])
-    .find((button) => button.textContent === "Expand All")
-    ?.click();
-  await tick();
-});
-
-afterEach(() => {
-  if (instance !== null) unmount(instance);
-  instance = null;
-  document.body.innerHTML = "";
-});
-
-async function select(path: string) {
-  (document.querySelector(`.node-name[title="${path}"]`)!.parentElement as HTMLElement).click();
-  await tick();
+  return { scene, loadedGroup, selectedNode: null, selectionHelper: null } as {
+    scene: THREE.Scene;
+    loadedGroup: THREE.Group;
+    selectedNode: THREE.Object3D | null;
+    selectionHelper: THREE.Box3Helper | null;
+  };
 }
 
 describe("HierarchyTab selection bounds", () => {
   it("does not render the default two-unit Box3Helper for an empty prim", async () => {
-    await select("/World/Looks/Plastic");
+    const viewer = await buildViewer();
+    const target = viewer.loadedGroup.getObjectByName("/World/Looks/Plastic") ?? null;
+    expect(target).not.toBeNull();
 
-    expect(viewer.selectionHelper.box.isEmpty()).toBe(true);
-    expect(viewer.selectionHelper.visible).toBe(false);
+    bindSelectionBox(viewer, target);
+
+    expect(viewer.selectionHelper).not.toBeNull();
+    expect(viewer.selectionHelper!.box.isEmpty()).toBe(true);
+    expect(viewer.selectionHelper!.visible).toBe(false);
   });
 
   it("keeps a mesh selection visible with tight bounds", async () => {
-    await select("/World/PlasticBall");
+    const viewer = await buildViewer();
+    const target = viewer.loadedGroup.getObjectByName("/World/PlasticBall") ?? null;
+    expect(target).not.toBeNull();
 
-    expect(viewer.selectionHelper.visible).toBe(true);
-    expect(viewer.selectionHelper.box.min.toArray()).toEqual([-1, 0, 0]);
-    expect(viewer.selectionHelper.box.max.toArray()).toEqual([1, 1, 0]);
+    bindSelectionBox(viewer, target);
+
+    expect(viewer.selectionHelper).not.toBeNull();
+    expect(viewer.selectionHelper!.visible).toBe(true);
+    expect(viewer.selectionHelper!.box.min.toArray()).toEqual([-1, 0, 0]);
+    expect(viewer.selectionHelper!.box.max.toArray()).toEqual([1, 1, 0]);
   });
 });

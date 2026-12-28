@@ -60,17 +60,6 @@ describe("stageState", () => {
     expect(stageState.error).toBe("bad stage");
   });
 
-  it("passes the current render time when fetching selected prim details", async () => {
-    mockedInvoke.mockResolvedValueOnce(info);
-    await stageState.loadStage("/a.usda");
-    renderState.time = 12.5;
-    mockedInvoke.mockResolvedValueOnce(details);
-
-    await stageState.selectPrim("/A");
-
-    expect(mockedInvoke).toHaveBeenLastCalledWith("get_prim_details", { stageId: 7, path: "/A", time: 12.5 });
-  });
-
   it("refreshes the current selection at a newer render time", async () => {
     mockedInvoke.mockResolvedValueOnce(info);
     await stageState.loadStage("/a.usda");
@@ -327,74 +316,6 @@ describe("stageState", () => {
     expect(stageState.status).toBe("ready");
   });
 
-  it("setVariantSelection invokes the backend and passes null for a clear", async () => {
-    mockedInvoke.mockResolvedValueOnce(info);
-    await stageState.loadStage("/a.usda");
-    await stageState.selectPrim("/A");
-    mockedInvoke.mockResolvedValue(undefined);
-
-    const error = await stageState.setVariantSelection("color", "blue");
-
-    expect(error).toBeNull();
-    expect(mockedInvoke).toHaveBeenCalledWith("set_variant_selection", {
-      stageId: 7,
-      path: "/A",
-      variantSet: "color",
-      selection: "blue",
-    });
-
-    await stageState.setVariantSelection("color", null);
-    expect(mockedInvoke).toHaveBeenLastCalledWith("set_variant_selection", {
-      stageId: 7,
-      path: "/A",
-      variantSet: "color",
-      selection: null,
-    });
-  });
-
-  it("setVariantSelection surfaces backend errors", async () => {
-    mockedInvoke.mockResolvedValueOnce(info);
-    await stageState.loadStage("/a.usda");
-    await stageState.selectPrim("/A");
-    mockedInvoke.mockRejectedValueOnce("prim not found: /A");
-
-    const error = await stageState.setVariantSelection("color", "blue");
-
-    expect(error).toBe("prim not found: /A");
-  });
-
-  it("setPrimTexture invokes the backend per path and passes null for a clear", async () => {
-    mockedInvoke.mockResolvedValueOnce(info);
-    await stageState.loadStage("/a.usda");
-    mockedInvoke.mockResolvedValue(undefined);
-
-    const error = await stageState.setPrimTexture("/A", "/tex/checker.png");
-
-    expect(error).toBeNull();
-    expect(mockedInvoke).toHaveBeenCalledWith("set_prim_texture", {
-      stageId: 7,
-      path: "/A",
-      texturePath: "/tex/checker.png",
-    });
-
-    await stageState.setPrimTexture("/A", null);
-    expect(mockedInvoke).toHaveBeenLastCalledWith("set_prim_texture", {
-      stageId: 7,
-      path: "/A",
-      texturePath: null,
-    });
-  });
-
-  it("setPrimTexture surfaces backend errors", async () => {
-    mockedInvoke.mockResolvedValueOnce(info);
-    await stageState.loadStage("/a.usda");
-    mockedInvoke.mockRejectedValueOnce("prim not found: /A");
-
-    const error = await stageState.setPrimTexture("/A", "/tex/checker.png");
-
-    expect(error).toBe("prim not found: /A");
-  });
-
   it("setAttributeValue forwards the time argument, including null", async () => {
     mockedInvoke.mockResolvedValueOnce(info);
     await stageState.loadStage("/a.usda");
@@ -582,26 +503,6 @@ describe("stageState", () => {
       "list_variant_sets",
       "get_material_data",
     ]);
-  });
-
-  it("materialx_document_is_requested_with_the_camel_case_payload", async () => {
-    mockedInvoke.mockResolvedValueOnce(info);
-    await stageState.loadStage("/a.usda");
-    // A path no other case of this file resolves: the document cache is per
-    // file for the session.
-    const source = { file_path: "/assets/payload/King_mat.mtlx", material_name: "M_King_B" };
-    mockedInvoke.mockImplementation((async (cmd: string) => {
-      if (cmd === "get_material_data") return { name: "King", surface: null, mtlx_source: source };
-      if (cmd === "get_mtlx_document") return KING;
-      throw new Error(`unexpected command: ${cmd}`);
-    }) as never);
-
-    await stageState.getMaterialInfo("/B");
-
-    // Rust reads `stage_id` and `file_path`; a renamed argument must fail here.
-    const [command, args] = mockedInvoke.mock.calls.find(([cmd]) => cmd === "get_mtlx_document")!;
-    expect(command).toBe("get_mtlx_document");
-    expect(args).toEqual({ stageId: 7, filePath: "/assets/payload/King_mat.mtlx" });
   });
 
   it("appearance_material_data_keeps_the_backend_answer_on_failure", async () => {

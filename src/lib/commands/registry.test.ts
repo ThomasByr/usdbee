@@ -4,14 +4,6 @@ import { COMMANDS, commandTitle } from "./registry.mjs";
 const ALLOWED_TYPES = ["string", "number", "vec3"];
 const AUTOCOMPLETE_KINDS = ["file_path", "prim_path"];
 
-const TAB_COMMANDS = {
-  recent_tab: "Activate the tab you were on before the current one.",
-  next_tab: "Activate the next stage tab (wraps around).",
-  previous_tab: "Activate the previous stage tab (wraps around).",
-  swap_tab_left: "Move the current tab one slot to the left.",
-  swap_tab_right: "Move the current tab one slot to the right.",
-};
-
 describe("command registry", () => {
   it("names every command once, in snake_case", () => {
     const names = COMMANDS.map((command) => command.name);
@@ -69,41 +61,9 @@ describe("command registry", () => {
     ]);
   });
 
-  it("declares the variant commands and their args", () => {
-    const byName = Object.fromEntries(COMMANDS.map((command) => [command.name, command]));
-    expect(byName.open_variants.description).toContain("Variants modal");
-    expect(byName.open_variants.args).toEqual([]);
-    expect(byName.list_variants.description).toContain("variant sets");
-    expect(byName.list_variants.args).toEqual([]);
-    expect(byName.set_variant.args.map((arg) => arg.key)).toEqual(["path", "variant_set", "selection"]);
-    expect(byName.set_variant.args[0]).toMatchObject({ type: "string", autocomplete: "prim_path" });
-    expect(byName.set_variant.args[1]).toMatchObject({ type: "string" });
-    expect(byName.set_variant.args[2]).toMatchObject({ type: "string" });
-    expect(byName.set_variant.args[2].describe).toContain("empty string");
-    for (const name of ["open_variants", "list_variants", "set_variant"]) {
-      expect(byName[name].mcp).not.toBe(false);
-    }
-  });
-
   it("carries the palette-only frame stepping commands", () => {
     for (const name of ["next_frame", "previous_frame"]) {
       expect(COMMANDS).toContainEqual(expect.objectContaining({ name, mcp: false, args: [] }));
-    }
-  });
-
-  it("carries the palette-only camera cycle", () => {
-    expect(COMMANDS).toContainEqual({
-      name: "cycle_camera",
-      description:
-        "Advance the viewport's camera to the next one in the cycle (free camera, then each stage camera, wrapping).",
-      mcp: false,
-      args: [],
-    });
-  });
-
-  it("carries the palette-only tab commands", () => {
-    for (const [name, description] of Object.entries(TAB_COMMANDS)) {
-      expect(COMMANDS).toContainEqual({ name, description, mcp: false, args: [] });
     }
   });
 });

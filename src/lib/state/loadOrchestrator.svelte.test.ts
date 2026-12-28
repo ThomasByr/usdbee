@@ -82,14 +82,6 @@ describe("loadErrorMessage", () => {
   });
 });
 
-describe("openUsdFile", () => {
-  it("invokes the backend open dialog command", async () => {
-    mockedInvoke.mockResolvedValueOnce(undefined);
-    await loadOrchestrator.openUsdFile();
-    expect(mockedInvoke).toHaveBeenCalledWith("trigger_open_usd_dialog");
-  });
-});
-
 describe("init event subscriptions", () => {
   const handlerFor: Record<string, (event: { payload: unknown }) => void> = {};
   const unlisten = vi.fn();

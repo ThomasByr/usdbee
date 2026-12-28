@@ -9,16 +9,8 @@
   import { paletteState } from "#lib/state/commandPaletteState.svelte.js";
   import { controlsState } from "#lib/state/controlsState.svelte.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
-  import type { RenderNode } from "#lib/stage/types.js";
-  import {
-    dirKey,
-    filterDirEntries,
-    filterPrimPaths,
-    pngBase64,
-    resultText,
-    stepSuggestion,
-    type Suggestion,
-  } from "#lib/utils/palette.js";
+  import { createPaletteSuggestions } from "#lib/commands/paletteSuggestions.js";
+  import { pngBase64, resultText, stepSuggestion, type Suggestion } from "#lib/utils/palette.js";
 
   let root = $state<HTMLDivElement>();
   let queryInput = $state<HTMLInputElement>();
@@ -27,13 +19,6 @@
   // Set when a full path was accepted: the list must not reopen and swallow
   // the next Enter, which has to submit instead.
   let dismissed = $state(false);
-  let manifestCache: { stageId: number; paths: string[] } | null = null;
-  // Last-wins token: a slow suggestion response for old text is dropped.
-  let generation = 0;
-  // The last directory listing, unproxied on purpose, plus the directory whose
-  // listing is on the wire. One listing only: the backend caps it at 500 rows.
-  let listing: { dir: string; entries: { name: string; is_dir: boolean }[] } | null = null;
-  let pendingDir: string | null = null;
 
   const matches = $derived(paletteState.matches());
   const ctx = $derived(paletteState.context);
@@ -45,77 +30,33 @@
     return (controlsState as unknown as { paletteTabExecutes?: boolean }).paletteTabExecutes ?? true;
   }
 
-  function primPaths(nodes: RenderNode[], out: string[] = []): string[] {
-    for (const node of nodes) {
-      out.push(node.path);
-      primPaths(node.children, out);
-    }
-    return out;
-  }
-
   // The text the focused field holds right now, so a response that lands after
   // more typing is filtered with the current text, not the text it asked for.
   function typed(): string {
     return focusedArg ? (ctx?.values[focusedArg.key] ?? "") : "";
   }
 
-  async function loadFilePaths(prefix: string, dir: string): Promise<void> {
-    pendingDir = dir;
-    try {
-      const answer = await invoke<{ entries: { name: string; is_dir: boolean }[] }>("suggest_dir_entries", {
-        prefix,
-      });
-      const now = typed();
-      // Typing may have left this directory meanwhile: the rows must not
-      // repaint and the cache must not hold a listing the field no longer shows.
-      if (dirKey(now) !== dir) return;
-      listing = { dir, entries: answer.entries ?? [] };
-      suggestions = filterDirEntries(now, listing.entries);
+  const suggestionEngine = createPaletteSuggestions({
+    suggestDirEntries: (prefix) => invoke("suggest_dir_entries", { prefix }),
+    fetchManifest,
+    stageId: () => stageState.activeStageId,
+    typed,
+    onSuggestions: (list) => {
+      suggestions = list;
+    },
+    onIndexReset: () => {
       suggestionIndex = 0;
-    } catch {
-      if (dirKey(typed()) === dir) suggestions = [];
-    } finally {
-      if (pendingDir === dir) pendingDir = null;
-    }
-  }
-
-  async function loadPrimPaths(prefix: string, gen: number): Promise<void> {
-    const stageId = stageState.activeStageId;
-    try {
-      if (manifestCache?.stageId !== stageId) {
-        manifestCache = { stageId, paths: primPaths(await fetchManifest()) };
-      }
-      if (gen !== generation) return;
-      suggestions = filterPrimPaths(prefix, manifestCache.paths);
-    } catch {
-      if (gen === generation) suggestions = [];
-    }
-    suggestionIndex = 0;
-  }
+    },
+  });
 
   $effect(() => {
-    generation += 1;
-    const gen = generation;
     const arg = focusedArg;
-    if (!paletteState.open || dismissed || !arg?.autocomplete) {
-      suggestions = [];
-      // A closed palette must not serve a listing it read in an earlier session.
-      if (!paletteState.open) listing = null;
-      return;
-    }
-    const prefix = ctx?.values[arg.key] ?? "";
-    if (arg.autocomplete === "prim_path") {
-      void loadPrimPaths(prefix, gen);
-      return;
-    }
-    // No timer: filter the listing in hand, or ask for this directory once.
-    const dir = dirKey(prefix);
-    if (listing?.dir === dir) {
-      suggestions = filterDirEntries(prefix, listing.entries);
-      suggestionIndex = 0;
-      return;
-    }
-    if (pendingDir !== dir) void loadFilePaths(prefix, dir);
+    void suggestionEngine.sync({
+      open: paletteState.open,
+      dismissed,
+      autocomplete: arg?.autocomplete ?? null,
+      prefix: arg ? (ctx?.values[arg.key] ?? "") : "",
+    });
   });
 
   // Focus follows the form: the query input, or the field the keyboard drives.

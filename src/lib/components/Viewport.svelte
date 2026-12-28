@@ -5,12 +5,8 @@
   import { tabsState } from "#lib/state/tabsState.svelte.js";
   import { recentFiles } from "#lib/state/recentFiles.svelte.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
-  import {
-    renderState,
-    snapToTimeCodes,
-    toAbsoluteTime,
-    toPlayheadOffset,
-  } from "#lib/render/renderState.svelte.js";
+  import { renderState, snapToTimeCodes, toAbsoluteTime } from "#lib/render/renderState.svelte.js";
+  import { applyTimelineTime, setScrubbing } from "#lib/render/timeMath.js";
   import {
     clearSceneLights,
     disposeAudioManager,
@@ -134,8 +130,7 @@
   $effect(() => {
     const time = renderState.time;
     if (time !== null) {
-      viewer.animationProgress = toPlayheadOffset(time, startTimeCode());
-      syncAudio(viewer, time);
+      applyTimelineTime(viewer, time, startTimeCode(), syncAudio);
     }
   });
 
@@ -364,14 +359,14 @@
               viewer.sceneBox.setFromObject(viewer.loadedGroup, true);
             viewer.refreshSelectionBox();
           }}
-          onmousedown={() => (viewer.isDraggingAnim = true)}
+          onmousedown={() => setScrubbing(viewer, true)}
           onmouseup={(e) => {
-            viewer.isDraggingAnim = false;
+            setScrubbing(viewer, false);
             blurAfterPointerDrag(e);
           }}
-          onchange={() => (viewer.isDraggingAnim = false)}
-          onpointercancel={() => (viewer.isDraggingAnim = false)}
-          onblur={() => (viewer.isDraggingAnim = false)}
+          onchange={() => setScrubbing(viewer, false)}
+          onpointercancel={() => setScrubbing(viewer, false)}
+          onblur={() => setScrubbing(viewer, false)}
         />
         <span class="timeline-time" title={`${timeCodesPerSecond} fps`}
           >{timelineCurrent} / {timelineEnd}</span

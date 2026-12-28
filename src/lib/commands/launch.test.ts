@@ -51,19 +51,9 @@ describe("consumeLaunchOptions", () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
-  it("pins the camera with only the given channels", async () => {
+  it("passes the camera channels and fov when given, after the files open", async () => {
     viewer.mockReturnValue(fakeViewer);
-    invocation.mockResolvedValue(payload([], [1, 2, 3], null));
-    const { consumeLaunchOptions } = await load();
-
-    await consumeLaunchOptions();
-
-    expect(dispatch).toHaveBeenCalledWith(fakeViewer, "set_camera", { position: [1, 2, 3] });
-  });
-
-  it("passes both channels when both are given, after the files open", async () => {
-    viewer.mockReturnValue(fakeViewer);
-    invocation.mockResolvedValue(payload(["a.usd"], [1, 2, 3], [4, 5, 6]));
+    invocation.mockResolvedValue(payload(["a.usd"], [1, 2, 3], [4, 5, 6], 40));
     const { consumeLaunchOptions } = await load();
 
     await consumeLaunchOptions();
@@ -71,6 +61,7 @@ describe("consumeLaunchOptions", () => {
     expect(dispatch).toHaveBeenCalledWith(fakeViewer, "set_camera", {
       position: [1, 2, 3],
       target: [4, 5, 6],
+      fov: 40,
     });
     expect(openTab.mock.invocationCallOrder[0]).toBeLessThan(dispatch.mock.invocationCallOrder[0]);
   });
@@ -82,16 +73,6 @@ describe("consumeLaunchOptions", () => {
     await consumeLaunchOptions();
 
     expect(dispatch).not.toHaveBeenCalled();
-  });
-
-  it("passes fov even when it is the only camera option", async () => {
-    viewer.mockReturnValue(fakeViewer);
-    invocation.mockResolvedValue(payload([], null, null, 40));
-    const { consumeLaunchOptions } = await load();
-
-    await consumeLaunchOptions();
-
-    expect(dispatch).toHaveBeenCalledWith(fakeViewer, "set_camera", { fov: 40 });
   });
 
   it("is idempotent", async () => {

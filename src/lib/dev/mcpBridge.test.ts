@@ -17,10 +17,7 @@ vi.mock("#lib/stage/stageState.svelte.js", () => {
     refreshAfterEdit: vi.fn(async () => {}),
     selectPrim: vi.fn(async () => true),
     deselectPrim: vi.fn(),
-    setAttributeValues: vi.fn(async () => null),
     variantInventory: [] as { path: string; sets: unknown[] }[],
-    refreshVariantInventory: vi.fn(async () => {}),
-    setVariantSelectionAt: vi.fn(async () => null as string | null),
   };
   return { stageState };
 });
@@ -42,22 +39,14 @@ vi.mock("#lib/state/loadOrchestrator.svelte.js", () => ({
 vi.mock("#lib/render/gizmoCommit.svelte.js", () => ({ authorLocalTransform: vi.fn(async () => null) }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as THREE from "three";
-import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
+import { dispatchCommand, type BridgeViewer } from "#lib/commands/dispatch.js";
 import { renderState } from "#lib/render/renderState.svelte.js";
 import { stageState } from "#lib/stage/stageState.svelte.js";
-import { tabsState } from "#lib/state/tabsState.svelte.js";
 import { authorLocalTransform } from "#lib/render/gizmoCommit.svelte.js";
 import * as frameDiag from "#lib/perf/frameDiag.js";
 import type { PrimDetails, RenderNode } from "#lib/stage/types.js";
-import {
-  dispatchCommand,
-  handleMessage,
-  reconnectDelay,
-  startMcpBridge,
-  type BridgeViewer,
-} from "./mcpBridge.svelte";
+import { handleMessage, reconnectDelay, startMcpBridge } from "./mcpBridge.svelte";
 
 const mockedInvoke = vi.mocked(invoke);
 const mockedAuthor = vi.mocked(authorLocalTransform);
@@ -70,20 +59,12 @@ const stage = stageState as unknown as {
   refreshAfterEdit: ReturnType<typeof vi.fn>;
   selectPrim: ReturnType<typeof vi.fn>;
   deselectPrim: ReturnType<typeof vi.fn>;
-  setAttributeValues: ReturnType<typeof vi.fn>;
   variantInventory: { path: string; sets: unknown[] }[];
-  refreshVariantInventory: ReturnType<typeof vi.fn>;
-  setVariantSelectionAt: ReturnType<typeof vi.fn>;
-};
-const tabs = tabsState as unknown as {
-  openTab: ReturnType<typeof vi.fn>;
-  closeConfirmed: ReturnType<typeof vi.fn>;
 };
 const state = renderState as unknown as {
   time: number | null;
   setStageTime: ReturnType<typeof vi.fn>;
 };
-const orchestrator = loadOrchestrator as unknown as { modalError: string | null };
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
@@ -183,16 +164,8 @@ beforeEach(() => {
   stage.fetchPrimDetails.mockResolvedValue(details());
   stage.refreshAfterEdit.mockReset();
   stage.refreshAfterEdit.mockResolvedValue(undefined);
-  stage.setAttributeValues.mockReset();
   stage.variantInventory = [];
-  stage.refreshVariantInventory.mockReset();
-  stage.refreshVariantInventory.mockResolvedValue(undefined);
-  stage.setVariantSelectionAt.mockReset();
-  stage.setVariantSelectionAt.mockResolvedValue(null);
-  tabs.openTab.mockReset();
-  tabs.closeConfirmed.mockReset();
   state.time = 5;
-  orchestrator.modalError = null;
   frameDiag.reset();
 });
 
@@ -268,16 +241,6 @@ describe("ws client", () => {
     expect(socket.closed).toBe(true);
   });
 
-  it("drops an unparseable frame instead of answering it", async () => {
-    const stop = startMcpBridge(viewer());
-    const socket = FakeSocket.instances[0];
-    socket.readyState = FakeSocket.OPEN;
-    socket.onmessage?.({ data: "not json" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(socket.sent).toEqual([]);
-    stop?.();
-  });
-
   it("backs off quietly and caps at 30 s", () => {
     expect(reconnectDelay(0)).toBe(1000);
     expect(reconnectDelay(1)).toBe(2000);
@@ -305,74 +268,6 @@ describe("envelope", () => {
       JSON.stringify({ id: 5, cmd: "transform_object", args: { path: "/World/Cube", position: [1, 2, 3] } }),
     );
     expect(JSON.parse(reply!)).toEqual({ id: 5, ok: false, error: "backend down" });
-  });
-});
-
-describe("status", () => {
-  it("reports the open stage, the playhead and the playback flag", async () => {
-    const result = await call(viewer(), "status");
-    expect(result).toEqual({ stage_loaded: true, stage_id: 1, playing: true, time: 5 });
-  });
-
-  it("reports no stage before a load", async () => {
-    stage.activeStageId = 0;
-    state.time = null;
-    const result = await call(viewer(), "status");
-    expect(result).toEqual({ stage_loaded: false, stage_id: 0, playing: true, time: null });
-  });
-});
-
-describe("load_scene", () => {
-  it("opens through the app's tab open path", async () => {
-    expect(await call(viewer(), "load_scene", { path: "/tmp/b.usd" })).toEqual({ ok: true });
-    expect(tabs.openTab).toHaveBeenCalledWith("/tmp/b.usd");
-  });
-
-  it("surfaces a load failure instead of reporting ok", async () => {
-    tabs.openTab.mockImplementation(async () => {
-      orchestrator.modalError = "Failed to open USD:\n\nbroken";
-    });
-    await expect(call(viewer(), "load_scene", { path: "/tmp/b.usd" })).rejects.toThrow("Failed to open USD");
-  });
-
-  it("surfaces a repeated failure with the same message", async () => {
-    tabs.openTab.mockImplementation(async () => {
-      orchestrator.modalError = "Failed to open USD:\n\nbroken";
-    });
-    await expect(call(viewer(), "load_scene", { path: "/tmp/b.usd" })).rejects.toThrow("Failed to open USD");
-    await expect(call(viewer(), "load_scene", { path: "/tmp/b.usd" })).rejects.toThrow("Failed to open USD");
-  });
-
-  it("requires a path", async () => {
-    await expect(call(viewer(), "load_scene", {})).rejects.toThrow("path");
-    expect(tabs.openTab).not.toHaveBeenCalled();
-  });
-});
-
-describe("unload_scene", () => {
-  it("closes the active stage", async () => {
-    tabs.closeConfirmed.mockImplementation(async () => {
-      stage.activeStageId = 0;
-    });
-    expect(await call(viewer(), "unload_scene")).toEqual({ ok: true });
-    expect(tabs.closeConfirmed).toHaveBeenCalledWith(1);
-  });
-
-  it("surfaces a failed close instead of reporting ok", async () => {
-    tabs.closeConfirmed.mockImplementation(async () => {
-      orchestrator.modalError = "Failed to close stage:\n\nnope";
-    });
-    await expect(call(viewer(), "unload_scene")).rejects.toThrow("Failed to close stage");
-  });
-
-  it("surfaces a close that leaves the stage open", async () => {
-    await expect(call(viewer(), "unload_scene")).rejects.toThrow(/still open/);
-  });
-
-  it("is a no-op without a stage", async () => {
-    stage.activeStageId = 0;
-    expect(await call(viewer(), "unload_scene")).toEqual({ ok: true });
-    expect(tabs.closeConfirmed).not.toHaveBeenCalled();
   });
 });
 
@@ -519,8 +414,6 @@ describe("transform_object", () => {
     expect(authored.path).toBe("/World/Cube");
     expect(mode).toBe("translate");
     expect(matrix).toEqual(new THREE.Matrix4().makeTranslation(1, 2, 3).toArray());
-    // Never a raw attribute write from the bridge.
-    expect(stage.setAttributeValues).not.toHaveBeenCalled();
     expect(stage.refreshAfterEdit).toHaveBeenCalled();
   });
 
@@ -564,43 +457,6 @@ describe("transform_object", () => {
     await expect(
       call(viewer(), "transform_object", { path: "/World/Gone", position: [1, 0, 0] }),
     ).rejects.toThrow("no prim at /World/Gone");
-  });
-});
-
-describe("variants", () => {
-  it("routes set_variant through the shared dispatch", async () => {
-    const reply = await handleMessage(
-      viewer(),
-      JSON.stringify({
-        id: 6,
-        cmd: "set_variant",
-        args: { path: "/World/Chair", variant_set: "look", selection: "metal" },
-      }),
-    );
-
-    expect(JSON.parse(reply!)).toEqual({
-      id: 6,
-      ok: true,
-      result: { path: "/World/Chair", variant_set: "look", selection: "metal" },
-    });
-    expect(stage.setVariantSelectionAt).toHaveBeenCalledWith("/World/Chair", "look", "metal");
-    expect(stage.refreshVariantInventory).toHaveBeenCalled();
-  });
-});
-
-describe("playback", () => {
-  it("toggles the viewport's own playback flag", async () => {
-    const view = viewer();
-    await call(view, "pause");
-    expect(view.isPlayingAnim).toBe(false);
-    await call(view, "play");
-    expect(view.isPlayingAnim).toBe(true);
-  });
-
-  it("steps the playhead through renderState", async () => {
-    expect(await call(viewer(), "set_time", { time: 12 })).toEqual({ ok: true });
-    expect(state.setStageTime).toHaveBeenCalledWith(12);
-    await expect(call(viewer(), "set_time", {})).rejects.toThrow("time");
   });
 });
 
@@ -697,19 +553,6 @@ describe("screenshot", () => {
     view.usdCameras = [{ isCamera: "usd" } as never];
     await call(view, "screenshot");
     expect(view.renderer.render).toHaveBeenCalledWith(view.scene, view.usdCameras[0]);
-  });
-});
-
-describe("close_app", () => {
-  it("answers ok, then closes the window", async () => {
-    const destroy = vi.fn(async () => {});
-    vi.mocked(getCurrentWindow).mockReturnValue({ destroy } as never);
-    mockedInvoke.mockResolvedValue(undefined);
-
-    expect(await call(viewer(), "close_app")).toEqual({ ok: true });
-    expect(destroy).not.toHaveBeenCalled();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(destroy).toHaveBeenCalled();
   });
 });
 

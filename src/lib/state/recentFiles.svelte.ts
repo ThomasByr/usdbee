@@ -41,15 +41,36 @@ export function parseStoredRecent(raw: string | null): RecentFileEntry[] {
   }
 }
 
+// Guarded access: no window in Node tests, and a restricted webview can
+// throw on the localStorage getter or on setItem.
+function storage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readStored(): string | null {
+  try {
+    return storage()?.getItem(RECENT_STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function persist(entries: RecentFileEntry[]): void {
-  localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(entries));
+  try {
+    storage()?.setItem(RECENT_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // Quota or security error: the in-memory list stays authoritative.
+  }
 }
 
 export const recentFiles = $state({
   // A unit test imports this module with no localStorage: nothing is stored.
-  entries: parseStoredRecent(
-    typeof localStorage === "undefined" ? null : localStorage.getItem(RECENT_STORAGE_KEY),
-  ),
+  entries: parseStoredRecent(readStored()),
 
   // Dedupe by path: an existing entry moves to the front.
   add(path: string): void {

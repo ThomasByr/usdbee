@@ -1,63 +1,62 @@
-// @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mount, unmount, tick } from "svelte";
+import { describe, expect, it } from "vitest";
+import type { LayerInfo } from "#lib/stage/types.js";
+import { buildLayerSaveRequests, isLayerSavable, isUsdaPath, isUsdzPath } from "#lib/stage/saveRequests.js";
 
-const mocks = vi.hoisted(() => ({
-  saveAll: vi.fn(),
-  saveAsUsdz: vi.fn(),
-  setEditTarget: vi.fn(),
-  dirtyLayers: [
-    {
-      identifier: "/scene/root.usda",
-      original_path: "/scene/root.usda",
-      is_session: false,
-    },
-  ],
-}));
+function layer(identifier: string, isSession = false): LayerInfo {
+  return { identifier, original_path: isSession ? null : identifier, is_session: isSession };
+}
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue([]) }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
-vi.mock("#lib/stage/stageState.svelte.js", () => ({ stageState: { activeStageId: 1 } }));
-vi.mock("#lib/state/editState.svelte.js", () => ({
-  editState: {
-    dirtyLayers: mocks.dirtyLayers,
-    editTarget: { layer_identifier: "/scene/root.usda", is_session: false, is_usdz_stage: false },
-    saveError: null,
-    saving: false,
-    saveAll: mocks.saveAll,
-    saveAsUsdz: mocks.saveAsUsdz,
-    setEditTarget: mocks.setEditTarget,
-  },
-}));
+describe("saveRequests", () => {
+  it("builds trimmed requests for regular layers in dirty order", () => {
+    const dirty = [layer("/scene/root.usda"), layer("/scene/props.usdc"), layer("/scene/extra.usd")];
+    const paths: Record<string, string> = {
+      "/scene/root.usda": " /scene/root.usda ",
+      "/scene/props.usdc": "/scene/props.usdc",
+      "/scene/extra.usd": "/scene/extra.usd",
+    };
+    expect(buildLayerSaveRequests(dirty, paths)).toEqual([
+      { identifier: "/scene/root.usda", path: "/scene/root.usda" },
+      { identifier: "/scene/props.usdc", path: "/scene/props.usdc" },
+      { identifier: "/scene/extra.usd", path: "/scene/extra.usd" },
+    ]);
+  });
 
-import SaveDialogStackHarness from "./__tests__/save-dialog-stack-harness.svelte";
+  it("requires session layers to save to a new .usda path", () => {
+    const session = layer("session-layer", true);
+    expect(isLayerSavable(session, "")).toBe(false);
+    expect(isLayerSavable(session, "/tmp/session.usdc")).toBe(false);
+    expect(isLayerSavable(session, "/tmp/session.usd")).toBe(false);
+    expect(isLayerSavable(session, "/tmp/session.usda")).toBe(true);
+    expect(isLayerSavable(session, "/tmp/SESSION.USDA")).toBe(true);
+  });
 
-let instance: ReturnType<typeof mount> | null = null;
+  it("excludes empty and whitespace-only paths", () => {
+    const dirty = [layer("/scene/empty.usda"), layer("/scene/blank.usda"), layer("/scene/ok.usda")];
+    const paths: Record<string, string> = {
+      "/scene/empty.usda": "",
+      "/scene/blank.usda": "   ",
+      "/scene/ok.usda": "/scene/ok.usda",
+    };
+    expect(buildLayerSaveRequests(dirty, paths)).toEqual([
+      { identifier: "/scene/ok.usda", path: "/scene/ok.usda" },
+    ]);
+  });
 
-beforeEach(() => {
-  document.body.innerHTML = "";
-  mocks.saveAll.mockReset().mockResolvedValue(null);
-});
+  it("passes existing layer paths through unchanged and defaults missing entries to empty", () => {
+    const dirty = [layer("/scene/root.usda"), layer("/scene/missing.usda")];
+    const paths: Record<string, string> = { "/scene/root.usda": "/moved/root.usda" };
+    expect(buildLayerSaveRequests(dirty, paths)).toEqual([
+      { identifier: "/scene/root.usda", path: "/moved/root.usda" },
+    ]);
+    expect(isLayerSavable(dirty[1], "")).toBe(false);
+  });
 
-afterEach(() => {
-  if (instance !== null) unmount(instance);
-  instance = null;
-});
-
-describe("SaveDialog Enter ownership", () => {
-  it("never confirms behind another modal but confirms once top-most", async () => {
-    instance = mount(SaveDialogStackHarness, {
-      target: document.body,
-      props: { onCloseSave: () => {}, onCloseTop: () => {} },
-    });
-    await tick();
-
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    expect(mocks.saveAll).not.toHaveBeenCalled();
-
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await tick();
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(mocks.saveAll).toHaveBeenCalledTimes(1));
+  it("recognises usda and usdz suffixes case-insensitively", () => {
+    expect(isUsdaPath("/tmp/a.usda")).toBe(true);
+    expect(isUsdaPath("/tmp/a.USDA")).toBe(true);
+    expect(isUsdaPath("/tmp/a.usdc")).toBe(false);
+    expect(isUsdzPath("/tmp/a.usdz")).toBe(true);
+    expect(isUsdzPath("/tmp/a.USDZ")).toBe(true);
+    expect(isUsdzPath("/tmp/a.usda")).toBe(false);
   });
 });

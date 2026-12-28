@@ -5,7 +5,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(() => Promise.resolve()) }));
-vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
 vi.mock("#lib/stage/stageState.svelte.js", () => {
   const stageState = {
     activeStageId: 1,
@@ -54,7 +53,6 @@ vi.mock("#lib/state/cameraNotice.svelte.js", () => ({
 }));
 
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as THREE from "three";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { renderState } from "#lib/render/renderState.svelte.js";
@@ -175,70 +173,18 @@ describe("without a stage", () => {
 });
 
 describe("unload_scene", () => {
-  it("is a no-op without a stage when unguarded", async () => {
-    stage.activeStageId = 0;
-    expect(await dispatchCommand(viewer(), "unload_scene", {})).toEqual({ ok: true });
-    expect(tabs.closeConfirmed).not.toHaveBeenCalled();
-  });
-
-  it("is a no-op without a stage when guarded", async () => {
-    stage.activeStageId = 0;
-    expect(await dispatchCommand(viewer(), "unload_scene", {}, { guarded: true })).toEqual({ ok: true });
-    expect(tabs.closeTab).not.toHaveBeenCalled();
-  });
-
-  it("closes the tab through the dirty guard when guarded", async () => {
+  it("closes through the guard when guarded and confirms directly when unguarded", async () => {
     expect(await dispatchCommand(viewer(), "unload_scene", {}, { guarded: true })).toEqual({ ok: true });
     expect(tabs.closeTab).toHaveBeenCalledWith(1);
     expect(tabs.closeConfirmed).not.toHaveBeenCalled();
-  });
 
-  it("does not report a still-open stage when guarded, the modal owns the close", async () => {
-    // Active id stays 1: the guarded close may be waiting on the confirm modal.
-    expect(await dispatchCommand(viewer(), "unload_scene", {}, { guarded: true })).toEqual({ ok: true });
-  });
-
-  it("closes directly and confirms the outcome when unguarded", async () => {
+    tabs.closeTab.mockClear();
     tabs.closeConfirmed.mockImplementation(async () => {
       stage.activeStageId = 0;
     });
     expect(await dispatchCommand(viewer(), "unload_scene", {})).toEqual({ ok: true });
     expect(tabs.closeConfirmed).toHaveBeenCalledWith(1);
     expect(tabs.closeTab).not.toHaveBeenCalled();
-  });
-
-  it("surfaces a failed guarded close through the modal", async () => {
-    tabs.closeTab.mockImplementation(async () => {
-      orchestrator.modalError = "Failed to close stage:\n\nnope";
-    });
-    await expect(dispatchCommand(viewer(), "unload_scene", {}, { guarded: true })).rejects.toThrow(
-      "Failed to close stage",
-    );
-  });
-});
-
-describe("close_app", () => {
-  it("requests a window close when guarded, so the app's own guard runs", async () => {
-    const close = vi.fn(async () => {});
-    const destroy = vi.fn(async () => {});
-    vi.mocked(getCurrentWindow).mockReturnValue({ close, destroy } as never);
-
-    expect(await dispatchCommand(viewer(), "close_app", {}, { guarded: true })).toEqual({ ok: true });
-    expect(close).toHaveBeenCalled();
-    expect(destroy).not.toHaveBeenCalled();
-    expect(invoke).not.toHaveBeenCalledWith("save_window_state");
-  });
-
-  it("saves the window state and destroys it when unguarded", async () => {
-    const close = vi.fn(async () => {});
-    const destroy = vi.fn(async () => {});
-    vi.mocked(getCurrentWindow).mockReturnValue({ close, destroy } as never);
-
-    expect(await dispatchCommand(viewer(), "close_app", {})).toEqual({ ok: true });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(destroy).toHaveBeenCalled();
-    expect(invoke).toHaveBeenCalledWith("save_window_state");
-    expect(close).not.toHaveBeenCalled();
   });
 });
 
@@ -612,30 +558,6 @@ describe("variants", () => {
     expect(variantModalState.open).toBe(false);
   });
 
-  it("authors a selection with exact args, refreshes and returns the result", async () => {
-    const result = await dispatchCommand(viewer(), "set_variant", {
-      path: "/World/Chair",
-      variant_set: "look",
-      selection: "metal",
-    });
-
-    expect(stage.setVariantSelectionAt).toHaveBeenCalledWith("/World/Chair", "look", "metal");
-    expect(stage.refreshVariantInventory).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ path: "/World/Chair", variant_set: "look", selection: "metal" });
-  });
-
-  it("maps an empty selection to null to clear the set", async () => {
-    const result = await dispatchCommand(viewer(), "set_variant", {
-      path: "/World/Chair",
-      variant_set: "look",
-      selection: "",
-    });
-
-    expect(stage.setVariantSelectionAt).toHaveBeenCalledWith("/World/Chair", "look", null);
-    expect(stage.refreshVariantInventory).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ path: "/World/Chair", variant_set: "look", selection: null });
-  });
-
   it("throws the backend error without refreshing", async () => {
     stage.setVariantSelectionAt.mockResolvedValue("no variant set look at /World/Chair");
 
@@ -647,16 +569,6 @@ describe("variants", () => {
       }),
     ).rejects.toThrow("no variant set look");
     expect(stage.refreshVariantInventory).not.toHaveBeenCalled();
-  });
-
-  it("requires a path and a variant_set", async () => {
-    await expect(
-      dispatchCommand(viewer(), "set_variant", { variant_set: "look", selection: "metal" }),
-    ).rejects.toThrow("path");
-    await expect(
-      dispatchCommand(viewer(), "set_variant", { path: "/World/Chair", selection: "metal" }),
-    ).rejects.toThrow("variant_set");
-    expect(stage.setVariantSelectionAt).not.toHaveBeenCalled();
   });
 });
 

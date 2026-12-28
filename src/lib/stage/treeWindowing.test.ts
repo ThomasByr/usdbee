@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { PrimNode } from "./types";
-import { ROW_HEIGHT, ancestorPaths, ensureRowVisible, flattenTree, visibleRange } from "./treeWindowing";
+import {
+  ROW_HEIGHT,
+  ancestorPaths,
+  ensureRowVisible,
+  flattenTree,
+  scrollKeyTarget,
+  visibleRange,
+} from "./treeWindowing";
 
 const leaf = (path: string, name: string, type_name = "Mesh"): PrimNode => ({
   path,
@@ -136,5 +143,28 @@ describe("ensureRowVisible", () => {
   it("returns null for an out-of-range row", () => {
     expect(ensureRowVisible(rowCount, 100, 0, 280, ROW_HEIGHT)).toBeNull();
     expect(ensureRowVisible(0, 0, 0, 280, ROW_HEIGHT)).toBeNull();
+  });
+});
+
+describe("scrollKeyTarget", () => {
+  it("moves by one row for arrow keys", () => {
+    expect(scrollKeyTarget("ArrowDown", 560, 280, 2800)).toBe(560 + ROW_HEIGHT);
+    expect(scrollKeyTarget("ArrowUp", 560, 280, 2800)).toBe(560 - ROW_HEIGHT);
+  });
+
+  it("pages by a viewport minus one row, floored at one row", () => {
+    expect(scrollKeyTarget("PageDown", 560, 280, 2800)).toBe(560 + (280 - ROW_HEIGHT));
+    expect(scrollKeyTarget("PageUp", 560, 280, 2800)).toBe(560 - (280 - ROW_HEIGHT));
+    expect(scrollKeyTarget("PageDown", 0, 10, 2800)).toBe(ROW_HEIGHT);
+  });
+
+  it("jumps to the ends for Home and End", () => {
+    expect(scrollKeyTarget("Home", 560, 280, 2800)).toBe(0);
+    expect(scrollKeyTarget("End", 560, 280, 2800)).toBe(2800);
+  });
+
+  it("returns null for other keys and text-field events", () => {
+    expect(scrollKeyTarget("Enter", 560, 280, 2800)).toBeNull();
+    expect(scrollKeyTarget("ArrowDown", 560, 280, 2800, true)).toBeNull();
   });
 });

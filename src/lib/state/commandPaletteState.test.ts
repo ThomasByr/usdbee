@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 // The palette's state transitions: filtering, the argument form, the
 // execute/parse contract and where a result goes.
 
@@ -9,13 +8,9 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 vi.mock("../commands/dispatch", () => ({ dispatchCommand: vi.fn() }));
 
 import { COMMANDS, type Command } from "../commands/registry.mjs";
-import { dispatchCommand } from "../commands/dispatch";
 import { controlsState } from "./controlsState.svelte";
 import { paletteHooks, paletteState } from "./commandPaletteState.svelte";
 import { tabsState } from "./tabsState.svelte";
-
-const mockedDispatch = vi.mocked(dispatchCommand);
-const defaultCommand = paletteHooks.command;
 
 const activateRecent = vi.fn(async () => {});
 const cycleTab = vi.fn(async (_delta: 1 | -1) => {});
@@ -30,7 +25,6 @@ function command(name: string): Command {
 }
 
 beforeEach(() => {
-  mockedDispatch.mockReset().mockResolvedValue({ ok: true });
   run.mockReset().mockResolvedValue({});
   paletteHooks.command = run;
   activateRecent.mockClear();
@@ -259,16 +253,6 @@ describe("submit parsing", () => {
 });
 
 describe("execution results", () => {
-  it("routes the default runner through the guarded dispatch with no viewer", async () => {
-    paletteHooks.command = defaultCommand;
-    paletteState.openPalette();
-    paletteState.startContext(command("pause"));
-
-    await paletteState.submit();
-
-    expect(mockedDispatch).toHaveBeenCalledWith(null, "pause", {}, { guarded: true });
-  });
-
   it("keeps the palette open with the payload of a read-only command", async () => {
     run.mockResolvedValue({ stage_loaded: true });
     paletteState.openPalette();

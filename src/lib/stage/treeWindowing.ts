@@ -86,3 +86,32 @@ export function ensureRowVisible(
   if (top < scrollTop) return Math.min(top, maxScroll);
   return Math.min(bottom - viewportHeight, maxScroll);
 }
+
+// The next scrollTop for a keyboard scroll over the tree viewport, or null
+// when the key is not a scroll key or the event came from a text field.
+export function scrollKeyTarget(
+  key: string,
+  scrollTop: number,
+  clientHeight: number,
+  scrollHeight: number,
+  fromTextField = false,
+): number | null {
+  if (fromTextField) return null;
+  const page = Math.max(clientHeight - ROW_HEIGHT, ROW_HEIGHT);
+  switch (key) {
+    case "ArrowDown":
+      return scrollTop + ROW_HEIGHT;
+    case "ArrowUp":
+      return scrollTop - ROW_HEIGHT;
+    case "PageDown":
+      return scrollTop + page;
+    case "PageUp":
+      return scrollTop - page;
+    case "Home":
+      return 0;
+    case "End":
+      return scrollHeight;
+    default:
+      return null;
+  }
+}

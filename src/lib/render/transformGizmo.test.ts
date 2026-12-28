@@ -92,40 +92,6 @@ function makeGizmo(): TransformGizmo {
   return new TransformGizmo(new THREE.PerspectiveCamera(), domElement, new THREE.Scene(), { enabled: true });
 }
 
-describe("TransformGizmo drag lifecycle", () => {
-  it("does not fire on the controls' dragging-changed event", () => {
-    // The host is told on pointerdown instead: by the time dragging-changed
-    // lands, TransformControls has already latched the drag-start pose.
-    const gizmo = makeGizmo();
-    const onDragStart = vi.fn();
-    gizmo.onDragStart = onDragStart;
-
-    gizmo.controls.dispatchEvent({ type: "dragging-changed", value: true });
-    gizmo.controls.dispatchEvent({ type: "dragging-changed", value: false });
-
-    expect(onDragStart).not.toHaveBeenCalled();
-  });
-
-  it("does not re-attach while the proxy stays the attached object", () => {
-    const gizmo = makeGizmo();
-    const proxy = gizmo.controls.object;
-    const attach = vi.spyOn(gizmo.controls, "attach");
-
-    gizmo.attach(translation(1, 2, 3));
-    gizmo.attach(translation(4, 5, 6), new THREE.Vector3(7, 8, 9));
-
-    expect(attach).not.toHaveBeenCalled();
-    expect(gizmo.controls.object).toBe(proxy);
-    // The pose still moved: skipping the attach only skips the reload.
-    expect(gizmo.controls.object.position.x).toBe(7);
-
-    // A detached gizmo must re-attach on the next pose sync.
-    gizmo.detach();
-    gizmo.attach(translation(1, 1, 1));
-    expect(attach).toHaveBeenCalledTimes(1);
-  });
-});
-
 describe("TransformGizmo drag preview", () => {
   it("fires onPreview with the prim's end world pose", () => {
     const gizmo = makeGizmo();

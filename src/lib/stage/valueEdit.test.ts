@@ -6,6 +6,7 @@ import {
   commitEditedValue,
   isColorArray,
   isEditableValue,
+  isUnchangedEdit,
   parseEditedValue,
 } from "./valueEdit";
 
@@ -199,5 +200,28 @@ describe("commitEditedValue", () => {
   it("reports parse failures without mutating the payload", () => {
     const result = commitEditedValue(payload("float", 1), "abc");
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("isUnchangedEdit", () => {
+  const colorPayload = payload("color3f_array", [[0.5, 0.5, 0.5]]);
+
+  it("treats an untouched non-grid color as unchanged", () => {
+    // 0.5 quantizes to #808080: the round trip is a no-op on the 8-bit grid.
+    const result = commitColorArray(colorPayload, "#808080");
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(isUnchangedEdit(colorPayload, result.value)).toBe(true);
+  });
+
+  it("treats an edited hex different from the original as changed", () => {
+    const result = commitColorArray(colorPayload, "#ff0000");
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(isUnchangedEdit(colorPayload, result.value)).toBe(false);
+  });
+
+  it("compares scalar payloads by data", () => {
+    expect(isUnchangedEdit(payload("float", 1), payload("float", 1))).toBe(true);
+    expect(isUnchangedEdit(payload("float", 1), payload("float", 2))).toBe(false);
+    expect(isUnchangedEdit(payload("bool", true), payload("bool", true))).toBe(true);
   });
 });

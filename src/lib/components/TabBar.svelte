@@ -6,25 +6,15 @@
   import Icon from "./icons/Icon.svelte";
   import ConfirmModal from "./ConfirmModal.svelte";
   import NotificationBell from "./NotificationBell.svelte";
-  import { displacedShift, dragTargetIndex, type TabRect } from "./tabDrag";
-
-  // Drag state lives on the bar, not the chips: the chips move in the DOM on
-  // commit, the bar does not, so pointer capture cannot be lost to a reorder.
-  interface DragState {
-    id: number;
-    from: number;
-    startX: number;
-    pointerId: number;
-    dx: number;
-    // Measured when the drag starts, pre-transform: live re-measuring would
-    // feed the animation back into the maths.
-    rects: TabRect[];
-    to: number;
-    moved: boolean;
-  }
-
-  // Below this many pixels the gesture is a click, not a drag.
-  const DRAG_THRESHOLD = 4;
+  import {
+    displacedShift,
+    dragCancel,
+    dragEnd,
+    dragMove,
+    dragStart,
+    type DragState,
+    type TabRect,
+  } from "./tabDrag";
 
   let drag = $state<DragState | null>(null);
   let bar = $state<HTMLDivElement | null>(null);
@@ -59,53 +49,42 @@
       void tabsState.closeTab(id);
       return;
     }
-    if (e.button !== 0) return;
-    // The close x is its own control; a press there must not start a drag.
-    if (e.target instanceof Element && e.target.closest(".stage-tab-close")) return;
-    // Nothing to reorder, and a lone chip must not lift off its slot.
-    if (tabsState.stages.length < 2) return;
-    const from = tabsState.stages.findIndex((tab) => tab.stage_id === id);
-    if (from === -1) return;
-    drag = { id, from, startX: e.clientX, pointerId: e.pointerId, dx: 0, rects: [], to: from, moved: false };
+    drag = dragStart({
+      id,
+      button: e.button,
+      // The close x is its own control; a press there must not start a drag.
+      closeButton: e.target instanceof Element && e.target.closest(".stage-tab-close") !== null,
+      stageCount: tabsState.stages.length,
+      from: tabsState.stages.findIndex((tab) => tab.stage_id === id),
+      clientX: e.clientX,
+      pointerId: e.pointerId,
+    });
   }
 
   function onPointerMove(e: PointerEvent): void {
     if (!drag) return;
-    // The release happened off-window and its pointerup never arrived: drop the
-    // gesture instead of resuming it on the next hover.
-    if (e.buttons === 0) {
-      if (e.pointerId === drag.pointerId) cancelDrag();
-      return;
-    }
-    const dx = e.clientX - drag.startX;
-    // Capture only once this is a drag: capturing on pointerdown retargets the
-    // pointerup, and the click with it, so a plain click would stop activating.
-    if (!drag.moved) {
-      if (Math.abs(dx) < DRAG_THRESHOLD) return;
-      drag.rects = measureChips();
-      drag.moved = true;
-      bar?.setPointerCapture?.(e.pointerId);
-    }
-    drag.dx = dx;
-    drag.to = dragTargetIndex(drag.rects, e.clientX);
+    const result = dragMove(drag, e, measureChips);
+    if (result.capture) bar?.setPointerCapture?.(e.pointerId);
+    if (result.releasedPointerId !== null) releaseCapture(result.releasedPointerId);
+    drag = result.drag;
   }
 
   // Pointer up/cancel live on the window: a lost capture (alt-tab, a webview
   // without pointer capture) must still end the gesture.
   function onPointerUp(e: PointerEvent): void {
     if (!drag || e.pointerId !== drag.pointerId) return;
-    const { id, to, moved, pointerId } = drag;
+    const result = dragEnd(drag, e);
     // Clear before the splice so the transforms drop in the same flush as the
     // reorder: the chip lands in its new slot without a jump.
-    drag = null;
-    releaseCapture(pointerId);
-    if (moved) tabsState.moveTab(id, to);
+    drag = result.drag;
+    if (result.releasedPointerId !== null) releaseCapture(result.releasedPointerId);
+    if (result.move) tabsState.moveTab(result.move.id, result.move.to);
   }
 
   function cancelDrag(): void {
-    const pointerId = drag?.pointerId;
-    drag = null;
-    if (pointerId !== undefined) releaseCapture(pointerId);
+    const result = dragCancel(drag);
+    drag = result.drag;
+    if (result.releasedPointerId !== null) releaseCapture(result.releasedPointerId);
   }
 
   function releaseCapture(pointerId: number): void {

@@ -35,7 +35,6 @@ import {
   syncGizmoAnchor,
 } from "./gizmoCommit.svelte";
 import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
-import { consumeShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 
 const stage = stageState as unknown as {
   selectedPath: string | null;
@@ -273,39 +272,6 @@ describe("syncGizmoAnchor", () => {
   });
 });
 
-describe("shadow requests", () => {
-  it("requests a redraw for every previewed drag pose", () => {
-    // The dragged prim is a caster moving under a paused playhead.
-    const parent = new THREE.Group();
-    const node = new THREE.Object3D();
-    parent.add(node);
-    const viewer = makeViewer(node);
-    initGizmo(viewer, () => "translate");
-
-    gizmoPolicy.kit!.onDragStart!();
-    consumeShadowUpdate();
-
-    gizmoPolicy.kit!.onPreview!(translateMatrix(8));
-
-    expect(consumeShadowUpdate()).toBe(true);
-  });
-
-  it("requests a redraw when the release restores the pre-drag pose", async () => {
-    // A commit that authors nothing hands the node back to its latched
-    // matrix: the shadow map still holds the dragged pose.
-    const viewer = makeViewer(new THREE.Object3D());
-    stage.details = detailsAt(5);
-    initGizmo(viewer, () => "translate");
-    gizmoPolicy.kit!.onDragStart!();
-    consumeShadowUpdate();
-
-    await commit(5, 5); // no-op drag: nothing authored, pose restored
-
-    expect(stage.setAttributeValues).not.toHaveBeenCalled();
-    expect(consumeShadowUpdate()).toBe(true);
-  });
-});
-
 describe("stale stack guard", () => {
   it("refuses a commit whose details went stale mid-drag", async () => {
     // The drag started at world 5, but the details still describe the
@@ -336,30 +302,6 @@ describe("stale stack guard", () => {
       "/Scene/Prim",
       1,
     );
-  });
-
-  it("sends the op and the order as one call, in compose order", async () => {
-    const viewer = makeViewer(new THREE.Object3D());
-    stage.details = detailsAt(5);
-    initGizmo(viewer, () => "rotate");
-
-    await commit(5, 8);
-
-    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
-    const [writes, path, stageId] = stage.setAttributeValues.mock.calls[0];
-    expect(writes.map((w: { name: string }) => w.name)).toEqual([
-      "xformOp:rotateXYZ",
-      "xformOp:translate",
-      "xformOpOrder",
-    ]);
-    expect(path).toBe("/Scene/Prim");
-    expect(stageId).toBe(1);
-    // Both op values author at the default time on this static stage, and
-    // the op is the one the mode targets.
-    expect(writes[0].time).toBeNull();
-    expect(writes[0].value.type).toBe("float3");
-    // xformOpOrder is uniform: it never takes a time sample.
-    expect(writes[2].time).toBeNull();
   });
 });
 

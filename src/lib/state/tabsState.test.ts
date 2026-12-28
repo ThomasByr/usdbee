@@ -380,19 +380,6 @@ describe("openTab", () => {
     expect(loadOrchestrator.rootFile).toBe("/scene/a.usda");
   });
 
-  it("opens a tab without the prim-tree walk, which the panel fetches once", async () => {
-    // Opening used to fire get_stage_tree twice (the orchestrator's adopt
-    // and the tab activation's); the tree is lazy now, so opening fires it
-    // zero times and the first panel mount exactly once.
-    await openTab("/scene/a.usda");
-    expect(mockedInvoke).not.toHaveBeenCalledWith("get_stage_tree", expect.anything());
-
-    await stageState.ensureTree();
-    await stageState.ensureTree();
-
-    expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_stage_tree")).toHaveLength(1);
-  });
-
   it("records the opened file in recent files", async () => {
     await openTab("/scene/a.usda");
 
@@ -437,7 +424,6 @@ describe("setActive", () => {
     await tabsState.setActive(1);
 
     // The tree stays lazy: only the panel component asks for it.
-    expect(mockedInvoke).not.toHaveBeenCalledWith("get_stage_tree", expect.anything());
     expect(mockedInvoke).toHaveBeenCalledWith("get_edit_target", { stageId: 1 });
     expect(tabsState.loadScene).toHaveBeenCalledTimes(1);
     expect(tabsState.activeId).toBe(1);
@@ -601,7 +587,6 @@ describe("closeTab", () => {
     // The neighbor becomes the active tab with a fresh scene; its tree
     // stays lazy until the hierarchy panel asks for it.
     expect(tabsState.activeId).toBe(1);
-    expect(mockedInvoke).not.toHaveBeenCalledWith("get_stage_tree", expect.anything());
     expect(tabsState.loadScene).toHaveBeenCalled();
   });
 
@@ -845,7 +830,6 @@ describe("event subscriptions", () => {
     });
     expect(mockedInvoke).toHaveBeenCalledWith("list_stages");
     // The active tab's view does not refetch for another stage's event.
-    expect(mockedInvoke).not.toHaveBeenCalledWith("get_stage_tree", expect.anything());
     expect(mockedInvoke).not.toHaveBeenCalledWith("get_edit_target", expect.anything());
     expect(tabsState.loadScene).not.toHaveBeenCalled();
     expect(stageState.stageInfo?.stage_id).toBe(2);

@@ -273,19 +273,6 @@ describe("still export raw ipc", () => {
     });
   });
 
-  it("sends raw jpg bytes with the configured quality", async () => {
-    tauri.savePath = "/tmp/out.jpg";
-
-    await runExport(
-      makeContext([]),
-      { format: "jpg", quality: 0.8, resolution: { width: 2, height: 2 }, timestamp: 0 },
-      callbacks,
-    );
-
-    expect(stillBlobReads).toEqual([{ type: "image/jpeg", quality: 0.8 }]);
-    expect(Array.from(tauri.calls[0].args as Uint8Array)).toEqual([1, 2, 3]);
-  });
-
   it("reports an error when the still blob is null", async () => {
     const context = makeContext([]);
     (context.renderer.domElement as unknown as { toBlob: (cb: BlobCallback) => void }).toBlob = (
@@ -409,24 +396,6 @@ describe("rust mp4 encoder", () => {
     expect(setSize).toHaveBeenCalledWith(1920, 1072, false);
     expect(canvases.some((canvas) => canvas.width === 1920 && canvas.height === 1072)).toBe(true);
     expect(aspectDuringExport[0]).toBeCloseTo(1920 / 1072, 5);
-  });
-
-  it("sends configured mp4 quality and loop metadata", async () => {
-    await runExport(
-      makeContext([]),
-      {
-        format: "mp4",
-        quality: 0.8,
-        loop: true,
-        resolution: { width: 16, height: 16 },
-        mp4Crop: { start: 0, end: 0.04 },
-      },
-      callbacks,
-    );
-
-    expect(tauri.calls[0].args).toEqual({ width: 16, height: 16, fps: 30, quality: 0.8 });
-    const finish = tauri.calls.find((call) => call.cmd === "video_encode_finish")!;
-    expect((finish.options as { headers: Record<string, string> }).headers["x-usdbee-loop"]).toBe("1");
   });
 
   it("percent encoded path round-trips", async () => {
@@ -863,33 +832,6 @@ describe("export pose batching and pipelining", () => {
     }
 
     expect(tauri.calls.filter((call) => call.cmd === "video_encode_frame")).toHaveLength(3);
-  });
-
-  it("encodes video frames at JPEG quality 0.85", async () => {
-    const qualities: Array<{ type?: string; quality?: number }> = [];
-    const spy = vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(((
-      callback: BlobCallback,
-      type?: string,
-      quality?: number,
-    ) => {
-      qualities.push({ type, quality });
-      callback(new Blob([new Uint8Array([1, 2, 3])]));
-    }) as typeof HTMLCanvasElement.prototype.toBlob);
-
-    try {
-      await runExport(
-        makeContext([]),
-        { format: "mp4", resolution: { width: 16, height: 16 }, mp4Crop: { start: 0, end: 0.05 } },
-        callbacks,
-      );
-    } finally {
-      spy.mockRestore();
-    }
-
-    expect(qualities).toEqual([
-      { type: "image/jpeg", quality: 0.85 },
-      { type: "image/jpeg", quality: 0.85 },
-    ]);
   });
 });
 

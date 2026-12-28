@@ -9,6 +9,7 @@
     ancestorPaths,
     ensureRowVisible,
     flattenTree,
+    scrollKeyTarget,
     visibleRange,
   } from "#lib/stage/treeWindowing.js";
   import PrimTreeNode from "./PrimTreeNode.svelte";
@@ -76,38 +77,14 @@
   // off-screen rows, so arrows/page keys here are how keyboard users
   // reach rows outside the mounted window.
   function onScrollKey(event: KeyboardEvent) {
-    if (
+    const fromTextField =
       event.target instanceof Element &&
-      event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")
-    ) {
-      return;
-    }
+      event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !==
+        null;
     const el = scrollEl;
     if (!el) return;
-    const page = Math.max(el.clientHeight - ROW_HEIGHT, ROW_HEIGHT);
-    let target: number;
-    switch (event.key) {
-      case "ArrowDown":
-        target = el.scrollTop + ROW_HEIGHT;
-        break;
-      case "ArrowUp":
-        target = el.scrollTop - ROW_HEIGHT;
-        break;
-      case "PageDown":
-        target = el.scrollTop + page;
-        break;
-      case "PageUp":
-        target = el.scrollTop - page;
-        break;
-      case "Home":
-        target = 0;
-        break;
-      case "End":
-        target = el.scrollHeight;
-        break;
-      default:
-        return;
-    }
+    const target = scrollKeyTarget(event.key, el.scrollTop, el.clientHeight, el.scrollHeight, fromTextField);
+    if (target === null) return;
     event.preventDefault();
     el.scrollTop = target;
   }

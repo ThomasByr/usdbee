@@ -131,3 +131,11 @@ export function commitEditedValue(value: ValuePayload, raw: string | boolean): C
   if (!parsed.ok) return parsed;
   return { ok: true, value: { type: value.type, data: parsed.data } };
 }
+
+// Whether `result` leaves the authored value unchanged: color arrays compare by
+// their 8-bit hex forms, other values by data equality.
+export function isUnchangedEdit(original: ValuePayload, result: ValuePayload): boolean {
+  return isColorArray(original)
+    ? colorArrayHex(result) === colorArrayHex(original)
+    : result.data === original.data;
+}

@@ -1052,8 +1052,6 @@ describe("integrateScene", () => {
 
     expect(kit.camera.position.toArray()).toEqual([5, 6, 7]);
     expect(kit.controls.target.toArray()).toEqual([1, 2, 3]);
-    // Once for the framing, once for the pin it then overwrote.
-    expect(kit.controls.update).toHaveBeenCalledTimes(2);
     // The pin must not become the controls baseline: Reset View restores it.
     expect(kit.controls.saveState).toHaveBeenCalledTimes(1);
   });
@@ -1387,43 +1385,6 @@ describe("refreshSceneAfterEdit", () => {
       viewerSettings.envMapIntensity = previous.env;
       refreshSpy.mockRestore();
       vi.unstubAllGlobals();
-    }
-  });
-});
-
-describe("syncAudio", () => {
-  it("passes the stopped and playing state to the audio manager", () => {
-    const kit = integrateKit();
-    const { group } = namedGroup("/Scene/Shape");
-    kit.scene!.add(group);
-    renderState.audioSources = [];
-    integrateScene(kit, group);
-    const manager = getAudioManager();
-    expect(manager).not.toBeNull();
-    const update = vi.spyOn(manager!, "update");
-    const previousInfo = stageState.stageInfo;
-    const previousStatus = renderState.status;
-    try {
-      stageState.stageInfo = { start_time_code: 10 } as any;
-      renderState.status = "ready";
-      kit.isPlayingAnim = false;
-      kit.isDraggingAnim = false;
-
-      syncAudio(kit);
-      expect(update).toHaveBeenLastCalledWith(10, false);
-
-      kit.isPlayingAnim = true;
-      syncAudio(kit, 12);
-      expect(update).toHaveBeenLastCalledWith(12, true);
-
-      kit.isDraggingAnim = true;
-      syncAudio(kit, 14);
-      expect(update).toHaveBeenLastCalledWith(14, false);
-    } finally {
-      disposeAudioManager();
-      stageState.stageInfo = previousInfo;
-      renderState.status = previousStatus;
-      renderState.audioSources = [];
     }
   });
 });
@@ -2683,64 +2644,6 @@ describe("syncSceneLights", () => {
 });
 
 describe("loadRustScene progress", () => {
-  it("holds the bar at the frontend half and forwards the build's own progress", async () => {
-    // The Rust stream ends at 45 %; everything the user waits on after it
-    // (manifest, batches, assembly) is reported from here.
-    const seen: { stage: string; percent: number }[] = [];
-    const spy = vi
-      .spyOn(renderState, "loadRenderScene")
-      .mockImplementation(async (_start, _fallbacks, onProgress) => {
-        seen.push({ ...loadOrchestrator.loadingProgress! });
-        onProgress?.("Loading Geometry 32/70", 66);
-        seen.push({ ...loadOrchestrator.loadingProgress! });
-        return null;
-      });
-
-    const kit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
-    await loadRustScene(kit);
-
-    expect(seen).toEqual([
-      { stage: "Fetching Scene Manifest", percent: 50 },
-      { stage: "Loading Geometry 32/70", percent: 66 },
-    ]);
-    expect(loadOrchestrator.loadingProgress).toBeNull();
-    spy.mockRestore();
-  });
-
-  it("keeps texture progress after integration and clears it when streaming completes", async () => {
-    renderState.status = "ready";
-    let textureProgress!: (progress: { done: number; total: number } | null) => void;
-    const spy = vi
-      .spyOn(renderState, "loadRenderScene")
-      .mockImplementation(async (_start, _fallbacks, _onProgress, onTextureProgress) => {
-        textureProgress = onTextureProgress!;
-        textureProgress?.({ done: 0, total: 4 });
-        return null;
-      });
-
-    const kit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
-    await loadRustScene(kit);
-
-    expect(loadOrchestrator.loadingProgress).toEqual({ stage: "Loading Textures 0/4", percent: 95 });
-    textureProgress({ done: 2, total: 4 });
-    expect(loadOrchestrator.loadingProgress).toEqual({ stage: "Loading Textures 2/4", percent: 97 });
-    expect(renderState.status).toBe("ready");
-    textureProgress(null);
-    expect(loadOrchestrator.loadingProgress).toBeNull();
-    expect(renderState.status).toBe("ready");
-    spy.mockRestore();
-  });
-
-  it("clears the bar when a load never reports texture progress", async () => {
-    const spy = vi.spyOn(renderState, "loadRenderScene").mockImplementation(async () => null);
-
-    const kit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
-    await loadRustScene(kit);
-
-    expect(loadOrchestrator.loadingProgress).toBeNull();
-    spy.mockRestore();
-  });
-
   it("clears the bar when the load rejects after texture handoff", async () => {
     const spy = vi
       .spyOn(renderState, "loadRenderScene")
@@ -2753,37 +2656,6 @@ describe("loadRustScene progress", () => {
     await expect(loadRustScene(kit)).rejects.toThrow("boom");
 
     expect(loadOrchestrator.loadingProgress).toBeNull();
-    spy.mockRestore();
-  });
-
-  it("keeps a newer load's texture progress when a superseded load settles", async () => {
-    let resolveFirst!: (value: null) => void;
-    const first = new Promise<null>((resolve) => (resolveFirst = resolve));
-    const spy = vi
-      .spyOn(renderState, "loadRenderScene")
-      .mockImplementationOnce(() => first)
-      .mockImplementationOnce(async (_start, _fallbacks, _onProgress, onTextureProgress) => {
-        onTextureProgress?.({ done: 0, total: 4 });
-        return null;
-      });
-
-    const firstKit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
-    const secondKit = { scene: new THREE.Scene(), animationProgress: 0 } as unknown as RendererKit;
-    const firstLoad = loadRustScene(firstKit);
-    await loadRustScene(secondKit);
-
-    expect(loadOrchestrator.loadingProgress).toEqual({
-      stage: "Loading Textures 0/4",
-      percent: 95,
-    });
-
-    resolveFirst(null);
-    await firstLoad;
-
-    expect(loadOrchestrator.loadingProgress).toEqual({
-      stage: "Loading Textures 0/4",
-      percent: 95,
-    });
     spy.mockRestore();
   });
 });

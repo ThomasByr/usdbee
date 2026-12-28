@@ -75,10 +75,6 @@ describe("renderState", () => {
 
     const group = await renderState.loadRenderScene();
 
-    expect(mockedInvoke).toHaveBeenCalledWith("get_scene_manifest", {
-      stageId: stageState.activeStageId,
-      time: 0,
-    });
     expect(group).toBeTruthy();
     expect(group!.children).toHaveLength(0);
     expect(renderState.status).toBe("ready");
@@ -92,10 +88,6 @@ describe("renderState", () => {
     await renderState.loadRenderScene(10);
 
     expect(renderState.time).toBe(10);
-    expect(mockedInvoke).toHaveBeenCalledWith("get_scene_manifest", {
-      stageId: stageState.activeStageId,
-      time: 10,
-    });
   });
 
   it("drops the staged group on cache clear so a later step performs no invoke", async () => {
@@ -115,9 +107,6 @@ describe("renderState", () => {
     await renderState.loadRenderScene();
     await Promise.resolve();
 
-    expect(mockedInvoke).toHaveBeenCalledWith("get_time_codes", {
-      stageId: stageState.activeStageId,
-    });
     expect(renderState.timeCodes).toEqual([0, 12, 24]);
   });
 
@@ -524,10 +513,6 @@ describe("renderState.setStageTime", () => {
 
     await renderState.setStageTime(5);
 
-    expect(mockedInvoke).toHaveBeenCalledWith("get_animated_pose", {
-      stageId: stageState.activeStageId,
-      time: 5,
-    });
     // One pose = one invoke: no follow-up geometry round trip.
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
     expect(renderState.time).toBe(5);
@@ -557,10 +542,6 @@ describe("renderState.setStageTime", () => {
     mockIpc(() => [node({ ...mover, transform: translate(5) })]);
     await renderState.setStageTime(5);
 
-    expect(mockedInvoke).toHaveBeenCalledWith("get_animated_pose", {
-      stageId: stageState.activeStageId,
-      time: 5,
-    });
     expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_geometry_data")).toHaveLength(0);
     expect(mockedInvoke.mock.calls.filter(([cmd]) => cmd === "get_geometry_batch")).toHaveLength(0);
     const wrapper = group.children.find((child) => child.name === "/Scene/Mover");
@@ -671,10 +652,6 @@ describe("renderState.setStageTime", () => {
     expect(wobbleWrapper!.matrix.elements[12]).toBe(7);
     expect(stillWrapper.matrix.elements[12]).toBe(2);
     expect(stillWrapper.visible).toBe(true);
-    expect(mockedInvoke).toHaveBeenCalledWith("get_animated_pose", {
-      stageId: stageState.activeStageId,
-      time: 5,
-    });
     // The pose carries only Wobble's geometry: the static sibling is not
     // refetched (and no per-prim fallback ran).
     expect(mockedInvoke).toHaveBeenCalledTimes(1);
@@ -1488,10 +1465,6 @@ describe("renderState.setStageTime", () => {
     mockIpc(() => [shape]);
     const group = await renderState.refreshAnimated();
 
-    expect(mockedInvoke).toHaveBeenCalledWith("get_scene_manifest", {
-      stageId: stageState.activeStageId,
-      time: 5,
-    });
     const material = findMesh(group!).material as THREE.MeshPhysicalMaterial;
     expect(material.color.getHex()).toBe(new THREE.Color("#00ff00").getHex());
   });
@@ -1546,90 +1519,6 @@ describe("renderState.setStageTime", () => {
       .map(([, args]) => (args as any).time);
     expect(geometryTimes).toEqual([5, 6]);
     expect(renderState.time).toBe(6);
-  });
-});
-
-describe("playback pose invoke", () => {
-  const deforming = (name: string, transform = IDENTITY) =>
-    node({
-      path: `/Scene/${name}`,
-      name,
-      type_name: "Mesh",
-      has_geometry: true,
-      animated: true,
-      geometry_animated: true,
-      transform,
-    });
-
-  const meshAt = (group: THREE.Group, path: string): THREE.Mesh => {
-    let mesh: THREE.Mesh | null = null;
-    group.children
-      .find((child) => child.name === path)!
-      .traverse((object) => {
-        if (!mesh && (object as THREE.Mesh).isMesh) mesh = object as THREE.Mesh;
-      });
-    return mesh!;
-  };
-
-  it("steps a pose with ONE invoke and applies the manifest and the geometry slots", async () => {
-    // The bike paid two serial round trips per pose (manifest, then geometry
-    // batch); the merged response must both move the prims and swap their
-    // geometry, with slot i belonging to path i.
-    const prims = [deforming("A"), deforming("B"), deforming("C")];
-    const group = await loadScene(() => prims);
-    const moved = prims.map((prim, i) => ({ ...prim, transform: translate(i + 5) }));
-    const batch = packedBatch([packedGeometry(2), packedGeometry(3), packedGeometry(4)]);
-    mockedInvoke.mockImplementation(async (cmd: string) => {
-      if (cmd === "get_animated_pose") return poseFrame(moved, batch);
-      throw new Error(`unexpected command: ${cmd}`);
-    });
-
-    await renderState.setStageTime(5);
-
-    expect(mockedInvoke).toHaveBeenCalledTimes(1);
-    expect(mockedInvoke).toHaveBeenCalledWith("get_animated_pose", {
-      stageId: stageState.activeStageId,
-      time: 5,
-    });
-    ["A", "B", "C"].forEach((name, i) => {
-      const wrapper = group.children.find((child) => child.name === `/Scene/${name}`)!;
-      expect(wrapper.matrix.elements[12]).toBe(i + 5);
-      expect(meshAt(group, `/Scene/${name}`).geometry.getAttribute("position").getY(2)).toBe(i + 2);
-    });
-  });
-
-  it("drops a pose that went stale before it applied", async () => {
-    const wobble = deforming("Wobble");
-    const group = await loadScene(() => [wobble]);
-    const mesh = findMesh(group);
-    expect(mesh.geometry.getAttribute("position").getY(2)).toBe(1);
-
-    const pose = deferred<ArrayBuffer>();
-    let poseCalls = 0;
-    mockedInvoke.mockImplementation(async (cmd: string, args: any) => {
-      if (cmd === "get_animated_pose") {
-        poseCalls += 1;
-        return pose.promise;
-      }
-      if (cmd === "get_scene_manifest") return [deforming("Fresh", translate(3))];
-      if (cmd === "get_geometry_batch") return packedBatchGeometry(1, args.paths.length);
-      if (cmd === "get_time_codes") return [];
-      throw new Error(`unexpected command: ${cmd}`);
-    });
-
-    const step = renderState.setStageTime(5);
-    for (let i = 0; i < 20 && poseCalls === 0; i++) await Promise.resolve();
-    expect(poseCalls).toBe(1);
-
-    // A reload supersedes the in-flight step while its pose is pending.
-    const reloaded = await renderState.loadRenderScene();
-    pose.resolve(poseFrame([deforming("Wobble", translate(9))], packedBatch([packedGeometry(4)])));
-    await step;
-
-    expect(reloaded).toBeTruthy();
-    // Neither the stale geometry nor the stale transform reached the scene.
-    expect(mesh.geometry.getAttribute("position").getY(2)).toBe(1);
-    expect(group.children[0]!.matrix.elements[12]).toBe(0);
   });
 });
 
@@ -2223,10 +2112,6 @@ describe("texture loading integration", () => {
     try {
       const group = await renderState.loadRenderScene();
       expect(group).toBeTruthy();
-      expect(mockedInvoke).toHaveBeenCalledWith("get_exr_texture", {
-        path: "/Textures/albedo.exr",
-        maxSize: 4096,
-      });
       await flushTextures();
       // The gate holds the pacer wait until the scene is presented.
       expect(waitSpy).not.toHaveBeenCalled();

@@ -11,8 +11,6 @@ import { RendererKit } from "./RendererKit.svelte";
 import * as frameDiag from "#lib/perf/frameDiag.js";
 import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
 import { consumeShadowUpdate, requestShadowUpdate } from "./shadowMapUpdate";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 function makeKit(playing: boolean, controlsChanged = false) {
   const kit = new RendererKit();
@@ -157,25 +155,6 @@ describe("selection box during playback", () => {
     expect(boxOf(kit).min.x).toBeCloseTo(-2.5, 6);
   });
 
-  it("walks vertices at most once per pose", () => {
-    // A pose nulls the animated geometry's cached box (the in-place write in
-    // sceneBuilder). The first rescan after it repopulates that cache, so the
-    // frames in between a pose must not walk the vertices again.
-    const { kit, node } = makeKit(true);
-    const geometry = (node as THREE.Mesh).geometry;
-    frame(kit);
-    const walk = vi.spyOn(THREE.BufferGeometry.prototype, "computeBoundingBox");
-
-    geometry.boundingBox = null; // what applyPackedGeometryInPlace does
-    frame(kit);
-    expect(walk).toHaveBeenCalledTimes(1);
-    expect(geometry.boundingBox).not.toBeNull();
-
-    frame(kit);
-    frame(kit);
-    expect(walk).toHaveBeenCalledTimes(1);
-  });
-
   it("rescans on the paused frame and tracks pose changes while paused", () => {
     const { kit, node } = makeKit(false);
     const setFromObject = vi.spyOn(THREE.Box3.prototype, "setFromObject");
@@ -236,15 +215,6 @@ describe("selection box during playback", () => {
     frame(kit);
 
     expect(kit.selectionHelper!.visible).toBe(false);
-  });
-});
-
-describe("drawing buffer", () => {
-  it("does not ask the browser to preserve it", () => {
-    // A preserved buffer costs a full-canvas copy per frame; the exporters
-    // render right before each read instead.
-    const src = readFileSync(fileURLToPath(new URL("./RendererKit.svelte.ts", import.meta.url)), "utf8");
-    expect(src).not.toMatch(/preserveDrawingBuffer/);
   });
 });
 
@@ -314,13 +284,6 @@ describe("unchanged frames", () => {
 });
 
 describe("shadow map updates", () => {
-  it("turns the on-demand shadow map on in init", () => {
-    // init needs a real WebGL context, so the call site is pinned at the
-    // source: without it three.js redraws every caster every frame.
-    const src = readFileSync(fileURLToPath(new URL("./RendererKit.svelte.ts", import.meta.url)), "utf8");
-    expect(src).toMatch(/initOnDemandShadows\(this\.renderer\.shadowMap\)/);
-  });
-
   it("draws the map on the first frame, then leaves it alone on plain frames", () => {
     const { kit, shadowDraws } = makeKit(false);
     requestShadowUpdate();

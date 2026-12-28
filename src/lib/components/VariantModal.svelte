@@ -6,88 +6,39 @@
   import Modal from "./Modal.svelte";
   import Icon from "./icons/Icon.svelte";
   import { stageState } from "#lib/stage/stageState.svelte.js";
-  import type { PrimVariantSets, VariantSetInfo } from "#lib/stage/types.js";
+  import type { VariantSetInfo } from "#lib/stage/types.js";
+  import {
+    buildVisiblePrims,
+    isExpanded,
+    keyOf,
+    nextOptionIndex,
+    optionsOf,
+    resetOverridesOnFilterChange,
+    selectedIndex,
+    toggleSection,
+    type ModalOption,
+  } from "#lib/stage/variantFilter.js";
+  import { createVariantState } from "./variantState.svelte.js";
 
   let { onClose }: { onClose: () => void } = $props();
 
-  // Pending submissions and backend errors keyed by prim path + variant set.
-  let pending = $state<Record<string, boolean>>({});
-  let errors = $state<Record<string, string | null>>({});
-  let resetting = $state(false);
-  let resetError = $state<string | null>(null);
+  const variantActions = createVariantState({
+    setVariantSelectionAt: (path, setName, selection) =>
+      stageState.setVariantSelectionAt(path, setName, selection),
+    resetVariantPrim: (path) => stageState.resetVariantPrim(path),
+    resetAllVariants: () => stageState.resetAllVariants(),
+  });
   let filter = $state("");
   let expandedOverrides = $state<Record<string, boolean>>({});
   const modalId = ++modalCounter;
 
-  type ModalOption = { value: string | null; label: string };
-  type VisibleSet = { set: VariantSetInfo; options: ModalOption[] };
-  type VisiblePrim = { path: string; sets: VisibleSet[] };
-
-  function keyOf(path: string, setName: string): string {
-    return `${path}\u0000${setName}`;
-  }
-
-  function optionsOf(set: VariantSetInfo): ModalOption[] {
-    return [{ value: null, label: "(none)" }, ...set.options.map((value) => ({ value, label: value }))];
-  }
-
-  function selectedIndex(options: ModalOption[], set: VariantSetInfo): number {
-    const index = options.findIndex((option) => option.value === (set.authored_selection ?? null));
-    return index >= 0 ? index : 0;
-  }
-
-  function buildVisiblePrims(inventory: PrimVariantSets[], rawFilter: string): VisiblePrim[] {
-    const query = rawFilter.trim().toLowerCase();
-    const result: VisiblePrim[] = [];
-    for (const entry of inventory) {
-      const pathMatch = query.length > 0 && entry.path.toLowerCase().includes(query);
-      const sets: VisibleSet[] = [];
-      for (const set of entry.sets) {
-        const allOptions = optionsOf(set);
-        if (query.length === 0 || pathMatch || set.name.toLowerCase().includes(query)) {
-          sets.push({ set, options: allOptions });
-          continue;
-        }
-        const selectedValue = set.authored_selection ?? null;
-        const hasMatch = allOptions.some((option) => option.label.toLowerCase().includes(query));
-        const options = allOptions.filter(
-          (option) =>
-            option.label.toLowerCase().includes(query) || (hasMatch && option.value === selectedValue),
-        );
-        if (options.length > 0) sets.push({ set, options });
-      }
-      if (query.length === 0 || pathMatch || sets.length > 0) {
-        result.push({ path: entry.path, sets });
-      }
-    }
-    return result;
-  }
-
   let query = $derived(filter.trim().toLowerCase());
   let visiblePrims = $derived(buildVisiblePrims(stageState.variantInventory, filter));
 
-  function isRootPrim(path: string): boolean {
-    return path.split("/").filter(Boolean).length <= 1;
-  }
-
-  function isExpanded(path: string): boolean {
-    const override = expandedOverrides[path];
-    if (override !== undefined) return override;
-    return query.length > 0 || isRootPrim(path);
-  }
-
-  function toggleSection(path: string) {
-    expandedOverrides[path] = !isExpanded(path);
-  }
-
   function onFilterInput(event: Event) {
     const value = (event.currentTarget as HTMLInputElement).value;
-    const wasFiltering = query.length > 0;
-    const nowFiltering = value.trim().length > 0;
+    expandedOverrides = resetOverridesOnFilterChange(expandedOverrides, query, value);
     filter = value;
-    // Entering or leaving a filter resets manual toggles so matches expand
-    // and clearing returns to the default expansion.
-    if (wasFiltering !== nowFiltering) expandedOverrides = {};
   }
 
   function sectionId(index: number): string {
@@ -110,55 +61,10 @@
     if (buttons.length !== options.length) return;
     event.preventDefault();
 
-    let target: number | null = null;
-    const findEnabled = (start: number, step: number) => {
-      for (let i = 0; i < buttons.length; i++) {
-        const candidate = (((start + step * i) % buttons.length) + buttons.length) % buttons.length;
-        if (!buttons[candidate].disabled) return candidate;
-      }
-      return null;
-    };
-    if (key === "Home") target = findEnabled(0, 1);
-    else if (key === "End") target = findEnabled(buttons.length - 1, -1);
-    else target = findEnabled(index + (forward ? 1 : -1), forward ? 1 : -1);
-
+    const target = nextOptionIndex(key, index, buttons.length, (i) => buttons[i].disabled);
     if (target === null) return;
     buttons[target].focus();
-    if (target !== index) void choose(path, set, options[target].value);
-  }
-
-  async function choose(path: string, set: VariantSetInfo, selection: string | null) {
-    const key = keyOf(path, set.name);
-    if (pending[key]) return;
-    pending[key] = true;
-    errors[key] = null;
-    try {
-      errors[key] = await stageState.setVariantSelectionAt(path, set.name, selection);
-    } finally {
-      pending[key] = false;
-    }
-  }
-
-  async function resetPrim(path: string) {
-    if (resetting) return;
-    resetting = true;
-    resetError = null;
-    try {
-      resetError = await stageState.resetVariantPrim(path);
-    } finally {
-      resetting = false;
-    }
-  }
-
-  async function resetAll() {
-    if (resetting) return;
-    resetting = true;
-    resetError = null;
-    try {
-      resetError = await stageState.resetAllVariants();
-    } finally {
-      resetting = false;
-    }
+    if (target !== index) void variantActions.choose(path, set, options[target].value);
   }
 </script>
 
@@ -182,16 +88,16 @@
       class="variant-modal-reset-all"
       title="Reset all variants to defaults"
       aria-label="Reset all variants to defaults"
-      disabled={resetting || !stageState.hasVariantOverrides()}
-      onclick={() => void resetAll()}
+      disabled={variantActions.resetting || !stageState.hasVariantOverrides()}
+      onclick={() => void variantActions.resetAll()}
     >
       <Icon name="reset" size={13} />
       <span>Reset all</span>
     </button>
   </div>
   <div class="variant-modal-body">
-    {#if resetError}
-      <p class="variant-modal-error variant-modal-reset-error" role="alert">{resetError}</p>
+    {#if variantActions.resetError}
+      <p class="variant-modal-error variant-modal-reset-error" role="alert">{variantActions.resetError}</p>
     {/if}
     {#if stageState.variantInventory.length === 0}
       <p class="variant-modal-empty">This stage has no variant sets.</p>
@@ -199,7 +105,7 @@
       <p class="variant-modal-empty">No matching prims or variants.</p>
     {:else}
       {#each visiblePrims as prim, primIndex (prim.path)}
-        {@const expanded = isExpanded(prim.path)}
+        {@const expanded = isExpanded(prim.path, query, expandedOverrides)}
         {@const regionId = sectionId(primIndex)}
         <section class="variant-modal-prim">
           <h4 class="variant-modal-prim-heading">
@@ -208,7 +114,7 @@
               class="variant-modal-prim-toggle"
               aria-expanded={expanded}
               aria-controls={regionId}
-              onclick={() => toggleSection(prim.path)}
+              onclick={() => (expandedOverrides = toggleSection(prim.path, query, expandedOverrides))}
             >
               <span class="variant-modal-chevron" class:expanded aria-hidden="true">▸</span>
               <span class="variant-modal-path">{prim.path}</span>
@@ -218,8 +124,8 @@
               class="variant-modal-prim-reset"
               title={`Reset ${prim.path} to defaults`}
               aria-label={`Reset ${prim.path} to defaults`}
-              disabled={resetting || !stageState.isVariantPrimOverridden(prim.path)}
-              onclick={() => void resetPrim(prim.path)}
+              disabled={variantActions.resetting || !stageState.isVariantPrimOverridden(prim.path)}
+              onclick={() => void variantActions.resetPrim(prim.path)}
             >
               <Icon name="reset" size={13} />
             </button>
@@ -246,8 +152,8 @@
                       role="radio"
                       aria-checked={current === option.value}
                       tabindex={activeIndex === index ? 0 : -1}
-                      disabled={pending[key]}
-                      onclick={() => void choose(prim.path, set, option.value)}
+                      disabled={variantActions.pending[key]}
+                      onclick={() => void variantActions.choose(prim.path, set, option.value)}
                       onkeydown={(event) => onOptionKeydown(event, prim.path, set, index, options)}
                     >
                       {#if current === option.value}
@@ -257,8 +163,8 @@
                     </button>
                   {/each}
                 </div>
-                {#if errors[key]}
-                  <span class="variant-modal-error" role="alert">{errors[key]}</span>
+                {#if variantActions.errors[key]}
+                  <span class="variant-modal-error" role="alert">{variantActions.errors[key]}</span>
                 {/if}
               </div>
             {/each}

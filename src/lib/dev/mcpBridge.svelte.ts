@@ -8,8 +8,6 @@
 import { dispatchCommand, numberArg, type BridgeViewer } from "#lib/commands/dispatch.js";
 import { pingTransport } from "#lib/dev/transportKeepAlive.js";
 
-export { dispatchCommand, type BridgeViewer };
-
 export const MCP_BRIDGE_PORT = 9330;
 const RECONNECT_MAX_MS = 30000;
 

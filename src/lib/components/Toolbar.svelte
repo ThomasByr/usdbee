@@ -3,10 +3,17 @@
   import { tabsState } from "#lib/state/tabsState.svelte.js";
   import { variantModalState } from "#lib/state/variantModalState.svelte.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
-  import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
   import { formatCompactCount } from "#lib/compactCount.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
+  import {
+    applyFov,
+    resetFov,
+    saveFov,
+    syncVariantModalOpen,
+    toggleDamping,
+    toggleVariantModalOpen,
+  } from "#lib/state/cameraPreferences.js";
   import Icon from "./icons/Icon.svelte";
   import type { IconName } from "./icons/icons";
   import VariantModal from "./VariantModal.svelte";
@@ -31,28 +38,12 @@
   let showFovSlider = $state<boolean>(false);
   let gizmoSegments = $state<HTMLDivElement | null>(null);
 
-  const DEFAULT_FOV = 75;
-
-  function applyFov(fov: number) {
-    viewer.fov = fov;
-    if (viewer.camera) {
-      viewer.camera.fov = fov;
-      viewer.camera.updateProjectionMatrix();
-      requestShadowUpdate();
-    }
-  }
-
-  function saveFov() {
-    localStorage.setItem("cameraFov", viewer.fov.toString());
-  }
-
-  function resetFov() {
-    applyFov(DEFAULT_FOV);
-    saveFov();
-  }
-
   $effect(() => {
-    if (disabled || stageState.variantInventory.length === 0) variantModalState.open = false;
+    variantModalState.open = syncVariantModalOpen(
+      stageState.variantInventory.length > 0,
+      disabled,
+      variantModalState.open,
+    );
   });
 
   const gizmoModes: { mode: GizmoMode; label: string; title: string; icon: IconName }[] = [
@@ -178,15 +169,15 @@
             max="120"
             step="1"
             value={viewer.fov}
-            oninput={(event) => applyFov(Number((event.currentTarget as HTMLInputElement).value))}
-            onchange={saveFov}
+            oninput={(event) => applyFov(viewer, Number((event.currentTarget as HTMLInputElement).value))}
+            onchange={() => saveFov(viewer)}
           />
           <button
             type="button"
             class="slider-reset"
             title="Reset Field of View"
             aria-label="Reset Field of View"
-            onclick={resetFov}
+            onclick={() => resetFov(viewer)}
           >
             <Icon name="reset" size={12} />
           </button>
@@ -198,11 +189,7 @@
       class="tool-btn tile-btn"
       class:on={viewer.enableDamping}
       aria-pressed={viewer.enableDamping}
-      onclick={() => {
-        viewer.enableDamping = !viewer.enableDamping;
-        if (viewer.controls) viewer.controls.enableDamping = viewer.enableDamping;
-        localStorage.setItem("cameraDamping", viewer.enableDamping.toString());
-      }}
+      onclick={() => toggleDamping(viewer)}
       title="Toggle Camera Inertia"
       aria-label="Toggle Camera Inertia"
     >
@@ -251,7 +238,7 @@
       aria-label="Variants"
       aria-haspopup="dialog"
       aria-expanded={variantModalState.open}
-      onclick={() => (variantModalState.open = !variantModalState.open)}
+      onclick={() => (variantModalState.open = toggleVariantModalOpen(variantModalState.open))}
     >
       <Icon name="layers" size={16} />
       <span>Variants</span>

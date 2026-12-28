@@ -7,6 +7,7 @@
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import type { LayerSaveRequest, LayerInfo } from "#lib/stage/types.js";
   import { layerDisplayName } from "#lib/stage/layerText.js";
+  import { buildLayerSaveRequests, isLayerSavable, isUsdaPath, isUsdzPath } from "#lib/stage/saveRequests.js";
 
   let { onClose } = $props<{ onClose: () => void }>();
   let modal = $state<Modal>();
@@ -51,29 +52,21 @@
   const regularLayers = $derived(editState.dirtyLayers.filter((l) => !l.is_session));
   const sessionLayers = $derived(editState.dirtyLayers.filter((l) => l.is_session));
 
-  function isUsda(path: string): boolean {
-    return path.toLowerCase().endsWith(".usda");
-  }
-
   // A layer is savable when its path is filled in; session layers
   // additionally need a .usda spelling (the backend re-checks both).
   function savable(layer: LayerInfo): boolean {
-    const path = paths[layer.identifier] ?? "";
-    if (path.trim() === "") return false;
-    return !layer.is_session || isUsda(path);
+    return isLayerSavable(layer, paths[layer.identifier] ?? "");
   }
 
   function requests(): LayerSaveRequest[] {
-    return editState.dirtyLayers
-      .filter(savable)
-      .map((layer) => ({ identifier: layer.identifier, path: paths[layer.identifier].trim() }));
+    return buildLayerSaveRequests(editState.dirtyLayers, paths);
   }
 
   // The confirm click is the ONLY thing that writes to disk.
   async function onConfirm() {
     if (isUsdzStage) {
       const path = usdzPath.trim();
-      if (!isUsdz(path)) return;
+      if (!isUsdzPath(path)) return;
       const error = await editState.saveAsUsdz(path);
       if (error === null) onClose();
       return;
@@ -84,9 +77,8 @@
     if (error === null) onClose();
   }
 
-  function isUsdz(path: string): boolean {
-    return path.toLowerCase().endsWith(".usdz");
-  }
+  const isUsda = isUsdaPath;
+  const isUsdz = isUsdzPath;
 
   // Native save dialog where the platform plugin is available; a failure
   // (unsupported platform, headless test) leaves the text input as-is.
