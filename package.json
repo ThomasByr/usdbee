@@ -46,7 +46,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@release-it/bumper": "^8.0.1",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/three": "^0.183.1",
     "happy-dom": "^21.0.4",
     "prettier": "^3.8.1",
