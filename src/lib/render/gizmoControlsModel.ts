@@ -7,6 +7,20 @@ export function formatGizmoErrorChip(
   return { text: error, title: error };
 }
 
-export function shouldApplyGizmoModeShortcut(hasSelection: boolean, gateAttachable: boolean): boolean {
-  return !hasSelection || gateAttachable;
+export function shouldApplyGizmoModeShortcut(
+  hasSelection: boolean,
+  gateAttachable: boolean,
+  gizmoDragging = false,
+): boolean {
+  return !gizmoDragging && (!hasSelection || gateAttachable);
+}
+
+export function resolveGizmoChipMessage(
+  error: string | null,
+  gateMessage: string | null,
+  dismissedGateMessage: string | null,
+): string | null {
+  if (error !== null) return error;
+  if (gateMessage !== null && gateMessage !== dismissedGateMessage) return gateMessage;
+  return null;
 }

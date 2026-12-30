@@ -1833,3 +1833,125 @@ describe("focusCameraOnGizmo", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+
+describe("user-facing error chip and commit error clearing minors", () => {
+  const ns = gizmoCommitNs as any;
+
+  beforeEach(() => {
+    gizmoPolicy.error = null;
+    (gizmoPolicy as any).dismissedGateMessage = null;
+    gizmoPolicy.timing = "auto";
+    stage.selectedPath = "/Scene/Prim";
+    stage.selectedPaths = [];
+    stage.setAttributeValues.mockReset().mockResolvedValue(null);
+    stage.setAttributeValuesBatch.mockReset().mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    gizmoPolicy.error = null;
+    (gizmoPolicy as any).dismissedGateMessage = null;
+    gizmoPolicy.timing = "auto";
+    stage.selectedPath = "/Scene/Prim";
+    stage.selectedPaths = [];
+    stage.details = null;
+    stage.fetchPrimDetails.mockReset();
+    stage.fetchPrimDetails.mockResolvedValue(null);
+    renderState.hasAnimated = false;
+    renderState.time = null;
+  });
+
+  function setupMultiPrims(xA = 0, xB = 10) {
+    const group = new THREE.Group();
+    const nodeA = new THREE.Object3D();
+    nodeA.name = "/A";
+    nodeA.matrixAutoUpdate = false;
+    nodeA.matrix.makeTranslation(xA, 0, 0);
+    nodeA.updateMatrixWorld(true);
+    const nodeB = new THREE.Object3D();
+    nodeB.name = "/B";
+    nodeB.matrixAutoUpdate = false;
+    nodeB.matrix.makeTranslation(xB, 0, 0);
+    nodeB.updateMatrixWorld(true);
+    group.add(nodeA, nodeB);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodeA);
+    viewer.loadedGroup = group;
+    const detA = { ...detailsAt(xA), path: "/A" };
+    const detB = { ...detailsAt(xB), path: "/B" };
+    stage.selectedPath = "/A";
+    stage.selectedPaths = ["/A", "/B"];
+    stage.details = detA;
+    stage.fetchPrimDetails.mockImplementation(async (path: string) =>
+      path === "/A" ? detA : path === "/B" ? detB : null,
+    );
+    stage.setAttributeValuesBatch.mockReset();
+    stage.setAttributeValuesBatch.mockResolvedValue(null);
+    stage.setAttributeValues.mockReset();
+    stage.setAttributeValues.mockResolvedValue(null);
+    initGizmo(viewer, () => "translate");
+    return { nodeA, nodeB };
+  }
+
+  it("clears stale error chip on single commit start and leaves it null on success", async () => {
+    const viewer = makeViewer(new THREE.Object3D());
+    stage.details = detailsAt(5);
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.onDragStart!();
+    gizmoPolicy.error = "old refused error";
+
+    await commit(5, 8);
+
+    expect(gizmoPolicy.error).toBeNull();
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears stale error chip on multi commit start and leaves it null on success", async () => {
+    setupMultiPrims();
+    gizmoPolicy.error = "old multi error";
+    gizmoPolicy.kit!.onDragStart!();
+
+    await commit(0, 3);
+    await vi.waitFor(
+      () => {
+        expect(stage.setAttributeValuesBatch).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 1000, interval: 5 },
+    );
+
+    expect(gizmoPolicy.error).toBeNull();
+  });
+
+  it("dismissGizmoChip clears own error and hides matching gate message", async () => {
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = { ...detailsAt(0), path: "/Scene/Prim", is_active: false };
+    expect(gizmoCommitNs.getGizmoGate().message).toBe("prim is inactive; reactivate it before editing");
+    gizmoPolicy.error = "own error";
+
+    expect(ns.getGizmoMessage()).toBe("own error");
+    ns.dismissGizmoChip();
+    expect(gizmoPolicy.error).toBeNull();
+    expect(ns.getGizmoMessage()).toBeNull();
+  });
+
+  it("getGizmoMessage shows a different gate reason even after previous gate message was dismissed", async () => {
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = { ...detailsAt(0), path: "/Scene/Prim", is_active: false };
+    gizmoPolicy.error = null;
+
+    ns.dismissGizmoChip();
+    stage.details = { ...detailsAt(0), path: "/Scene/Prim", is_active: true, is_instance_proxy: true };
+
+    expect(ns.getGizmoMessage()).toBe(
+      "inside a shared instance — transform the instance root or edit its prototype",
+    );
+  });
+
+  it("getGizmoMessage returns normal gate message when nothing dismissed and no own error", async () => {
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = { ...detailsAt(0), path: "/Scene/Prim", is_active: false };
+    gizmoPolicy.error = null;
+    (gizmoPolicy as any).dismissedGateMessage = null;
+
+    expect(ns.getGizmoMessage()).toBe("prim is inactive; reactivate it before editing");
+  });
+});

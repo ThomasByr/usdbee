@@ -821,3 +821,70 @@ describe("camera commands cancel active focus tween", () => {
     expect(cancelSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("camera commands sync orbit pivot to view target", () => {
+  type PivotSync = { resetOrbitPivotToTarget?: () => void };
+
+  function snapshotsFor(view: BridgeViewer) {
+    const snapshots: { pos: number[]; target: number[] }[] = [];
+    const resetSpy = vi.fn(() => {
+      snapshots.push({
+        pos: view.camera.position.toArray(),
+        target: view.controls.target.toArray(),
+      });
+    });
+    (view as unknown as PivotSync).resetOrbitPivotToTarget = resetSpy;
+    return { snapshots, resetSpy };
+  }
+
+  it("set_camera pose and look_through_camera sync orbit pivot after controls update", async () => {
+    const view = viewer();
+    const { snapshots, resetSpy } = snapshotsFor(view);
+
+    await dispatchCommand(view, "set_camera", { position: [1, 2, 3], target: [0, 1, 0] });
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(snapshots[0].pos).toEqual([1, 2, 3]);
+    expect(snapshots[0].target).toEqual([0, 1, 0]);
+
+    resetSpy.mockClear();
+    snapshots.length = 0;
+    const cam: CameraInfo = {
+      path: "/World/Cam_wide",
+      name: "Cam_wide",
+      projection: "perspective",
+      focal_length: 24,
+      horizontal_aperture: 36,
+      vertical_aperture: 24,
+      clipping_range: [1, 1000],
+      world_transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 2, -5, 1],
+    };
+    view.stageCameras = [cam];
+    view.camera.position.set(0, 0, 10);
+
+    await dispatchCommand(view, "look_through_camera", { path: cam.path });
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(snapshots[0].pos).toEqual(view.camera.position.toArray());
+    expect(snapshots[0].target).toEqual(view.controls.target.toArray());
+  });
+
+  it("release_camera with saved view syncs orbit pivot after restore while fov-only set_camera does not", async () => {
+    const view = viewer();
+    const { snapshots, resetSpy } = snapshotsFor(view);
+    view.savedView = {
+      position: new THREE.Vector3(2, 3, 4),
+      target: new THREE.Vector3(0, 0, 1),
+      fov: 70,
+      near: 0.1,
+      far: 100,
+    };
+
+    await dispatchCommand(view, "release_camera", {});
+    expect(resetSpy).toHaveBeenCalledTimes(1);
+    expect(snapshots[0].pos).toEqual([2, 3, 4]);
+    expect(snapshots[0].target).toEqual([0, 0, 1]);
+
+    resetSpy.mockClear();
+    await dispatchCommand(view, "set_camera", { fov: 50 });
+    expect(resetSpy).not.toHaveBeenCalled();
+  });
+});

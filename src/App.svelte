@@ -50,7 +50,12 @@
   import { layerTextState } from "#lib/state/layerTextState.svelte.js";
   import { renderState, toAbsoluteTime } from "#lib/render/renderState.svelte.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
-  import { focusCameraOnGizmo, getGizmoGate, toggleGizmoSpace } from "#lib/render/gizmoCommit.svelte.js";
+  import {
+    focusCameraOnGizmo,
+    getGizmoGate,
+    isGizmoDragging,
+    toggleGizmoSpace,
+  } from "#lib/render/gizmoCommit.svelte.js";
   import { shouldApplyGizmoModeShortcut } from "#lib/render/gizmoControlsModel.js";
   import { watchStageNotices } from "#lib/stage/stageNoticeEffect.svelte.js";
   import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
@@ -409,13 +414,31 @@
       }
       if (key === kb.playPause) viewer.isPlayingAnim = !viewer.isPlayingAnim;
       else if (key === kb.gizmoTranslate) {
-        if (shouldApplyGizmoModeShortcut(Boolean(stageState.selectedPath), getGizmoGate().attachable))
+        if (
+          shouldApplyGizmoModeShortcut(
+            Boolean(stageState.selectedPath),
+            getGizmoGate().attachable,
+            isGizmoDragging(),
+          )
+        )
           gizmoMode = "translate";
       } else if (key === kb.gizmoRotate) {
-        if (shouldApplyGizmoModeShortcut(Boolean(stageState.selectedPath), getGizmoGate().attachable))
+        if (
+          shouldApplyGizmoModeShortcut(
+            Boolean(stageState.selectedPath),
+            getGizmoGate().attachable,
+            isGizmoDragging(),
+          )
+        )
           gizmoMode = "rotate";
       } else if (key === kb.gizmoScale) {
-        if (shouldApplyGizmoModeShortcut(Boolean(stageState.selectedPath), getGizmoGate().attachable))
+        if (
+          shouldApplyGizmoModeShortcut(
+            Boolean(stageState.selectedPath),
+            getGizmoGate().attachable,
+            isGizmoDragging(),
+          )
+        )
           gizmoMode = "scale";
       } else if (key === kb.gizmoToggleSpace) toggleGizmoSpace();
       // The dispatcher raises the notice; a second call here would show it twice.

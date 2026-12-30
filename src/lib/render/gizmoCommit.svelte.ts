@@ -38,6 +38,7 @@ import {
   meanWorldPositions,
   planMultiGizmoWrites,
 } from "#lib/render/multiGizmo.js";
+import { resolveGizmoChipMessage } from "#lib/render/gizmoControlsModel.js";
 
 // Transform gizmo editing policy (Phase 3 Task 4), moved out of the
 // viewport component: anchor sync, commit lock + error state and the
@@ -63,6 +64,7 @@ const initialGizmoSettings: GizmoSettings = loadPinnedGizmoSettings();
 export const gizmoPolicy = $state({
   kit: null as TransformGizmo | null,
   error: null as string | null,
+  dismissedGateMessage: null as string | null,
   space: initialGizmoSettings.space,
   snapEnabled: initialGizmoSettings.snapEnabled,
   translateSnap: initialGizmoSettings.translateSnap,
@@ -149,6 +151,19 @@ export function setGizmoCustomPivot(x: number, y: number, z: number): void {
 
 export function getGizmoError() {
   return gizmoPolicy.error;
+}
+
+export function isGizmoDragging(): boolean {
+  return gizmoPolicy.kit?.controls.dragging ?? false;
+}
+
+export function dismissGizmoChip(): void {
+  gizmoPolicy.error = null;
+  gizmoPolicy.dismissedGateMessage = getGizmoGate().message;
+}
+
+export function getGizmoMessage(): string | null {
+  return resolveGizmoChipMessage(getGizmoError(), getGizmoGate().message, gizmoPolicy.dismissedGateMessage);
 }
 
 // The prim's world matrix in VIEWPORT space: the USD world transform
@@ -475,6 +490,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   // On a component remount this restores the old component-local state
   // semantics: a fresh commit lock and no stale error message.
   gizmoPolicy.error = null;
+  gizmoPolicy.dismissedGateMessage = null;
   gizmoCommitInFlight = false;
   deferredStagePaths.clear();
   // A remount mid-drag leaves a stale latch behind; a fresh mount starts
@@ -590,7 +606,10 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   viewer.onFrameGizmoSync = () => frameSyncGizmo(viewer);
   // Effects created here run inside the component's initialization
   // (initGizmo is called from onMount), so they live and die with it.
-  $effect(() => clearGizmoError());
+  $effect(() => {
+    clearGizmoError();
+    gizmoPolicy.dismissedGateMessage = null;
+  });
   $effect(() => syncGizmoAnchor(viewer, mode()));
 }
 
@@ -755,6 +774,7 @@ async function handleGizmoCommit(commit: GizmoCommit) {
   const gizmoMode = mode();
   if (gizmoCommitInFlight) return;
   gizmoCommitInFlight = true;
+  gizmoPolicy.error = null;
   // Only a commit that authored everything may keep the previewed pose.
   let keepPreviewPose = false;
   if (gizmo) gizmo.controls.enabled = false;
@@ -834,7 +854,7 @@ async function handleGizmoCommit(commit: GizmoCommit) {
     // and stage.
     const primPath = details.path;
     const stageId = commitStageId;
-    // Hybrid authoring time: on a static stage the op values author at
+    // Authoring time (transformWriteTime with gizmoPolicy.timing): on a static stage the op values author at
     // the DEFAULT time — no phantom samples, and the rust caches stay
     // warm across writes (the c5156f2 keep only covers default-time
     // writes). Animated stages keep playhead authoring so an edit lands
@@ -897,6 +917,7 @@ async function handleMultiGizmoCommit(commit: GizmoCommit) {
   const gizmo = gizmoPolicy.kit;
   if (gizmoCommitInFlight) return;
   gizmoCommitInFlight = true;
+  gizmoPolicy.error = null;
   let keepPreviewPose = false;
   if (gizmo) gizmo.controls.enabled = false;
   try {

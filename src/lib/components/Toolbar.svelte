@@ -6,7 +6,7 @@
   import type { GizmoMode } from "#lib/render/xformOps.js";
   import { formatCompactCount } from "#lib/compactCount.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
-  import { clearGizmoError, gizmoPolicy } from "#lib/render/gizmoCommit.svelte.js";
+  import { dismissGizmoChip, gizmoPolicy } from "#lib/render/gizmoCommit.svelte.js";
   import { formatGizmoErrorChip } from "#lib/render/gizmoControlsModel.js";
   import {
     applyFov,
@@ -249,7 +249,7 @@
       data-testid="gizmo-error-chip"
       title={errorChip.title}
       aria-label={errorChip.title}
-      onclick={() => clearGizmoError()}
+      onclick={() => dismissGizmoChip()}
     >
       ⚠ {errorChip.text}
     </button>

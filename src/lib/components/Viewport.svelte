@@ -26,8 +26,8 @@
     disposeGizmo,
     focusCameraOnGizmo,
     gateCommitStageRefresh,
-    getGizmoError,
     getGizmoGate,
+    getGizmoMessage,
     gizmoPolicy,
     initGizmo,
     setGizmoPrototypeContext,
@@ -110,7 +110,7 @@
   }
 
   const gizmoGate = $derived(getGizmoGate());
-  const gizmoMessage = $derived(getGizmoError() ?? gizmoGate.message);
+  const gizmoMessage = $derived(getGizmoMessage());
 
   $effect(() => {
     const kit = gizmoPolicy.kit;

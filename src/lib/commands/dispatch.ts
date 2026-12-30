@@ -41,6 +41,8 @@ export interface BridgeViewer {
   controls: { target: THREE.Vector3; update: () => void };
   // Cancels any in-flight focus tween before another camera command writes pose.
   cancelCameraFocus?(): void;
+  // Keeps the orbit pivot at the new view target after a camera command moves the view.
+  resetOrbitPivotToTarget?(): void;
   fov: number;
   pinnedCamera: { position: THREE.Vector3; target: THREE.Vector3 } | null;
   // F6: the camera prim the view is framed from (free camera = null) and the
@@ -235,6 +237,7 @@ function saveView(viewer: BridgeViewer) {
 // Reapplied after every scene rebuild, so a pinned view outlives a reload.
 function pinView(viewer: BridgeViewer) {
   viewer.controls.update();
+  viewer.resetOrbitPivotToTarget?.();
   viewer.pinnedCamera = {
     position: viewer.camera.position.clone(),
     target: viewer.controls.target.clone(),
@@ -371,6 +374,7 @@ function releaseCamera(viewer: BridgeViewer) {
   camera.far = saved.far;
   camera.updateProjectionMatrix();
   viewer.controls.update();
+  viewer.resetOrbitPivotToTarget?.();
   requestShadowUpdate();
   return { ok: true, released: true, fov: saved.fov };
 }
