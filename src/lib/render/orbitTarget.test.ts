@@ -243,3 +243,75 @@ describe("focus look-at helpers", () => {
     expect(qHalf.angleTo(toQ)).toBeLessThan(linearHalf.angleTo(toQ));
   });
 });
+
+describe("isOrbitPivotAtGizmo and lock colors", () => {
+  const fn = (p: THREE.Vector3, a: THREE.Vector3 | null, d: number) =>
+    (orbitTargetNs as any).isOrbitPivotAtGizmo(p, a, d) as boolean;
+
+  it("returns true for identical positions and tiny sub-tolerance jitter", () => {
+    const p = new THREE.Vector3(1, 2, 3);
+    const jitter = p.clone().add(new THREE.Vector3(5e-5, 0, 0));
+    expect(fn(p, jitter, 0.34)).toBe(true);
+    expect(fn(p, p.clone(), 0.34)).toBe(true);
+  });
+
+  it("returns false when pivot moves away by more than tolerance", () => {
+    const p = new THREE.Vector3(1, 2, 3);
+    const near = p.clone().add(new THREE.Vector3(1.5e-4, 0, 0));
+    const far = p.clone().add(new THREE.Vector3(0.05, 0, 0));
+    const diagonal = p.clone().add(new THREE.Vector3(-0.01, 0.02, 0));
+    expect(fn(p, near, 0.34)).toBe(false);
+    expect(fn(p, far, 0.34)).toBe(false);
+    expect(fn(p, diagonal, 0.34)).toBe(false);
+  });
+
+  it("scales tolerance with camera distance and clamps floor and invalid distance", () => {
+    const p = new THREE.Vector3(0, 0, 0);
+    const at = (d: number) => p.clone().add(new THREE.Vector3(d, 0, 0));
+    expect(fn(p, at(0.005), 100)).toBe(true);
+    expect(fn(p, at(0.02), 100)).toBe(false);
+    expect(fn(p, at(5e-5), 0)).toBe(true);
+    expect(fn(p, at(2e-4), 0)).toBe(false);
+    expect(fn(p, at(5e-5), NaN)).toBe(true);
+    expect(fn(p, at(2e-4), NaN)).toBe(false);
+    expect(fn(p, at(5e-5), -5)).toBe(true);
+  });
+
+  it("returns false for null gizmo anchor or non-finite coordinates", () => {
+    const p = new THREE.Vector3(1, 2, 3);
+    expect(fn(p, null, 0.34)).toBe(false);
+    expect(fn(new THREE.Vector3(NaN, 2, 3), p, 0.34)).toBe(false);
+    expect(fn(p, new THREE.Vector3(1, 2, Infinity), 0.34)).toBe(false);
+    expect(fn(p, new THREE.Vector3(1, NaN, 3), 0.34)).toBe(false);
+  });
+
+  it("matches user scenarios: scroll/orbit keep lock, WASD, a/e turn and object move break it", () => {
+    const anchor = new THREE.Vector3(0.2, 0, 0.1);
+    const pivot = anchor.clone();
+    expect(fn(pivot, anchor, 0.34)).toBe(true);
+    expect(fn(pivot, anchor, 0.6)).toBe(true);
+    pivot.add(new THREE.Vector3(0.05, 0.03, 0));
+    expect(fn(pivot, anchor, 0.34)).toBe(false);
+    pivot.copy(anchor);
+    expect(fn(pivot, anchor, 0.34)).toBe(true);
+    pivot.x += 0.04;
+    expect(fn(pivot, anchor, 0.34)).toBe(false);
+    pivot.copy(anchor);
+    expect(fn(pivot, anchor, 0.34)).toBe(true);
+    const movedAnchor = anchor.clone().add(new THREE.Vector3(0.08, 0, 0));
+    expect(fn(pivot, movedAnchor, 0.34)).toBe(false);
+    const camera = new THREE.Vector3(0, 0, 10);
+    const orbitPivot = pivot.clone();
+    const radiusBefore = camera.distanceTo(orbitPivot);
+    const offset = camera.clone().sub(orbitPivot);
+    offset.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.7));
+    camera.copy(orbitPivot).add(offset);
+    expect(camera.distanceTo(orbitPivot)).toBeCloseTo(radiusBefore, 6);
+    expect(fn(pivot, anchor, camera.distanceTo(anchor))).toBe(true);
+  });
+
+  it("exports default orange and soft teal hex constants", () => {
+    expect((orbitTargetNs as any).SELECTION_BOX_DEFAULT_HEX).toBe(0xffaa00);
+    expect((orbitTargetNs as any).ORBIT_PIVOT_ON_GIZMO_HEX).toBe(0x2dd4bf);
+  });
+});

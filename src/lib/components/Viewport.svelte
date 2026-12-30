@@ -40,7 +40,7 @@
     stepFocusEyeActivity,
   } from "#lib/render/gizmoFocusEye.js";
   import { findPrototypeContext, representativeRenderPath } from "#lib/render/prototypeGizmo.js";
-  import { computeOrbitPivotCenter } from "#lib/render/orbitTarget.js";
+  import { computeOrbitPivotCenter, isOrbitPivotAtGizmo } from "#lib/render/orbitTarget.js";
   import { snapFieldValues } from "#lib/render/gizmoSettings.js";
   import { getSceneManifest } from "#lib/platform/commands.js";
   import { createSurfaceTintApplier } from "#lib/render/hoverHighlight.js";
@@ -92,6 +92,7 @@
   let canvas: HTMLCanvasElement;
 
   let focusEyeRevealed = $state(false);
+  let pivotOnGizmoUi = $state(false);
   let focusEyeX = $state(0);
   let focusEyeY = $state(0);
   let focusEyeHoveringIcon = false;
@@ -627,6 +628,12 @@
       const now = performance.now();
       const g = gizmoPolicy.kit;
       const world = g && g.isVisible ? g.anchorWorldPosition : null;
+      const lockedToGizmo =
+        !!world && !!viewer.camera
+          ? isOrbitPivotAtGizmo(viewer.orbitPivotCenter, world, viewer.camera.position.distanceTo(world))
+          : false;
+      viewer.setOrbitPivotOnGizmo(lockedToGizmo);
+      if (lockedToGizmo !== pivotOnGizmoUi) pivotOnGizmoUi = lockedToGizmo;
       const hoveringGizmo =
         !!g && !!world && focusEyePointerInViewport && (g.isHoveringAxis || g.controls.dragging);
       focusEyeActivity = stepFocusEyeActivity(
@@ -699,6 +706,7 @@
     type="button"
     class="gizmo-focus-eye"
     class:revealed={focusEyeRevealed}
+    class:pivot-locked={pivotOnGizmoUi}
     style={`transform: translate(${focusEyeX}px, ${focusEyeY}px) translate(-50%, -50%)`}
     data-testid="gizmo-focus-eye"
     aria-label="Focus camera on gizmo (Ctrl+F)"
@@ -849,6 +857,11 @@
   .gizmo-focus-eye.revealed {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  /* Hex matches ORBIT_PIVOT_ON_GIZMO_HEX in orbitTarget.ts. */
+  .gizmo-focus-eye.pivot-locked {
+    border-color: #2dd4bf;
   }
 
   .timeline-row {

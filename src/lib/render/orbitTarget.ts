@@ -107,3 +107,28 @@ export function computeLookAtQuaternion(
   const m = new THREE.Matrix4().lookAt(position, target, up);
   return new THREE.Quaternion().setFromRotationMatrix(m);
 }
+
+export const SELECTION_BOX_DEFAULT_HEX = 0xffaa00;
+export const ORBIT_PIVOT_ON_GIZMO_HEX = 0x2dd4bf;
+
+// Sub-pixel tolerance (~0.01% of view distance, min 1e-4) so float jitter never flickers
+// while real pivot moves (WASD, a/e, focus, object drag) flip the comparison.
+export function isOrbitPivotAtGizmo(
+  pivot: THREE.Vector3,
+  gizmoAnchor: THREE.Vector3 | null,
+  cameraDistance: number,
+): boolean {
+  if (!gizmoAnchor) return false;
+  if (
+    !Number.isFinite(pivot.x) ||
+    !Number.isFinite(pivot.y) ||
+    !Number.isFinite(pivot.z) ||
+    !Number.isFinite(gizmoAnchor.x) ||
+    !Number.isFinite(gizmoAnchor.y) ||
+    !Number.isFinite(gizmoAnchor.z)
+  )
+    return false;
+  const d = Number.isFinite(cameraDistance) ? Math.max(0, cameraDistance) : 0;
+  const tolerance = Math.max(1e-4, d * 1e-4);
+  return pivot.distanceTo(gizmoAnchor) <= tolerance;
+}

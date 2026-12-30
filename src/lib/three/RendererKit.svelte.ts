@@ -25,6 +25,8 @@ import {
   computeLookAtQuaternion,
   easeOutCubic,
   isOrbitPress,
+  ORBIT_PIVOT_ON_GIZMO_HEX,
+  SELECTION_BOX_DEFAULT_HEX,
 } from "#lib/render/orbitTarget.js";
 
 // Same threshold as OrbitControls' motion check, so its per-frame lookAt / spherical round-trip noise does not count as movement.
@@ -55,6 +57,7 @@ export class RendererKit {
   selectionNodes = $state.raw<THREE.Object3D[]>([]);
   orbitDragging = false;
   orbitPivotCenter = new THREE.Vector3();
+  public orbitPivotOnGizmo = false;
   orbitBlockedProvider: (() => boolean) | null = null;
 
   dirLight = $state.raw<THREE.DirectionalLight | null>(null);
@@ -564,11 +567,18 @@ export class RendererKit {
   public refreshSelectionBox() {
     const pairs = this.selectionPairs();
     if (pairs.length === 0) return;
+    const targetHex = this.orbitPivotOnGizmo ? ORBIT_PIVOT_ON_GIZMO_HEX : SELECTION_BOX_DEFAULT_HEX;
     for (const { node, helper } of pairs) {
       helper.box.setFromObject(node, false);
       const visible = !helper.box.isEmpty();
       if (helper.visible !== visible) {
         helper.visible = visible;
+        requestShadowUpdate();
+      }
+      const mat = helper.material as THREE.LineBasicMaterial;
+      if (mat.color.getHex() !== targetHex) {
+        mat.color.setHex(targetHex);
+        // Line color change alone does not satisfy animate's render gate when camera is idle.
         requestShadowUpdate();
       }
     }
@@ -686,6 +696,10 @@ export class RendererKit {
 
   public setOrbitPivotCenter(center: THREE.Vector3): void {
     this.orbitPivotCenter.copy(center);
+  }
+
+  public setOrbitPivotOnGizmo(onGizmo: boolean): void {
+    this.orbitPivotOnGizmo = onGizmo;
   }
 
   public resetOrbitPivotToTarget(): void {

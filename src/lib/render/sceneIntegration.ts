@@ -17,6 +17,7 @@ import * as frameDiag from "#lib/perf/frameDiag.js";
 import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 import { syncAudio } from "./sceneAudio.js";
+import { SELECTION_BOX_DEFAULT_HEX } from "./orbitTarget.js";
 
 export { usdLightIntensity } from "#lib/render/lightUnits.js";
 export { syncLightRig, sceneLightsActive, syncSceneLights, clearSceneLights } from "./sceneLights.js";
@@ -63,7 +64,7 @@ export function bindSelectionBoxes(
     // Precise: once per selection, not per frame, and the cached per-geometry
     // box would under-cover a deformed or instanced subtree.
     const box = new THREE.Box3().setFromObject(node, true);
-    const helper = new THREE.Box3Helper(box, new THREE.Color(0xffaa00)); // Orange highlight
+    const helper = new THREE.Box3Helper(box, new THREE.Color(SELECTION_BOX_DEFAULT_HEX)); // Orange highlight
     helper.visible = !box.isEmpty();
     viewer.scene.add(helper);
     return helper;

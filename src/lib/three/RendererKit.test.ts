@@ -992,3 +992,105 @@ describe("focusCameraOnPoint turn-in-place", () => {
     }
   });
 });
+
+describe("selection box pivot-lock color", () => {
+  const setLock = (kit: RendererKit, v: boolean) => {
+    (kit as any).setOrbitPivotOnGizmo(v);
+  };
+  const hexOf = (h: THREE.Box3Helper) => (h.material as THREE.LineBasicMaterial).color.getHex();
+
+  function makePairHelpers(kit: RendererKit) {
+    const n1 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    const n2 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    n2.position.set(3, 0, 0);
+    n1.updateMatrixWorld(true);
+    n2.updateMatrixWorld(true);
+    const h1 = new THREE.Box3Helper(new THREE.Box3().setFromObject(n1), new THREE.Color(0xffaa00));
+    const h2 = new THREE.Box3Helper(new THREE.Box3().setFromObject(n2), new THREE.Color(0xffaa00));
+    kit.selectionNodes = [n1, n2];
+    kit.selectionHelpers = [h1, h2];
+    return { n1, n2, h1, h2 };
+  }
+
+  it("tints all selection helpers teal when locked and orange when unlocked", () => {
+    const { kit } = makeKit(false);
+    const { h1, h2 } = makePairHelpers(kit);
+    try {
+      frame(kit);
+      expect(hexOf(h1)).toBe(0xffaa00);
+      expect(hexOf(h2)).toBe(0xffaa00);
+      setLock(kit, true);
+      frame(kit);
+      expect(hexOf(h1)).toBe(0x2dd4bf);
+      expect(hexOf(h2)).toBe(0x2dd4bf);
+      setLock(kit, false);
+      frame(kit);
+      expect(hexOf(h1)).toBe(0xffaa00);
+      expect(hexOf(h2)).toBe(0xffaa00);
+    } finally {
+      h1.dispose();
+      h2.dispose();
+    }
+  });
+
+  it("writes color only on change and leaves stage boxHelper untouched", () => {
+    const { kit } = makeKit(false);
+    const { h1, h2 } = makePairHelpers(kit);
+    const stageBox = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(0xcccc00));
+    kit.boxHelper = stageBox;
+    frame(kit);
+    const spy1 = vi.spyOn((h1.material as THREE.LineBasicMaterial).color, "setHex");
+    try {
+      expect(spy1).not.toHaveBeenCalled();
+      setLock(kit, true);
+      frame(kit);
+      frame(kit);
+      frame(kit);
+      expect(spy1).toHaveBeenCalledTimes(1);
+      setLock(kit, false);
+      frame(kit);
+      expect(spy1).toHaveBeenCalledTimes(2);
+      expect((stageBox.material as THREE.LineBasicMaterial).color.getHex()).toBe(0xcccc00);
+    } finally {
+      spy1.mockRestore();
+      h1.dispose();
+      h2.dispose();
+      stageBox.dispose();
+    }
+  });
+
+  it("recolors newly replaced selection helpers on next frame even when lock flag did not change", () => {
+    const { kit } = makeKit(false);
+    const { n1, h1, h2 } = makePairHelpers(kit);
+    let hNew: THREE.Box3Helper | null = null;
+    try {
+      (kit as any).orbitPivotOnGizmo = true;
+      frame(kit);
+      expect(hexOf(h1)).toBe(0x2dd4bf);
+      hNew = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(0xffaa00));
+      kit.selectionNodes = [n1];
+      kit.selectionHelpers = [hNew];
+      frame(kit);
+      expect(hexOf(hNew)).toBe(0x2dd4bf);
+    } finally {
+      h1.dispose();
+      h2.dispose();
+      hNew?.dispose();
+    }
+  });
+
+  it("recolors legacy single selectionHelper fallback and never touches helper visibility logic", () => {
+    const { kit } = makeKit(false);
+    try {
+      setLock(kit, true);
+      frame(kit);
+      expect(hexOf(kit.selectionHelper!)).toBe(0x2dd4bf);
+      expect(kit.selectionHelper!.visible).toBe(true);
+      setLock(kit, false);
+      frame(kit);
+      expect(hexOf(kit.selectionHelper!)).toBe(0xffaa00);
+    } finally {
+      kit.selectionHelper!.dispose();
+    }
+  });
+});
