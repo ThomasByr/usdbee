@@ -3145,3 +3145,36 @@ describe("multi selection boxes", () => {
     expect(kit.selectionHelper).toBe(h1);
   });
 });
+
+describe("refreshSceneAfterEdit selection orbit pivot preservation", () => {
+  it("does not overwrite the latched selection pivot after a full rebuild with an active selection", async () => {
+    const prevSelectedPath = stageState.selectedPath;
+    const prevSelectedPaths = stageState.selectedPaths;
+    stageState.selectedPath = "/Scene/Shape";
+    const resetPivot = vi.fn();
+    const kit = Object.assign(integrateKit(), { resetOrbitPivotToTarget: resetPivot });
+    const oldGroup = new THREE.Group();
+    kit.loadedGroup = oldGroup;
+    kit.scene!.add(oldGroup);
+    kit.camera.position.set(3, 4, 5);
+    kit.controls.target.set(1, 2, 3);
+    kit.camera.fov = 50;
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(true);
+    const loadSpy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockResolvedValue(namedGroup("/Scene/Shape").group);
+
+    try {
+      const rebuilt = await refreshSceneAfterEdit(kit, ["/"]);
+
+      expect(rebuilt).toBe(true);
+      // Only integrateScene framing syncs the pivot; active selection keeps the latch effect's pivot.
+      expect(resetPivot).toHaveBeenCalledTimes(1);
+    } finally {
+      stageState.selectedPath = prevSelectedPath;
+      stageState.selectedPaths = prevSelectedPaths;
+      refreshSpy.mockRestore();
+      loadSpy.mockRestore();
+    }
+  });
+});
