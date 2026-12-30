@@ -32,6 +32,7 @@
     setGizmoPrototypeContext,
   } from "#lib/render/gizmoCommit.svelte.js";
   import { findPrototypeContext, representativeRenderPath } from "#lib/render/prototypeGizmo.js";
+  import { collectMultiTargetNodes } from "#lib/render/multiGizmo.js";
   import { snapFieldValues } from "#lib/render/gizmoSettings.js";
   import { getSceneManifest } from "#lib/platform/commands.js";
   import { createSurfaceTintApplier } from "#lib/render/hoverHighlight.js";
@@ -266,6 +267,23 @@
   });
 
   $effect(() => {
+    viewer.orbitNodesProvider = () =>
+      stageState.selectedPaths.length > 1
+        ? collectMultiTargetNodes(
+            stageState.selectedPaths,
+            viewer.loadedGroup,
+            stageState.selectedPath,
+            viewer.selectedNode,
+          ).filter((n): n is THREE.Object3D => n !== null)
+        : viewer.selectedNode
+          ? [viewer.selectedNode]
+          : [];
+    return () => {
+      viewer.orbitNodesProvider = null;
+    };
+  });
+
+  $effect(() => {
     const kitRenderer = viewer.renderer;
     if (!kitRenderer) return;
     const canvasEl = kitRenderer.domElement;
@@ -278,6 +296,7 @@
     let downButton = -1;
     let downOverGizmo = false;
     let downModifierHeld = false;
+    let downShift = false;
     let pickSeq = 0;
     let hoverRaf = 0;
     let hoverX = 0;
@@ -362,6 +381,7 @@
       downButton = -1;
       downOverGizmo = false;
       downModifierHeld = false;
+      downShift = false;
       clearHoverNow();
     };
 
@@ -371,9 +391,10 @@
       downButton = e.button;
       downOverGizmo = overGizmoOrDragging();
       downModifierHeld = isSelectionModifierHeld(e, controlsState.selectionModifier);
+      downShift = e.shiftKey;
     };
 
-    async function runPick(clientX: number, clientY: number, seq: number) {
+    async function runPick(clientX: number, clientY: number, seq: number, additive = false) {
       const stageId = stageState.activeStageId;
       const loadedGroup = viewer.loadedGroup;
       const camera = viewer.camera;
@@ -392,6 +413,10 @@
       const target = first ? targetForRenderPath(first.renderPath, manifest, true, first.instanceId) : null;
       if (!target) {
         stageState.deselectPrim();
+        return;
+      }
+      if (additive) {
+        await stageState.toggleSelectPrim(target.path);
       } else {
         await stageState.selectPrim(target.path);
       }
@@ -409,11 +434,13 @@
         modifierHeldAtDown: downModifierHeld,
         modifierHeldAtUp: isSelectionModifierHeld(e, controlsState.selectionModifier),
       });
+      const additive = downShift && e.shiftKey;
       downButton = -1;
       downOverGizmo = false;
+      downShift = false;
       if (!validClick) return;
       const seq = ++pickSeq;
-      void runPick(e.clientX, e.clientY, seq);
+      void runPick(e.clientX, e.clientY, seq, additive);
     };
 
     canvasEl.addEventListener("pointermove", onPointerMove);

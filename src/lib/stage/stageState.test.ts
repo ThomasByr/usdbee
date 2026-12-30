@@ -1115,3 +1115,165 @@ describe("stageState setAttributeValues", () => {
     expect(await stageState.setAttributeValues(writes, "/p", 4, ["xformOp:scale"])).toBe("clear failed");
   });
 });
+
+describe("multi-selection state", () => {
+  beforeEach(() => {
+    stageState.deselectPrim();
+  });
+
+  it("selectPrim sets the single-path selection and deselectPrim clears it", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+
+    await stageState.selectPrim("/A");
+    expect(stageState.selectedPath).toBe("/A");
+    expect(stageState.selectedPaths).toEqual(["/A"]);
+
+    stageState.deselectPrim();
+    expect(stageState.selectedPath).toBeNull();
+    expect(stageState.selectedPaths).toEqual([]);
+  });
+
+  it("selectMultiplePaths keeps the full set after the primary details land", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+
+    await stageState.selectMultiplePaths(["/A", "/B"], "/B");
+
+    expect(stageState.selectedPath).toBe("/B");
+    expect(stageState.selectedPaths).toEqual(["/A", "/B"]);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("get_prim_details", {
+      stageId: 7,
+      path: "/B",
+      time: renderState.time,
+    });
+  });
+
+  it("selectMultiplePaths clears when the primary is missing from the set", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectMultiplePaths(["/A", "/B"], "/B");
+
+    await stageState.selectMultiplePaths(["/A"], "/B");
+
+    expect(stageState.selectedPath).toBeNull();
+    expect(stageState.selectedPaths).toEqual([]);
+  });
+
+  it("toggleSelectPrim removes a path and clears the selection when it was the last", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectPrim("/A");
+
+    await stageState.toggleSelectPrim("/A");
+
+    expect(stageState.selectedPaths).toEqual([]);
+    expect(stageState.selectedPath).toBeNull();
+  });
+
+  it("toggleSelectPrim adds a path and makes it the primary", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectPrim("/A");
+    mockedInvoke.mockResolvedValueOnce(details);
+
+    await stageState.toggleSelectPrim("/B");
+
+    expect(stageState.selectedPath).toBe("/B");
+    expect(stageState.selectedPaths).toEqual(["/A", "/B"]);
+  });
+
+  it("setAttributeValuesBatch forwards the batch and returns the backend error string", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValue(undefined);
+    const batch = [
+      {
+        path: "/A",
+        writes: [{ name: "xformOp:translate", value: { type: "double3", data: [1, 2, 3] }, time: null }],
+        clear_names: [],
+      },
+      {
+        path: "/B",
+        writes: [{ name: "xformOp:translate", value: { type: "double3", data: [4, 5, 6] }, time: null }],
+        clear_names: [],
+      },
+    ];
+
+    expect(await stageState.setAttributeValuesBatch(batch)).toBeNull();
+    expect(mockedInvoke).toHaveBeenLastCalledWith("set_attribute_values_batch", {
+      stageId: 7,
+      items: batch,
+    });
+
+    mockedInvoke.mockRejectedValueOnce("batch refused");
+    expect(await stageState.setAttributeValuesBatch(batch, 9)).toBe("batch refused");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("set_attribute_values_batch", {
+      stageId: 9,
+      items: batch,
+    });
+  });
+
+  it("refreshAfterEdit keeps a multi selection intact around the primary refresh", async () => {
+    mockedInvoke
+      .mockResolvedValueOnce(info)
+      .mockResolvedValueOnce([]) // load-time inventory refresh
+      .mockResolvedValueOnce([]) // ensureTree
+      .mockResolvedValueOnce(details); // selectPrim("/B")
+    await stageState.loadStage("/a.usda");
+    await stageState.ensureTree();
+    await stageState.selectMultiplePaths(["/A", "/B"], "/B");
+    expect(stageState.selectedPaths).toEqual(["/A", "/B"]);
+
+    mockedInvoke
+      .mockResolvedValueOnce([]) // get_stage_tree
+      .mockResolvedValueOnce(details) // get_prim_details
+      .mockResolvedValueOnce([]); // list_variant_sets
+    await stageState.refreshAfterEdit();
+
+    expect(stageState.selectedPath).toBe("/B");
+    expect(stageState.selectedPaths).toEqual(["/A", "/B"]);
+  });
+
+  it("refreshSelectedDetails keeps a multi selection intact around the primary refresh", async () => {
+    mockedInvoke
+      .mockResolvedValueOnce(info)
+      .mockResolvedValueOnce([]) // load-time inventory refresh
+      .mockResolvedValueOnce(details); // selectMultiplePaths -> selectPrim("/B")
+    await stageState.loadStage("/a.usda");
+    await stageState.selectMultiplePaths(["/A", "/B"], "/B");
+
+    const fresh = { path: "/B", marker: "fresh" } as never;
+    mockedInvoke.mockResolvedValueOnce(fresh);
+    await stageState.refreshSelectedDetails();
+
+    expect(stageState.selectedPath).toBe("/B");
+    expect(stageState.selectedPaths).toEqual(["/A", "/B"]);
+    expect(stageState.details).toEqual(fresh);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("get_prim_details", {
+      stageId: 7,
+      path: "/B",
+      time: renderState.time,
+    });
+  });
+
+  it("explicit selectPrim still collapses a multi selection to the clicked prim", async () => {
+    mockedInvoke
+      .mockResolvedValueOnce(info)
+      .mockResolvedValueOnce([]) // load-time inventory refresh
+      .mockResolvedValueOnce(details); // selectMultiplePaths -> selectPrim("/B")
+    await stageState.loadStage("/a.usda");
+    await stageState.selectMultiplePaths(["/A", "/B"], "/B");
+    mockedInvoke.mockResolvedValueOnce(details);
+
+    await stageState.selectPrim("/A");
+
+    expect(stageState.selectedPath).toBe("/A");
+    expect(stageState.selectedPaths).toEqual(["/A"]);
+  });
+});

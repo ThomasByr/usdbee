@@ -6,6 +6,7 @@ import {
   openUsdPath,
   setAttributeValue as setAttributeValueCommand,
   setAttributeValues as setAttributeValuesCommand,
+  setAttributeValuesBatch as setAttributeValuesBatchCommand,
   setPrimMetadata as setPrimMetadataCommand,
   setPrimTexture as setPrimTextureCommand,
   setVariantSelection as setVariantSelectionCommand,
@@ -13,6 +14,7 @@ import {
 import type {
   AttributeWritePayload,
   MaterialInfo,
+  PrimAttributeWritesPayload,
   PrimDetails,
   PrimNode,
   PrimVariantSets,
@@ -20,6 +22,7 @@ import type {
   ValuePayload,
 } from "./types";
 import { readStageTime } from "../render/timeReader.js";
+import { toggleSelectionPath } from "./selectionModel.js";
 import { notificationStore } from "../notifications/notificationStore.svelte";
 import { resolveOne } from "../materialx/resolve";
 import { mtlxDeps } from "../materialx/deps";
@@ -101,6 +104,7 @@ export const stageState = $state({
   variantInventory: [] as PrimVariantSets[],
   variantBaseline: {} as Record<string, Record<string, string | null>>,
   selectedPath: null as string | null,
+  selectedPaths: [] as string[],
   details: null as PrimDetails | null,
   status: "idle" as "idle" | "loading" | "ready" | "error",
   error: null as string | null,
@@ -113,6 +117,7 @@ export const stageState = $state({
     // The previous stage's notices belong to its scene, not this one.
     notificationStore.clearAll();
     this.selectedPath = null;
+    this.selectedPaths = [];
     this.details = null;
     this.tree = [];
     this.treeError = null;
@@ -150,6 +155,7 @@ export const stageState = $state({
     this.variantInventory = [];
     this.variantBaseline = {};
     this.selectedPath = null;
+    this.selectedPaths = [];
     this.details = null;
     this.status = "idle";
     this.error = null;
@@ -170,6 +176,7 @@ export const stageState = $state({
     this.variantInventory = [];
     this.variantBaseline = {};
     this.selectedPath = null;
+    this.selectedPaths = [];
     this.details = null;
     this.status = "ready";
     this.error = null;
@@ -286,9 +293,12 @@ export const stageState = $state({
   // assignment applied (still the current generation when the payload
   // lands), false when a younger selection superseded it — the awaited
   // refresh paths re-run on false so they never read a stale payload.
-  async selectPrim(path: string): Promise<boolean> {
+  async selectPrim(path: string, preserveSelectionPaths = false): Promise<boolean> {
     const generation = ++selectionGeneration;
     this.selectedPath = path;
+    if (!preserveSelectionPaths || this.selectedPaths.length === 0) {
+      this.selectedPaths = [path];
+    }
     if (this.status !== "ready") return true;
     try {
       const details = await getPrimDetails(this.activeStageId, path, readStageTime());
@@ -308,7 +318,30 @@ export const stageState = $state({
   deselectPrim(): void {
     ++selectionGeneration;
     this.selectedPath = null;
+    this.selectedPaths = [];
     this.details = null;
+  },
+
+  // Select several prims with `primary` as the single current prim; an
+  // empty or non-member primary clears the selection.
+  async selectMultiplePaths(paths: string[], primary: string | null): Promise<void> {
+    const unique = [...new Set(paths)];
+    if (!primary || !unique.includes(primary)) {
+      this.deselectPrim();
+      return;
+    }
+    const stageId = this.activeStageId;
+    await this.selectPrim(primary);
+    if (this.selectedPath === primary && this.activeStageId === stageId) {
+      this.selectedPaths = unique;
+    }
+  },
+
+  // Modifier-click: add a prim to the selection, or remove it with the
+  // primary fallback the selection model defines.
+  async toggleSelectPrim(path: string): Promise<void> {
+    const next = toggleSelectionPath(this.selectedPaths, this.selectedPath, path);
+    await this.selectMultiplePaths(next.paths, next.primary);
   },
 
   // Awaitable: every overlapping caller resolves only once a fetch whose
@@ -330,7 +363,7 @@ export const stageState = $state({
           while (!applied) {
             const path = this.selectedPath;
             if (!path) return;
-            applied = await this.selectPrim(path);
+            applied = await this.selectPrim(path, true);
           }
         } while (detailsRefreshPending);
       } finally {
@@ -383,7 +416,9 @@ export const stageState = $state({
       await this.ensureTree();
     }
     if (stageId !== this.activeStageId) return;
-    if (selectedPath && this.selectedPath === selectedPath) await this.selectPrim(selectedPath);
+    if (selectedPath && this.selectedPath === selectedPath) {
+      await this.selectPrim(selectedPath, true);
+    }
     if (generation !== loadGeneration || stageId !== this.activeStageId) return;
     void this.refreshVariantInventory();
   },
@@ -449,6 +484,20 @@ export const stageState = $state({
     if (!target) return "no prim selected";
     try {
       await setAttributeValuesCommand(stageId ?? this.activeStageId, target, writes, clearNames);
+      return null;
+    } catch (e) {
+      return typeof e === "string" ? e : String(e);
+    }
+  },
+
+  // Author several prims' batches in ONE layer transaction (one undo entry;
+  // all-or-nothing). Returns the backend error, or null on success.
+  async setAttributeValuesBatch(
+    writesBatch: PrimAttributeWritesPayload[],
+    stageId: number | null = null,
+  ): Promise<string | null> {
+    try {
+      await setAttributeValuesBatchCommand(stageId ?? this.activeStageId, writesBatch);
       return null;
     } catch (e) {
       return typeof e === "string" ? e : String(e);

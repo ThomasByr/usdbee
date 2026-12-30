@@ -211,17 +211,21 @@ struct GroupedWrite {
     values: Vec<(vt::Value, Option<TimeCode>)>,
 }
 
-/// Author a batch of attribute writes and clears on one prim as ONE layer
-/// transaction, so the crate seals one undo entry for the whole commit. The
-/// authoring rules are `author_attribute_value`'s (set a composed value,
-/// create what nothing declares), queued into one `Stage::edit`; repeated
-/// writes to one attribute collapse onto one builder so several times coexist.
-pub(crate) fn author_attribute_values(
+struct PreparedPrimWritePlan {
+    path: String,
+    prim: openusd::usd::Prim,
+    clears: Vec<(String, sdf::Path, ValueTypeName)>,
+    groups: Vec<GroupedWrite>,
+}
+
+/// Validate and pre-convert one prim's write batch before any `stage.edit`:
+/// every refusal here authors nothing on the stage.
+fn prepare_prim_write_plan(
     stage: &Stage,
     path: &str,
     writes: &[AttributeWrite],
     clear_names: &[String],
-) -> Result<(), String> {
+) -> Result<PreparedPrimWritePlan, String> {
     // An empty batch would still record a journal entry and emit a change,
     // leaving an undo step that can revert nothing: refuse it instead.
     if writes.is_empty() && clear_names.is_empty() {
@@ -293,17 +297,32 @@ pub(crate) fn author_attribute_values(
             }
         }
     }
-    // The attribute whose `build` failed, so the refusal names it. Cleared
-    // once every builder planned: a failure after the loop is the commit's
-    // own and names no single attribute.
-    let mut failed: Option<String> = None;
-    with_mapped_edit_target(stage, &prim, path, || {
-        // All or nothing: the crate drops the queued edits when the closure
-        // fails, so a refused batch authors nothing.
-        stage
-            .edit(|edit| -> Result<(), StageAuthoringError> {
-                for (name, property_path, type_name) in clears {
-                    failed = Some(name);
+    Ok(PreparedPrimWritePlan {
+        path: path.to_string(),
+        prim,
+        clears,
+        groups,
+    })
+}
+
+/// Apply all prepared plans in ONE `Stage::edit` transaction. All or nothing:
+/// the crate drops the queued edits when the closure fails, so a refused batch
+/// authors nothing.
+fn apply_prepared_plans(stage: &Stage, plans: Vec<PreparedPrimWritePlan>) -> Result<(), String> {
+    let fallback_path = plans
+        .first()
+        .map(|plan| plan.path.clone())
+        .unwrap_or_default();
+    // The prim path and attribute whose `build` failed, so the refusal names
+    // them. Cleared once every builder planned: a failure after the loop is
+    // the commit's own and names no single attribute.
+    let mut failed: Option<(String, String)> = None;
+    stage
+        .edit(|edit| -> Result<(), StageAuthoringError> {
+            for plan in plans {
+                let plan_path = plan.path;
+                for (name, property_path, type_name) in plan.clears {
+                    failed = Some((plan_path.clone(), name));
                     edit.attribute_builder(property_path, type_name)
                         .clear()
                         .build()?;
@@ -313,23 +332,71 @@ pub(crate) fn author_attribute_values(
                     property_path,
                     type_name,
                     values,
-                } in groups
+                } in plan.groups
                 {
-                    failed = Some(name);
+                    failed = Some((plan_path.clone(), name));
                     let mut builder = edit.attribute_builder(property_path, type_name);
                     for (value, time) in values {
                         builder = builder.set_at(value, time);
                     }
                     builder.build()?;
                 }
-                failed = None;
-                Ok(())
-            })
-            .map_err(|e| match failed {
-                Some(name) => format!("failed to set {} on {}: {}", name, path, e),
-                None => format!("failed to author {}: {}", path, e),
-            })
+            }
+            failed = None;
+            Ok(())
+        })
+        .map_err(|e| match failed {
+            Some((path, name)) => format!("failed to set {} on {}: {}", name, path, e),
+            None => format!("failed to author {}: {}", fallback_path, e),
+        })
+}
+
+/// Author a batch of attribute writes and clears on one prim as ONE layer
+/// transaction, so the crate seals one undo entry for the whole commit. The
+/// authoring rules are `author_attribute_value`'s (set a composed value,
+/// create what nothing declares), queued into one `Stage::edit`; repeated
+/// writes to one attribute collapse onto one builder so several times coexist.
+pub(crate) fn author_attribute_values(
+    stage: &Stage,
+    path: &str,
+    writes: &[AttributeWrite],
+    clear_names: &[String],
+) -> Result<(), String> {
+    let plan = prepare_prim_write_plan(stage, path, writes, clear_names)?;
+    let prim = plan.prim.clone();
+    with_mapped_edit_target(stage, &prim, path, || {
+        apply_prepared_plans(stage, vec![plan])
     })
+}
+
+/// Author several prims' writes and clears as ONE layer transaction: every
+/// item is prepared before any edit so a bad item refuses the whole batch,
+/// and every write lands on a local edit target in one `Stage::edit` closure
+/// (one undo entry for all prims).
+pub(crate) fn author_attribute_values_batch(
+    stage: &Stage,
+    items: &[PrimAttributeWrites],
+) -> Result<(), String> {
+    if items.is_empty() {
+        return Err("no prims in attribute batch".to_string());
+    }
+    let mut plans = Vec::with_capacity(items.len());
+    for item in items {
+        plans.push(prepare_prim_write_plan(
+            stage,
+            &item.path,
+            &item.writes,
+            &item.clear_names,
+        )?);
+    }
+    let target_id = stage.edit_target().layer_identifier().to_string();
+    if !is_local_layer_target(stage, &target_id) {
+        return Err(
+            "multi-prim batch requires a local edit target (session or layer stack); switch edit target to session layer"
+                .to_string(),
+        );
+    }
+    apply_prepared_plans(stage, plans)
 }
 
 /// Author a prim metadata field on the current edit target. Only the keys

@@ -924,6 +924,78 @@ fn spawn_stage_owner_for(
                         }
                         let _ = reply.send(response);
                     }
+                    StageRequest::SetValuesBatch { items, reply } => {
+                        let response = match current_stage {
+                            Some(ref stage) => catch_unwind(AssertUnwindSafe(|| {
+                                author_attribute_values_batch(stage, &items)
+                            }))
+                            .unwrap_or_else(panic_reply),
+                            None => Err("no stage open".to_string()),
+                        };
+                        if response.is_ok() {
+                            if let (Some(ref stage), Some(ref replay)) =
+                                (&current_stage, &current_replay)
+                            {
+                                let mut paths: Vec<String> = Vec::new();
+                                for item in &items {
+                                    if !paths.contains(&item.path) {
+                                        paths.push(item.path.clone());
+                                    }
+                                }
+                                // The same keep the single write earns, decided
+                                // over the whole batch: one sampled, cleared or
+                                // non-xform write takes the coarse clear.
+                                let warm_xform = items.iter().all(|item| {
+                                    item.clear_names.is_empty()
+                                        && item.writes.iter().all(|write| {
+                                            write.time.is_none()
+                                                && is_transform_attribute_name(&write.name)
+                                        })
+                                });
+                                record_user_mutation_paths(
+                                    replay,
+                                    &mut undo_journal,
+                                    &mut redo_stack,
+                                    &mut dirty_ledger,
+                                    stage.edit_target().layer_identifier(),
+                                    &paths,
+                                    warm_xform,
+                                );
+                                for path in &paths {
+                                    let emitted = edit_emission_path(stage, path);
+                                    if warm_xform {
+                                        warm_xform_keep(
+                                            &sink,
+                                            &mut mesh_cache,
+                                            &mut pose_frames,
+                                            &mut manifest_skeleton,
+                                            &mut resolve_memo,
+                                            &mut skel_cache,
+                                            &mut transform_memo,
+                                            &mut xform_queries,
+                                            &mut warm,
+                                            &emitted,
+                                        );
+                                    } else {
+                                        after_mutation(
+                                            &sink,
+                                            &mut mesh_cache,
+                                            &mut pose_frames,
+                                            &mut manifest_skeleton,
+                                            &mut stage_tree,
+                                            &mut resolve_memo,
+                                            &mut skel_cache,
+                                            &mut transform_memo,
+                                            &mut xform_queries,
+                                            &mut warm,
+                                            &emitted,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        let _ = reply.send(response);
+                    }
                     StageRequest::SetMetadata {
                         path,
                         key,
@@ -1153,39 +1225,41 @@ fn spawn_stage_owner_for(
                             match undo_journal.pop_back() {
                                 Some(entry) => {
                                     dirty_ledger.record_undo(&entry.layer);
-                                    let path = entry.path.clone();
+                                    let paths = entry.paths.clone();
                                     let warm_xform = entry.warm_xform;
                                     redo_stack.push(entry);
                                     // Reverting a default-time xform write is the
                                     // same edit in reverse: the warm keep holds
                                     // (undo used to pay the coarse clear too).
-                                    if warm_xform {
-                                        warm_xform_keep(
-                                            &sink,
-                                            &mut mesh_cache,
-                                            &mut pose_frames,
-                                            &mut manifest_skeleton,
-                                            &mut resolve_memo,
-                                            &mut skel_cache,
-                                            &mut transform_memo,
-                                            &mut xform_queries,
-                                            &mut warm,
-                                            &path,
-                                        );
-                                    } else {
-                                        after_mutation(
-                                            &sink,
-                                            &mut mesh_cache,
-                                            &mut pose_frames,
-                                            &mut manifest_skeleton,
-                                            &mut stage_tree,
-                                            &mut resolve_memo,
-                                            &mut skel_cache,
-                                            &mut transform_memo,
-                                            &mut xform_queries,
-                                            &mut warm,
-                                            &path,
-                                        );
+                                    for path in &paths {
+                                        if warm_xform {
+                                            warm_xform_keep(
+                                                &sink,
+                                                &mut mesh_cache,
+                                                &mut pose_frames,
+                                                &mut manifest_skeleton,
+                                                &mut resolve_memo,
+                                                &mut skel_cache,
+                                                &mut transform_memo,
+                                                &mut xform_queries,
+                                                &mut warm,
+                                                path,
+                                            );
+                                        } else {
+                                            after_mutation(
+                                                &sink,
+                                                &mut mesh_cache,
+                                                &mut pose_frames,
+                                                &mut manifest_skeleton,
+                                                &mut stage_tree,
+                                                &mut resolve_memo,
+                                                &mut skel_cache,
+                                                &mut transform_memo,
+                                                &mut xform_queries,
+                                                &mut warm,
+                                                path,
+                                            );
+                                        }
                                     }
                                 }
                                 None => {
@@ -1231,7 +1305,11 @@ fn spawn_stage_owner_for(
                                         stage
                                             .apply_diff(diff, ApplyMode::ExactLayer(&layer))
                                             .map_err(|e| {
-                                                format!("failed to redo {}: {}", entry.path, e)
+                                                format!(
+                                                    "failed to redo {}: {}",
+                                                    entry.paths.join(", "),
+                                                    e
+                                                )
                                             })?;
                                     }
                                     Ok(true)
@@ -1245,38 +1323,40 @@ fn spawn_stage_owner_for(
                                     let _ = replay.diff();
                                     replay.clear();
                                     dirty_ledger.record_mutation(&entry.layer);
-                                    let path = entry.path.clone();
+                                    let paths = entry.paths.clone();
                                     let warm_xform = entry.warm_xform;
                                     push_bounded(&mut undo_journal, entry);
                                     // Re-applying a default-time xform write keeps
                                     // the warm caches, like the write itself.
-                                    if warm_xform {
-                                        warm_xform_keep(
-                                            &sink,
-                                            &mut mesh_cache,
-                                            &mut pose_frames,
-                                            &mut manifest_skeleton,
-                                            &mut resolve_memo,
-                                            &mut skel_cache,
-                                            &mut transform_memo,
-                                            &mut xform_queries,
-                                            &mut warm,
-                                            &path,
-                                        );
-                                    } else {
-                                        after_mutation(
-                                            &sink,
-                                            &mut mesh_cache,
-                                            &mut pose_frames,
-                                            &mut manifest_skeleton,
-                                            &mut stage_tree,
-                                            &mut resolve_memo,
-                                            &mut skel_cache,
-                                            &mut transform_memo,
-                                            &mut xform_queries,
-                                            &mut warm,
-                                            &path,
-                                        );
+                                    for path in &paths {
+                                        if warm_xform {
+                                            warm_xform_keep(
+                                                &sink,
+                                                &mut mesh_cache,
+                                                &mut pose_frames,
+                                                &mut manifest_skeleton,
+                                                &mut resolve_memo,
+                                                &mut skel_cache,
+                                                &mut transform_memo,
+                                                &mut xform_queries,
+                                                &mut warm,
+                                                path,
+                                            );
+                                        } else {
+                                            after_mutation(
+                                                &sink,
+                                                &mut mesh_cache,
+                                                &mut pose_frames,
+                                                &mut manifest_skeleton,
+                                                &mut stage_tree,
+                                                &mut resolve_memo,
+                                                &mut skel_cache,
+                                                &mut transform_memo,
+                                                &mut xform_queries,
+                                                &mut warm,
+                                                path,
+                                            );
+                                        }
                                     }
                                 } else {
                                     redo_stack.push(entry);

@@ -11,14 +11,14 @@ use crate::stage::{
     request_import_layer_text, request_list_dirty_layers, request_list_stage_layers,
     request_list_variant_sets, request_material_batch, request_material_data, request_redo,
     request_save_layers, request_save_stage_as_usdz, request_scene_manifest,
-    request_set_attribute_value, request_set_attribute_values, request_set_edit_target,
-    request_set_prim_metadata, request_set_prim_texture, request_set_variant_selection,
-    request_stage_cameras, request_stage_details, request_stage_lights, request_stage_tree,
-    request_time_codes, request_undo, request_undo_state,
+    request_set_attribute_value, request_set_attribute_values, request_set_attribute_values_batch,
+    request_set_edit_target, request_set_prim_metadata, request_set_prim_texture,
+    request_set_variant_selection, request_stage_cameras, request_stage_details,
+    request_stage_lights, request_stage_tree, request_time_codes, request_undo, request_undo_state,
 };
 use crate::stage::{
-    AttributeWrite, EditTargetInfo, LayerInfo, LayerSaveRequest, PrimNode, RenderNode, StageInfo,
-    StageState, StageSummary, UndoState,
+    AttributeWrite, EditTargetInfo, LayerInfo, LayerSaveRequest, PrimAttributeWrites, PrimNode,
+    RenderNode, StageInfo, StageState, StageSummary, UndoState,
 };
 use crate::values::{PrimDetails, PrimVariantSets, ValuePayload};
 use std::path::PathBuf;
@@ -182,6 +182,15 @@ pub async fn set_attribute_values(
 ) -> Result<(), String> {
     let clear_names = clear_names.unwrap_or_default();
     request_set_attribute_values(&state.sender(stage_id)?, &path, &writes, &clear_names)
+}
+
+#[tauri::command]
+pub async fn set_attribute_values_batch(
+    stage_id: u64,
+    items: Vec<PrimAttributeWrites>,
+    state: tauri::State<'_, StageState>,
+) -> Result<(), String> {
+    request_set_attribute_values_batch(&state.sender(stage_id)?, &items)
 }
 
 #[tauri::command]

@@ -10,9 +10,12 @@ vi.mock("#lib/stage/stageState.svelte.js", () => {
   const stageState = {
     activeStageId: 1,
     selectedPath: "/Scene/Prim" as string | null,
+    selectedPaths: [] as string[],
     details: null as unknown,
     refreshSelectedDetails: vi.fn(async () => {}),
     setAttributeValues: vi.fn(async () => null),
+    setAttributeValuesBatch: vi.fn(async () => null as string | null),
+    fetchPrimDetails: vi.fn(async () => null as PrimDetails | null),
     refreshAfterEdit: vi.fn(async () => {}),
   };
   return { stageState };
@@ -43,9 +46,12 @@ import { gizmoWorldMatrix } from "./gizmoCommit.svelte";
 const stage = stageState as unknown as {
   activeStageId: number;
   selectedPath: string | null;
+  selectedPaths: string[];
   details: PrimDetails | null;
   refreshSelectedDetails: ReturnType<typeof vi.fn>;
   setAttributeValues: ReturnType<typeof vi.fn>;
+  setAttributeValuesBatch: ReturnType<typeof vi.fn>;
+  fetchPrimDetails: ReturnType<typeof vi.fn>;
   refreshAfterEdit: ReturnType<typeof vi.fn>;
 };
 
@@ -131,7 +137,10 @@ beforeEach(() => {
   renderState.hasAnimated = false;
   renderState.time = null;
   stage.selectedPath = "/Scene/Prim";
+  stage.selectedPaths = [];
   stage.details = null;
+  stage.setAttributeValuesBatch.mockClear();
+  stage.fetchPrimDetails.mockClear();
   stage.refreshSelectedDetails.mockReset();
   stage.refreshSelectedDetails.mockResolvedValue(undefined);
   stage.setAttributeValues.mockReset();
@@ -142,6 +151,7 @@ beforeEach(() => {
 
 afterEach(() => {
   disposeGizmo();
+  stage.selectedPaths = [];
 });
 
 describe("frameSyncGizmo", () => {
@@ -798,5 +808,155 @@ describe("prototype drag preview delta", () => {
       .premultiply(parentStartWorld.clone().invert());
     expect(matricesClose(rep.matrix.toArray() as number[], expected.toArray() as number[])).toBe(true);
     expect(viewer.selectedNode).toBe(originalSelectedNode);
+  });
+});
+
+describe("multi-selection boundary", () => {
+  afterEach(() => {
+    stage.selectedPath = "/Scene/Prim";
+    stage.selectedPaths = [];
+    stage.details = null;
+    stage.fetchPrimDetails.mockReset();
+    stage.fetchPrimDetails.mockResolvedValue(null);
+    stage.setAttributeValuesBatch.mockReset();
+    stage.setAttributeValuesBatch.mockResolvedValue(null);
+    gizmoPolicy.error = null;
+  });
+
+  it("keeps single-prim commits on setAttributeValues when selectedPaths is empty", async () => {
+    const viewer = makeViewer(new THREE.Object3D());
+    stage.details = detailsAt(5);
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.onDragStart!();
+
+    await commit(5, 8);
+
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+  });
+
+  it("keeps authorLocalTransform on setAttributeValues and never calls the batch command", async () => {
+    await authorLocalTransform(detailsAt(0), "translate", translateArray(3));
+
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+  });
+
+  it("commits a multi selection as one set_attribute_values_batch call", async () => {
+    const group = new THREE.Group();
+    const nodeA = new THREE.Object3D();
+    nodeA.name = "/A";
+    nodeA.matrixAutoUpdate = false;
+    nodeA.matrix.makeTranslation(0, 0, 0);
+    nodeA.updateMatrixWorld(true);
+    const nodeB = new THREE.Object3D();
+    nodeB.name = "/B";
+    nodeB.matrixAutoUpdate = false;
+    nodeB.matrix.makeTranslation(10, 0, 0);
+    nodeB.updateMatrixWorld(true);
+    group.add(nodeA, nodeB);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodeA);
+    viewer.loadedGroup = group;
+    const detA = { ...detailsAt(0), path: "/A" };
+    const detB = { ...detailsAt(10), path: "/B" };
+    stage.selectedPath = "/A";
+    stage.selectedPaths = ["/A", "/B"];
+    stage.details = detA;
+    stage.fetchPrimDetails.mockImplementation(async (path: string) =>
+      path === "/A" ? detA : path === "/B" ? detB : null,
+    );
+    initGizmo(viewer, () => "translate");
+
+    gizmoPolicy.kit!.onDragStart!();
+    await commit(0, 5);
+
+    expect(gizmoPolicy.error).toBeNull();
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(stage.setAttributeValuesBatch).toHaveBeenCalledTimes(1);
+    expect(stage.setAttributeValuesBatch).toHaveBeenCalledWith(
+      [
+        {
+          path: "/A",
+          writes: [{ name: "xformOp:translate", value: { type: "double3", data: [5, 0, 0] }, time: null }],
+          clear_names: [],
+        },
+        {
+          path: "/B",
+          writes: [{ name: "xformOp:translate", value: { type: "double3", data: [15, 0, 0] }, time: null }],
+          clear_names: [],
+        },
+      ],
+      1,
+    );
+  });
+});
+
+describe("multi drag with unresolved targets", () => {
+  afterEach(() => {
+    stage.selectedPaths = [];
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = null;
+    stage.setAttributeValues.mockClear();
+    stage.setAttributeValuesBatch.mockClear();
+    gizmoPolicy.error = null;
+  });
+
+  function namedNode(name: string, x: number): THREE.Object3D {
+    const node = new THREE.Object3D();
+    node.name = name;
+    node.matrixAutoUpdate = false;
+    node.matrix.makeTranslation(x, 0, 0);
+    node.updateMatrixWorld(true);
+    return node;
+  }
+
+  it("skips the drag with zero writes and zero preview when a selected target is unresolved", async () => {
+    const group = new THREE.Group();
+    const nodePrimary = namedNode("/Scene/Prim", 0);
+    const nodeOther = namedNode("/Scene/Other", 10);
+    group.add(nodePrimary, nodeOther);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodePrimary);
+    viewer.loadedGroup = group;
+    stage.selectedPath = "/Scene/Prim";
+    stage.selectedPaths = ["/Scene/Prim", "/Scene/Other", "/Missing"];
+    stage.details = detailsAt(0);
+    initGizmo(viewer, () => "translate");
+    frameSyncGizmo(viewer);
+
+    const initialMatrix = nodePrimary.matrix.toArray();
+    gizmoPolicy.kit!.onDragStart!();
+    gizmoPolicy.kit!.onPreview!(new THREE.Matrix4().makeTranslation(3, 0, 0));
+    await (gizmoPolicy.kit!.onCommit!({
+      startWorld: translateMatrix(0),
+      endWorld: translateMatrix(5),
+    }) as unknown as Promise<void>);
+    await Promise.resolve();
+
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+    expect(matricesClose(nodePrimary.matrix.toArray() as number[], initialMatrix)).toBe(true);
+  });
+
+  it("previews every resolved multi target when all selected paths resolve", async () => {
+    const group = new THREE.Group();
+    const nodePrimary = namedNode("/Scene/Prim", 0);
+    const nodeOther = namedNode("/Scene/Other", 10);
+    group.add(nodePrimary, nodeOther);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodePrimary);
+    viewer.loadedGroup = group;
+    stage.selectedPath = "/Scene/Prim";
+    stage.selectedPaths = ["/Scene/Prim", "/Scene/Other"];
+    stage.details = detailsAt(0);
+    initGizmo(viewer, () => "translate");
+
+    gizmoPolicy.kit!.onDragStart!();
+    gizmoPolicy.kit!.onPreview!(new THREE.Matrix4().makeTranslation(3, 0, 0));
+
+    expect(nodePrimary.matrix.elements[12]).toBeCloseTo(3, 6);
+    expect(nodeOther.matrix.elements[12]).toBeCloseTo(13, 6);
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
   });
 });

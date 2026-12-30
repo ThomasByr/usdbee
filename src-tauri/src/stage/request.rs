@@ -1,7 +1,9 @@
 use super::manifest::RenderNode;
 use super::open::{StageInfo, StageSummary};
 use super::tree::PrimNode;
-use super::types::{AttributeWrite, EditTargetInfo, LayerInfo, LayerSaveRequest, UndoState};
+use super::types::{
+    AttributeWrite, EditTargetInfo, LayerInfo, LayerSaveRequest, PrimAttributeWrites, UndoState,
+};
 use crate::audio::AudioSourceInfo;
 use crate::cameras::CameraInfo;
 use crate::lights::LightInfo;
@@ -141,6 +143,12 @@ pub enum StageRequest {
         path: String,
         writes: Vec<AttributeWrite>,
         clear_names: Vec<String>,
+        reply: mpsc::Sender<Result<(), String>>,
+    },
+    // One multi-prim commit as ONE layer transaction: every prim's writes and
+    // clears author together so one undo entry reverts them all.
+    SetValuesBatch {
+        items: Vec<PrimAttributeWrites>,
         reply: mpsc::Sender<Result<(), String>>,
     },
     SetMetadata {

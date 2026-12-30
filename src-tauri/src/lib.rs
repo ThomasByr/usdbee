@@ -324,6 +324,7 @@ pub fn run() {
             ipc::stage::get_stage_cameras,
             ipc::stage::set_attribute_value,
             ipc::stage::set_attribute_values,
+            ipc::stage::set_attribute_values_batch,
             ipc::stage::set_prim_metadata,
             ipc::stage::set_variant_selection,
             ipc::stage::set_prim_texture,

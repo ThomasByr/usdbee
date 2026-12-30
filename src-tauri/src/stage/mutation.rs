@@ -15,13 +15,13 @@ pub(crate) const UNDO_DEPTH: usize = 128;
 
 /// One user mutation as the undo system sees it: the edit-target layer it
 /// was authored on, the ReplayStage forward diffs that reproduce it (the
-/// redo journal), and the composed prim path it touched (the
-/// usd-stage-changed emission on undo/redo — the same path the original
+/// redo journal), and the composed prim paths it touched (the
+/// usd-stage-changed emission on undo/redo — the same paths the original
 /// mutation arm emitted).
 pub(crate) struct MutationEntry {
     pub(crate) layer: String,
     pub(crate) diffs: Vec<Diff>,
-    pub(crate) path: String,
+    pub(crate) paths: Vec<String>,
     // The mutation was a default-time xform op / order write, so reverting it
     // (undo) or re-applying it (redo) cannot reshape the tree or falsify a
     // sibling skeleton fact — the undo/redo arms keep the warm caches, as the
@@ -243,6 +243,22 @@ pub(crate) fn record_user_mutation(
     path: &str,
     warm_xform: bool,
 ) {
+    let paths = [path.to_owned()];
+    record_user_mutation_paths(replay, journal, redo, ledger, layer, &paths, warm_xform);
+}
+
+/// The multi-path form of `record_user_mutation`: one journal entry records
+/// every prim a single transaction touched, so undo/redo revert and announce
+/// all of them together.
+pub(crate) fn record_user_mutation_paths(
+    replay: &ReplayStage,
+    journal: &mut VecDeque<MutationEntry>,
+    redo: &mut Vec<MutationEntry>,
+    ledger: &mut LayerLedger,
+    layer: &str,
+    paths: &[String],
+    warm_xform: bool,
+) {
     let diffs = replay.diff();
     replay.clear();
     ledger.record_mutation(layer);
@@ -254,7 +270,7 @@ pub(crate) fn record_user_mutation(
         MutationEntry {
             layer: layer.to_owned(),
             diffs,
-            path: path.to_owned(),
+            paths: paths.to_vec(),
             warm_xform,
         },
     );

@@ -29,6 +29,13 @@ import {
   resolveGizmoNodeForPrototype,
   type PrototypeContext,
 } from "#lib/render/prototypeGizmo.js";
+import {
+  collectMultiTargetNodes,
+  computeCommonDelta,
+  computeMultiTargetLocals,
+  meanWorldPositions,
+  planMultiGizmoWrites,
+} from "#lib/render/multiGizmo.js";
 
 // Transform gizmo editing policy (Phase 3 Task 4), moved out of the
 // viewport component: anchor sync, commit lock + error state and the
@@ -169,6 +176,14 @@ export function syncGizmoAnchor(viewer: RendererKit, gizmoMode: GizmoMode) {
   // then would snap the proxy back and corrupt the commit math.
   if (kit.controls.dragging) return;
   kit.controls.setMode(gizmoMode);
+  if (isMultiSelection()) {
+    const nodes = resolvedMultiNodes(viewer);
+    if (nodes.length >= 2) {
+      const world = gizmoWorldMatrix(viewer) ?? nodes[0].matrixWorld;
+      kit.attach(world, multiPivotAnchor(viewer, nodes));
+      return;
+    }
+  }
   if (!getGizmoGate().attachable) {
     kit.detach();
     return;
@@ -224,6 +239,13 @@ function attachFromNode(viewer: RendererKit, node: THREE.Object3D) {
 export function frameSyncGizmo(viewer: RendererKit) {
   const kit = gizmoPolicy.kit;
   if (!kit || kit.controls.dragging) return;
+  if (isMultiSelection()) {
+    const nodes = resolvedMultiNodes(viewer);
+    if (nodes.length >= 2) {
+      kit.attach(gizmoWorldMatrix(viewer) ?? nodes[0].matrixWorld, multiPivotAnchor(viewer, nodes));
+      return;
+    }
+  }
   const node = activeGizmoNode(viewer);
   if (!node || !getGizmoGate().attachable) {
     // Detach on the closed gate: the anchor effect usually hides the
@@ -292,6 +314,96 @@ let latchedPrototypePreview = false;
 let latchedNode: THREE.Object3D | null = null;
 let previewActive = false;
 
+// Multi-selection drag latches: the set of prims and their pre-drag poses.
+let latchedMultiPaths: string[] = [];
+let latchedMultiNodes: THREE.Object3D[] = [];
+let latchedMultiLocalMatrices: number[][] = [];
+let latchedMultiParentWorlds: THREE.Matrix4[] = [];
+let latchedMultiStartSceneWorlds: number[][] = [];
+const latchedMultiStartCommitWorld = new THREE.Matrix4();
+
+function isMultiSelection(): boolean {
+  return stageState.selectedPaths.length > 1;
+}
+
+function multiTargetNodes(viewer: RendererKit): (THREE.Object3D | null)[] {
+  return collectMultiTargetNodes(
+    stageState.selectedPaths,
+    viewer.loadedGroup,
+    stageState.selectedPath,
+    viewer.selectedNode,
+  );
+}
+
+function resolvedMultiNodes(viewer: RendererKit): THREE.Object3D[] {
+  return multiTargetNodes(viewer).filter((node): node is THREE.Object3D => node !== null);
+}
+
+// The multi-selection pivot in scene space: the configured pivot mode over
+// every selected target's world matrix, with the mean position as fallback.
+function multiPivotAnchor(viewer: RendererKit, nodes: THREE.Object3D[]): THREE.Vector3 {
+  viewer.loadedGroup?.updateMatrixWorld();
+  const worldMatrices = nodes.map((node) => node.matrixWorld.toArray() as number[]);
+  const mean = meanWorldPositions(worldMatrices);
+  const point = computePivotWorld(
+    gizmoPolicy.pivotMode,
+    worldMatrices,
+    [...gizmoPolicy.customPivot] as [number, number, number],
+    mean,
+  );
+  return new THREE.Vector3(point[0], point[1], point[2]);
+}
+
+function tryLatchMulti(viewer: RendererKit): boolean {
+  if (!isMultiSelection()) return false;
+  const paths = [...stageState.selectedPaths];
+  const nodes = multiTargetNodes(viewer);
+  if (paths.length < 2 || nodes.some((node) => node === null)) return false;
+  const resolved = nodes as THREE.Object3D[];
+  viewer.loadedGroup?.updateMatrixWorld();
+  latchedMultiPaths = paths;
+  latchedMultiNodes = resolved;
+  latchedMultiLocalMatrices = resolved.map((node) => node.matrix.toArray() as number[]);
+  latchedMultiParentWorlds = resolved.map((node) =>
+    node.parent ? node.parent.matrixWorld.clone() : new THREE.Matrix4(),
+  );
+  latchedMultiStartSceneWorlds = resolved.map((node) => node.matrixWorld.toArray() as number[]);
+  return true;
+}
+
+function clearMultiLatches(): void {
+  latchedMultiPaths = [];
+  latchedMultiNodes = [];
+  latchedMultiLocalMatrices = [];
+  latchedMultiParentWorlds = [];
+  latchedMultiStartSceneWorlds = [];
+}
+
+function releaseMultiPreviewNodes(keepPose: boolean): void {
+  if (latchedMultiPaths.length < 2 || keepPose) return;
+  for (let i = 0; i < latchedMultiNodes.length; i++) {
+    const node = latchedMultiNodes[i];
+    node.matrixAutoUpdate = false;
+    node.matrix.fromArray(latchedMultiLocalMatrices[i]);
+    node.matrixWorldNeedsUpdate = true;
+  }
+  requestShadowUpdate();
+}
+
+function previewMulti(endWorld: THREE.Matrix4): void {
+  const delta = new THREE.Matrix4().fromArray(
+    computeCommonDelta(latchedMultiStartCommitWorld.toArray() as number[], endWorld.toArray() as number[]),
+  );
+  for (let i = 0; i < latchedMultiNodes.length; i++) {
+    const node = latchedMultiNodes[i];
+    const endScene = delta.clone().multiply(new THREE.Matrix4().fromArray(latchedMultiStartSceneWorlds[i]));
+    node.matrixAutoUpdate = false;
+    node.matrix.copy(previewLocalMatrix(latchedMultiParentWorlds[i], endScene));
+    node.matrixWorldNeedsUpdate = true;
+  }
+  requestShadowUpdate();
+}
+
 // Drag-end bookkeeping: an all-or-nothing commit has two outcomes.
 // Authored: the previewed pose equals the committed truth, so keeping it
 // is seamless. Refused or failed: nothing landed, so the node goes back to
@@ -318,6 +430,16 @@ function reattach(gizmo: TransformGizmo, viewer: RendererKit, fallback: THREE.Ma
   gizmo.attach(world, pivotAnchor(world, gizmoAnchorCenter({ selectedNode: activeGizmoNode(viewer) })));
 }
 
+function reattachMulti(gizmo: TransformGizmo, viewer: RendererKit, fallback: THREE.Matrix4) {
+  const nodes = resolvedMultiNodes(viewer);
+  if (nodes.length < 2) {
+    reattach(gizmo, viewer, fallback);
+    return;
+  }
+  const world = gizmoWorldMatrix(viewer) ?? nodes[0].matrixWorld;
+  gizmo.attach(world, multiPivotAnchor(viewer, nodes));
+}
+
 export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   gizmoViewer = viewer;
   mode = getMode;
@@ -331,6 +453,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   previewActive = false;
   latchedPrototypePreview = false;
   latchedNode = null;
+  clearMultiLatches();
   gizmoPolicy.kit = new TransformGizmo(
     viewer.camera,
     viewer.renderer.domElement,
@@ -338,7 +461,16 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
     viewer.controls,
   );
   applyGizmoSettingsToKit();
-  gizmoPolicy.kit.onCommit = handleGizmoCommit;
+  gizmoPolicy.kit.onCommit = (commit) => {
+    if (latchedMultiPaths.length > 1) {
+      return handleMultiGizmoCommit(commit);
+    }
+    if (isMultiSelection()) {
+      gizmoPolicy.error = "multi drag skipped — one or more selected prims are not rendered";
+      return;
+    }
+    return handleGizmoCommit(commit);
+  };
   // Runs on the gizmo's pointerdown, before TransformControls latches its
   // drag-start pose (see TransformGizmo): the rescan and the re-anchor must
   // be in place by then, or a rotate/scale drag begun during playback
@@ -346,6 +478,25 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   gizmoPolicy.kit.onDragStart = () => {
     pauseOnDragStart();
     viewer.refreshSelectionBox();
+    clearMultiLatches();
+    if (isMultiSelection()) {
+      previewActive = false;
+      latchedNode = null;
+      if (!tryLatchMulti(viewer)) {
+        return;
+      }
+      const world = gizmoWorldMatrix(viewer) ?? latchedMultiNodes[0].matrixWorld;
+      gizmoPolicy.kit?.attach(world, multiPivotAnchor(viewer, latchedMultiNodes));
+      latchedMultiStartCommitWorld.copy(world);
+      const group = viewer.loadedGroup;
+      if (group) {
+        group.updateMatrixWorld();
+        latchedGroupMatrix.copy(group.matrixWorld);
+      } else {
+        latchedGroupMatrix.identity();
+      }
+      return;
+    }
     const node = activeGizmoNode(viewer);
     if (node) {
       node.updateWorldMatrix(true, false);
@@ -375,6 +526,10 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
     }
   };
   gizmoPolicy.kit.onPreview = (endWorld: THREE.Matrix4) => {
+    if (latchedMultiPaths.length > 1) {
+      previewMulti(endWorld);
+      return;
+    }
     if (!previewActive) return;
     const node = activeGizmoNode(viewer);
     if (!node?.parent) return;
@@ -401,6 +556,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
 export function disposeGizmo() {
   gizmoPolicy.kit?.dispose();
   gizmoPolicy.kit = null;
+  clearMultiLatches();
   if (gizmoViewer) gizmoViewer.onFrameGizmoSync = null;
 }
 
@@ -632,6 +788,102 @@ async function handleGizmoCommit(commit: GizmoCommit) {
       gizmoPolicy.error = typeof e === "string" ? e : String(e);
     }
     releasePreviewNode(viewer, keepPreviewPose);
+    gizmoCommitInFlight = false;
+    if (gizmo) gizmo.controls.enabled = true;
+  }
+}
+
+// Multi-selection drag end: one scenario delta in scene space -> each prim's
+// desired local matrix -> one all-or-nothing set_attribute_values_batch (one
+// undo entry). Any failed gate/math refuses the whole batch before IPC.
+async function handleMultiGizmoCommit(commit: GizmoCommit) {
+  const viewer = gizmoViewer!;
+  const gizmo = gizmoPolicy.kit;
+  if (gizmoCommitInFlight) return;
+  gizmoCommitInFlight = true;
+  let keepPreviewPose = false;
+  if (gizmo) gizmo.controls.enabled = false;
+  try {
+    const stageId = stageState.activeStageId;
+    const paths = [...latchedMultiPaths];
+    const failStale = () => {
+      gizmoPolicy.error = "selection changed during the drag; edit not applied";
+      if (gizmo) reattachMulti(gizmo, viewer, commit.endWorld);
+    };
+    const currentSelection = [...stageState.selectedPaths].sort();
+    const latchedSelection = [...paths].sort();
+    const sameSelection =
+      currentSelection.length === latchedSelection.length &&
+      currentSelection.every((path, i) => path === latchedSelection[i]);
+    if (stageId === 0 || paths.length < 2 || !sameSelection) {
+      failStale();
+      return;
+    }
+    const fresh = await Promise.all(paths.map((path) => stageState.fetchPrimDetails(path)));
+    const stale = fresh.some(
+      (details, i) =>
+        !details ||
+        !details.local_transform ||
+        !matricesClose(details.local_transform, latchedMultiLocalMatrices[i]),
+    );
+    if (stageState.activeStageId !== stageId || stale) {
+      failStale();
+      return;
+    }
+    const detailsList = fresh as PrimDetails[];
+    const delta = computeCommonDelta(
+      commit.startWorld.toArray() as number[],
+      commit.endWorld.toArray() as number[],
+    );
+    const endSceneWorlds = latchedMultiStartSceneWorlds.map(
+      (startWorld) =>
+        new THREE.Matrix4()
+          .fromArray(delta)
+          .multiply(new THREE.Matrix4().fromArray(startWorld))
+          .toArray() as number[],
+    );
+    const targetLocals = computeMultiTargetLocals(
+      detailsList.map((details) => details.local_transform as number[]),
+      latchedMultiStartSceneWorlds,
+      endSceneWorlds,
+    );
+    const opTime: number | null = transformWriteTime(
+      renderState.hasAnimated,
+      renderState.time ?? 0,
+      gizmoPolicy.timing,
+    );
+    const plan = planMultiGizmoWrites(
+      paths.map((path, i) => ({
+        path,
+        details: detailsList[i],
+        targetLocalMatrix: targetLocals[i],
+      })),
+      mode(),
+      opTime,
+    );
+    if (!plan.ok) {
+      gizmoPolicy.error = plan.error;
+      if (gizmo) reattachMulti(gizmo, viewer, commit.endWorld);
+      return;
+    }
+    const error = await stageState.setAttributeValuesBatch(plan.batch, stageId);
+    if (error !== null) {
+      gizmoPolicy.error = error;
+      if (gizmo) reattachMulti(gizmo, viewer, commit.endWorld);
+      return;
+    }
+    keepPreviewPose = true;
+    await stageState.refreshAfterEdit();
+    if (gizmo) reattachMulti(gizmo, viewer, commit.endWorld);
+  } finally {
+    const deferred = drainDeferredStagePaths();
+    try {
+      if (deferred.length > 0) await refreshSceneAfterEdit(viewer, deferred);
+    } catch (e) {
+      gizmoPolicy.error = typeof e === "string" ? e : String(e);
+    }
+    releaseMultiPreviewNodes(keepPreviewPose);
+    clearMultiLatches();
     gizmoCommitInFlight = false;
     if (gizmo) gizmo.controls.enabled = true;
   }

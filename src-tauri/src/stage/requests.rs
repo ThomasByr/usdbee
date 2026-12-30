@@ -275,6 +275,22 @@ pub fn request_set_attribute_values(
         .map_err(|_| "stage service unavailable".to_string())?
 }
 
+pub fn request_set_attribute_values_batch(
+    sender: &mpsc::Sender<StageRequest>,
+    items: &[PrimAttributeWrites],
+) -> Result<(), String> {
+    let (reply, response) = mpsc::channel();
+    sender
+        .send(StageRequest::SetValuesBatch {
+            items: items.to_vec(),
+            reply,
+        })
+        .map_err(|_| "stage service unavailable".to_string())?;
+    response
+        .recv()
+        .map_err(|_| "stage service unavailable".to_string())?
+}
+
 pub fn request_set_attribute_value(
     sender: &mpsc::Sender<StageRequest>,
     path: &str,

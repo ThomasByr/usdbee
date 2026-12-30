@@ -514,3 +514,191 @@ fn external_edit_target_without_arc_refuses_without_dirtying() {
         "edit target unchanged after refusal"
     );
 }
+
+const PAIR_USDA: &str = r#"#usda 1.0
+(
+    defaultPrim = "A"
+)
+
+def Xform "A"
+{
+    double3 xformOp:translate = (0, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "B"
+{
+    double3 xformOp:translate = (10, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+"#;
+
+fn open_pair_temp(dir: &tempfile::TempDir) -> common::TestOwner {
+    let path = dir.path().join("pair.usda");
+    std::fs::write(&path, PAIR_USDA).expect("write pair usda");
+    let state = spawn_stage_owner();
+    state.open(&path);
+    state
+}
+
+#[test]
+fn multi_prim_batch_applies_all_prims_with_one_undo_and_redo() {
+    use usdbee_lib::stage::{
+        request_list_dirty_layers, request_set_attribute_values_batch, request_undo_state,
+        PrimAttributeWrites,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = open_pair_temp(&dir);
+    assert_eq!(local_translation(&state, "/A", None), [0.0, 0.0, 0.0]);
+    assert_eq!(local_translation(&state, "/B", None), [10.0, 0.0, 0.0]);
+    let before = request_undo_state(&state.sender()).expect("undo state");
+    assert!(!before.can_undo && !before.can_redo);
+
+    request_set_attribute_values_batch(
+        &state.sender(),
+        &[
+            PrimAttributeWrites {
+                path: "/A".into(),
+                writes: vec![write("xformOp:translate", double3(1.0, 2.0, 3.0), None)],
+                clear_names: vec![],
+            },
+            PrimAttributeWrites {
+                path: "/B".into(),
+                writes: vec![write("xformOp:translate", double3(4.0, 5.0, 6.0), None)],
+                clear_names: vec![],
+            },
+        ],
+    )
+    .expect("batch authors both prims");
+
+    assert_eq!(local_translation(&state, "/A", None), [1.0, 2.0, 3.0]);
+    assert_eq!(local_translation(&state, "/B", None), [4.0, 5.0, 6.0]);
+    let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers");
+    assert_eq!(
+        dirty.len(),
+        1,
+        "one mutation dirties only the edit target: {:?}",
+        dirty
+    );
+
+    assert!(
+        request_undo(&state).expect("undo succeeds"),
+        "one undo entry"
+    );
+    assert_eq!(local_translation(&state, "/A", None), [0.0, 0.0, 0.0]);
+    assert_eq!(local_translation(&state, "/B", None), [10.0, 0.0, 0.0]);
+    assert!(
+        !request_undo(&state).expect("undo stack exhausted"),
+        "the batch was ONE entry"
+    );
+
+    assert!(request_redo(&state).expect("redo succeeds"));
+    assert_eq!(local_translation(&state, "/A", None), [1.0, 2.0, 3.0]);
+    assert_eq!(local_translation(&state, "/B", None), [4.0, 5.0, 6.0]);
+}
+
+#[test]
+fn multi_prim_batch_is_all_or_nothing_on_invalid_second_item() {
+    use usdbee_lib::stage::{
+        request_list_dirty_layers, request_set_attribute_values_batch, request_undo_state,
+        PrimAttributeWrites,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = open_pair_temp(&dir);
+    let before = request_undo_state(&state.sender()).expect("undo state");
+
+    let err = request_set_attribute_values_batch(
+        &state.sender(),
+        &[
+            PrimAttributeWrites {
+                path: "/A".into(),
+                writes: vec![write("xformOp:translate", double3(9.0, 9.0, 9.0), None)],
+                clear_names: vec![],
+            },
+            PrimAttributeWrites {
+                path: "/DoesNotExist".into(),
+                writes: vec![write("xformOp:translate", double3(1.0, 1.0, 1.0), None)],
+                clear_names: vec![],
+            },
+        ],
+    )
+    .expect_err("a missing prim refuses the whole batch");
+    assert!(err.contains("/DoesNotExist"), "got: {err}");
+    assert_eq!(local_translation(&state, "/A", None), [0.0, 0.0, 0.0]);
+    assert_eq!(local_translation(&state, "/B", None), [10.0, 0.0, 0.0]);
+
+    let err = request_set_attribute_values_batch(
+        &state.sender(),
+        &[
+            PrimAttributeWrites {
+                path: "/A".into(),
+                writes: vec![write("xformOp:translate", double3(9.0, 9.0, 9.0), None)],
+                clear_names: vec![],
+            },
+            PrimAttributeWrites {
+                path: "/B".into(),
+                writes: vec![],
+                clear_names: vec![],
+            },
+        ],
+    )
+    .expect_err("an empty item refuses the whole batch");
+    assert!(
+        err.contains("no attribute writes or clears given"),
+        "got: {err}"
+    );
+    assert_eq!(local_translation(&state, "/A", None), [0.0, 0.0, 0.0]);
+    assert!(
+        request_list_dirty_layers(&state.sender())
+            .expect("dirty layers")
+            .is_empty(),
+        "refused batches dirty no layer"
+    );
+    let after = request_undo_state(&state.sender()).expect("undo state");
+    assert_eq!(after.can_undo, before.can_undo);
+    assert_eq!(after.can_redo, before.can_redo);
+}
+
+#[test]
+fn multi_prim_batch_refuses_non_local_edit_target() {
+    use usdbee_lib::stage::{
+        request_export_layer_text, request_set_attribute_values_batch, request_set_edit_target,
+        PrimAttributeWrites,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = open_arc_scene(&dir);
+    let sub_id = sub_layer_identifier(&state);
+    request_set_edit_target(&state.sender(), Some(&sub_id)).expect("switch to sub.usda");
+    let before_sub = request_export_layer_text(&state.sender(), &sub_id).expect("sub text");
+
+    let err = request_set_attribute_values_batch(
+        &state.sender(),
+        &[
+            PrimAttributeWrites {
+                path: "/RootRef/Child".into(),
+                writes: vec![write("xformOp:translate", double3(2.0, 3.0, 4.0), None)],
+                clear_names: vec![],
+            },
+            PrimAttributeWrites {
+                path: "/Plain".into(),
+                writes: vec![write("xformOp:translate", double3(5.0, 6.0, 7.0), None)],
+                clear_names: vec![],
+            },
+        ],
+    )
+    .expect_err("non-local batch target must refuse");
+    assert!(err.contains("local edit target"), "got: {err}");
+    assert_eq!(
+        local_translation(&state, "/RootRef/Child", None),
+        [0.0, 0.0, 0.0]
+    );
+    assert_eq!(local_translation(&state, "/Plain", None), [1.0, 0.0, 0.0]);
+    assert_eq!(
+        request_export_layer_text(&state.sender(), &sub_id).expect("sub text"),
+        before_sub,
+        "refused batch leaves sub.usda untouched"
+    );
+}

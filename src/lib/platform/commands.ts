@@ -10,6 +10,7 @@ import type {
   LayerSaveRequest,
   LightInfo,
   MaterialInfo,
+  PrimAttributeWritesPayload,
   PrimDetails,
   PrimNode,
   PrimVariantSets,
@@ -79,6 +80,8 @@ export const setAttributeValues = (
   writes: AttributeWritePayload[],
   clearNames: string[] = [],
 ) => invoke<void>("set_attribute_values", { stageId, path, writes, clearNames });
+export const setAttributeValuesBatch = (stageId: number, items: PrimAttributeWritesPayload[]) =>
+  invoke<void>("set_attribute_values_batch", { stageId, items });
 export const setPrimMetadata = (stageId: number, path: string, key: string, value: ValuePayload) =>
   invoke<void>("set_prim_metadata", { stageId, path, key, value });
 export const setVariantSelection = (

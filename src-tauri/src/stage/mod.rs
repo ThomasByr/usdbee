@@ -22,5 +22,7 @@ pub use request::StageRequest;
 pub use requests::*;
 pub(crate) use tree::visible_children;
 pub use tree::{serialize_tree, PrimNode};
-pub use types::{AttributeWrite, EditTargetInfo, LayerInfo, LayerSaveRequest, UndoState};
+pub use types::{
+    AttributeWrite, EditTargetInfo, LayerInfo, LayerSaveRequest, PrimAttributeWrites, UndoState,
+};
 pub use warmup::WARMUP_QUIET_MS;

@@ -12,6 +12,16 @@ pub struct AttributeWrite {
     pub time: Option<f64>,
 }
 
+/// One prim's writes in a multi-prim commit: the whole batch is one layer
+/// transaction (one undo entry) across every listed prim.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct PrimAttributeWrites {
+    pub path: String,
+    pub writes: Vec<AttributeWrite>,
+    #[serde(default)]
+    pub clear_names: Vec<String>,
+}
+
 /// Undo/redo availability over IPC (snake_case mirrors in
 /// src/lib/stage/types.ts).
 #[derive(Debug, Clone, Serialize, Deserialize)]

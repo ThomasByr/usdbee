@@ -249,3 +249,34 @@ describe("setAttributeValues", () => {
     });
   });
 });
+
+describe("setAttributeValuesBatch", () => {
+  it("forwards the whole per-prim batch as one invoke", async () => {
+    const items = [
+      {
+        path: "/A",
+        writes: [{ name: "xformOp:translate", value: { type: "double3", data: [1, 2, 3] }, time: null }],
+        clear_names: [],
+      },
+      {
+        path: "/B",
+        writes: [{ name: "xformOp:translate", value: { type: "double3", data: [4, 5, 6] }, time: null }],
+        clear_names: [],
+      },
+    ];
+
+    await commands.setAttributeValuesBatch(2, items);
+
+    expect(mockedInvoke).toHaveBeenLastCalledWith("set_attribute_values_batch", {
+      stageId: 2,
+      items,
+    });
+  });
+
+  it("passes a rejection through unchanged", async () => {
+    mockedInvoke.mockRejectedValueOnce("multi-prim batch requires a local edit target");
+    await expect(commands.setAttributeValuesBatch(2, [])).rejects.toBe(
+      "multi-prim batch requires a local edit target",
+    );
+  });
+});

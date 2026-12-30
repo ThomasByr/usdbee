@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { PrimNode } from "#lib/stage/types.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
+  import { controlsState } from "#lib/state/controlsState.svelte.js";
+  import { isSelectionModifierHeld } from "#lib/render/viewportPicking.js";
   import { isGprim } from "#lib/stage/treeUtils.js";
   import Icon from "#lib/components/icons/Icon.svelte";
   import AppearancePopover from "./AppearancePopover.svelte";
@@ -23,7 +25,10 @@
   // Open state drives the toggle glyph only — PrimTree owns the windowed
   // render list, so no recursive child rendering here.
   const open = $derived(forceOpen || expandedPaths[node.path] === true);
-  const selected = $derived(stageState.selectedPath === node.path);
+  const selected = $derived(
+    stageState.selectedPath === node.path ||
+      (stageState.selectedPaths.length > 1 && stageState.selectedPaths.includes(node.path)),
+  );
   // Appearance targets are non-instanced gprims; the backend edit arms
   // reject instance prims ("edit the prototype").
   const appearanceTarget = $derived(isGprim(node) && !node.is_instance);
@@ -55,8 +60,13 @@
     return rowInvisible;
   });
 
-  function select() {
-    stageState.selectPrim(node.path);
+  function select(event?: MouseEvent) {
+    if (event && isSelectionModifierHeld(event, controlsState.selectionModifier)) {
+      event.preventDefault();
+      void stageState.toggleSelectPrim(node.path);
+      return;
+    }
+    void stageState.selectPrim(node.path);
     onHighlight?.(node);
   }
 

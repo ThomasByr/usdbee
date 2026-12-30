@@ -145,6 +145,15 @@ export interface AttributeWritePayload {
   time: number | null;
 }
 
+// Rust stage.rs::PrimAttributeWrites — one prim's entry in a multi-prim
+// commit (set_attribute_values_batch). Inner keys stay snake_case to match
+// serde (`clear_names`).
+export interface PrimAttributeWritesPayload {
+  path: string;
+  writes: AttributeWritePayload[];
+  clear_names?: string[];
+}
+
 // Rust materials.rs::UvTransform — the UsdTransform2d feeding a texture's
 // `st`, composed as `result = in * scale * rotate + translation` (rotation
 // counter-clockwise in degrees around the origin).
