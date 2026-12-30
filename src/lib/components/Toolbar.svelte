@@ -7,6 +7,14 @@
   import { formatCompactCount } from "#lib/compactCount.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import {
+    clearGizmoError,
+    gizmoPolicy,
+    saveCurrentGizmoSettings,
+    toggleGizmoSpace,
+  } from "#lib/render/gizmoCommit.svelte.js";
+  import { parseSnapValue } from "#lib/render/gizmoSettings.js";
+  import { formatGizmoErrorChip } from "#lib/render/gizmoControlsModel.js";
+  import {
     applyFov,
     resetFov,
     saveFov,
@@ -68,6 +76,16 @@
       gizmoModes.findIndex((item) => item.mode === gizmoMode),
     ),
   );
+
+  const errorChip = $derived(formatGizmoErrorChip(gizmoMessage));
+
+  function onSnapChange(event: Event, field: "translateSnap" | "rotateSnapDeg" | "scaleSnap") {
+    const input = event.currentTarget as HTMLInputElement;
+    const next = parseSnapValue(input.value, gizmoPolicy[field]);
+    gizmoPolicy[field] = next;
+    if (input.value !== String(next)) input.value = String(next);
+    saveCurrentGizmoSettings();
+  }
 
   function selectGizmo(mode: GizmoMode) {
     if (!attachable) return;
@@ -228,8 +246,69 @@
         </button>
       {/each}
     </div>
+    <div class="gizmo-extras">
+      <button
+        type="button"
+        class="tool-btn gizmo-extra-btn"
+        data-testid="gizmo-space-toggle"
+        title="Toggle gizmo world/local axes (scale always uses local axes)"
+        onclick={() => toggleGizmoSpace()}>{gizmoPolicy.space === "world" ? "World" : "Local"}</button
+      >
+      <button
+        type="button"
+        class="tool-btn gizmo-extra-btn"
+        class:on={gizmoPolicy.snapEnabled}
+        data-testid="gizmo-snap-toggle"
+        aria-pressed={gizmoPolicy.snapEnabled}
+        title="Toggle transform snap increments"
+        onclick={() => {
+          gizmoPolicy.snapEnabled = !gizmoPolicy.snapEnabled;
+          saveCurrentGizmoSettings();
+        }}>Snap</button
+      >
+      {#if gizmoPolicy.snapEnabled}
+        <input
+          type="number"
+          class="gizmo-snap-input"
+          step="0.1"
+          min="0.0001"
+          aria-label="Translate snap"
+          value={gizmoPolicy.translateSnap}
+          onchange={(event) => onSnapChange(event, "translateSnap")}
+        />
+        <input
+          type="number"
+          class="gizmo-snap-input"
+          step="1"
+          min="0.0001"
+          aria-label="Rotate snap degrees"
+          value={gizmoPolicy.rotateSnapDeg}
+          onchange={(event) => onSnapChange(event, "rotateSnapDeg")}
+        />
+        <input
+          type="number"
+          class="gizmo-snap-input"
+          step="0.05"
+          min="0.0001"
+          aria-label="Scale snap"
+          value={gizmoPolicy.scaleSnap}
+          onchange={(event) => onSnapChange(event, "scaleSnap")}
+        />
+      {/if}
+    </div>
   </div>
-  {#if gizmoMessage}<span class="gizmo-status" title={gizmoMessage}>⚠</span>{/if}
+  {#if errorChip}
+    <button
+      type="button"
+      class="gizmo-error-chip"
+      data-testid="gizmo-error-chip"
+      title={errorChip.title}
+      aria-label={errorChip.title}
+      onclick={() => clearGizmoError()}
+    >
+      ⚠ {errorChip.text}
+    </button>
+  {/if}
 
   {#if stageState.variantInventory.length > 0}
     <button
@@ -434,10 +513,47 @@
     opacity: 0.4;
   }
 
-  .gizmo-status {
+  .gizmo-extras {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 4px;
+  }
+
+  .top-toolbar .gizmo-extra-btn {
+    height: 24px;
+    padding: 0 6px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .top-toolbar .gizmo-extra-btn.on {
+    color: var(--accent);
+  }
+
+  .gizmo-snap-input {
+    width: 52px;
+    height: 22px;
+    padding: 0 4px;
+    font-size: 11px;
+    background: var(--control-bg);
+    border: 1px solid var(--control-border);
+    border-radius: 4px;
+    color: var(--text);
+  }
+
+  .gizmo-error-chip {
+    background: none;
+    border: none;
+    padding: 0 4px;
+    font: inherit;
+    font-size: 12px;
     color: var(--warning-soft);
-    font-size: 13px;
-    cursor: help;
+    cursor: pointer;
+    max-width: 300px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* No stage open: visible but inert (inert blocks interaction + focus;

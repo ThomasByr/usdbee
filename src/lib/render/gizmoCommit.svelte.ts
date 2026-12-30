@@ -13,6 +13,12 @@ import { renderState } from "#lib/render/renderState.svelte.js";
 import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
 import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
+import {
+  loadGizmoSettings,
+  saveGizmoSettings,
+  snapFieldValues,
+  type GizmoSettings,
+} from "#lib/render/gizmoSettings.js";
 
 // Transform gizmo editing policy (Phase 3 Task 4), moved out of the
 // viewport component: anchor sync, commit lock + error state and the
@@ -33,10 +39,43 @@ export function getGizmoGate() {
   return evaluateGizmoGate(stageState.selectedPath, stageState.details);
 }
 
+const initialGizmoSettings: GizmoSettings = loadGizmoSettings();
+
 export const gizmoPolicy = $state({
   kit: null as TransformGizmo | null,
   error: null as string | null,
+  space: initialGizmoSettings.space,
+  snapEnabled: initialGizmoSettings.snapEnabled,
+  translateSnap: initialGizmoSettings.translateSnap,
+  rotateSnapDeg: initialGizmoSettings.rotateSnapDeg,
+  scaleSnap: initialGizmoSettings.scaleSnap,
+  pivotMode: initialGizmoSettings.pivotMode,
+  customPivot: [...initialGizmoSettings.customPivot] as [number, number, number],
+  timing: initialGizmoSettings.timing,
 });
+
+export function saveCurrentGizmoSettings(): void {
+  saveGizmoSettings({
+    space: gizmoPolicy.space,
+    snapEnabled: gizmoPolicy.snapEnabled,
+    translateSnap: gizmoPolicy.translateSnap,
+    rotateSnapDeg: gizmoPolicy.rotateSnapDeg,
+    scaleSnap: gizmoPolicy.scaleSnap,
+    pivotMode: gizmoPolicy.pivotMode,
+    customPivot: [...gizmoPolicy.customPivot] as [number, number, number],
+    timing: gizmoPolicy.timing,
+  });
+}
+
+function applyGizmoSettingsToKit(): void {
+  gizmoPolicy.kit?.applySettings({ space: gizmoPolicy.space, ...snapFieldValues(gizmoPolicy) });
+}
+
+export function toggleGizmoSpace(): void {
+  gizmoPolicy.space = gizmoPolicy.space === "world" ? "local" : "world";
+  saveCurrentGizmoSettings();
+  applyGizmoSettingsToKit();
+}
 
 export function getGizmoError() {
   return gizmoPolicy.error;
@@ -217,6 +256,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
     viewer.scene,
     viewer.controls,
   );
+  applyGizmoSettingsToKit();
   gizmoPolicy.kit.onCommit = handleGizmoCommit;
   // Runs on the gizmo's pointerdown, before TransformControls latches its
   // drag-start pose (see TransformGizmo): the rescan and the re-anchor must

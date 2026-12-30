@@ -10,11 +10,14 @@ import * as THREE from "three";
 import type { AttributeInfo, PrimDetails } from "../stage/types";
 import {
   baseXformOpKind,
+  canComposeOrder,
   composeOpUpdate,
   evaluateGizmoGate,
   matricesClose,
   readXformOpOrder,
+  transformWriteTime,
   type OpWrite,
+  type TransformWriteTiming,
 } from "./xformOps";
 
 function attr(name: string, declared: string, vecType: string, data: unknown): AttributeInfo {
@@ -694,4 +697,80 @@ describe("extended op evaluation", () => {
     expect(readXformOpOrder([])).toEqual([]);
     expect(readXformOpOrder([attr("xformOpOrder", "token_array", "token_array", null)])).toEqual([]);
   });
+});
+
+describe("canComposeOrder", () => {
+  it("accepts a leading reset token", () => {
+    const attrs = [attr("xformOp:translate", "double3", "vec3d", [1, 2, 3])];
+    expect(canComposeOrder(["!resetXformStack!", "xformOp:translate"], attrs)).toBeNull();
+  });
+
+  it("refuses a mid-stack reset token with the exact message", () => {
+    const attrs = [attr("xformOp:translate", "double3", "vec3d", [1, 2, 3])];
+    expect(canComposeOrder(["xformOp:translate", "!resetXformStack!"], attrs)).toBe(
+      "!resetXformStack! mid-stack is not editable",
+    );
+  });
+
+  it("refuses an unsupported op by name", () => {
+    const attrsWithFlipFloat3 = [attr("xformOp:flip", "float3", "vec3f", [1, 2, 3])];
+    const reason = canComposeOrder(["xformOp:flip"], attrsWithFlipFloat3);
+    expect(reason).toContain("xformOp:flip");
+  });
+
+  it("accepts a readable matrix4d transform", () => {
+    const attrsWithMatrix16 = [attr("xformOp:transform", "matrix4d", "matrix4d", IDENTITY)];
+    expect(canComposeOrder(["xformOp:transform"], attrsWithMatrix16)).toBeNull();
+  });
+});
+
+describe("evaluateGizmoGate stack checks", () => {
+  function gateDetails(overrides: Record<string, unknown>): PrimDetails {
+    return {
+      path: "/A",
+      is_active: true,
+      is_instance: false,
+      instance_of: null,
+      attributes: [],
+      local_transform: IDENTITY,
+      world_transform: IDENTITY,
+      ...overrides,
+    } as unknown as PrimDetails;
+  }
+
+  it("refuses a mid-stack reset order with the reset token in the message", () => {
+    const order = ["xformOp:translate", "!resetXformStack!", "xformOp:rotateZ"];
+    const attrs = [
+      attr("xformOpOrder", "token_array", "token_array", order),
+      attr("xformOp:translate", "double3", "vec3d", [1, 0, 0]),
+      attr("xformOp:rotateZ", "float", "float", 90),
+    ];
+    const gate = evaluateGizmoGate("/A", gateDetails({ attributes: attrs }));
+    expect(gate.attachable).toBe(false);
+    expect(gate.message).toContain("!resetXformStack!");
+  });
+
+  it("accepts a valid xformOp:transform stack", () => {
+    const attrs = [
+      attr("xformOpOrder", "token_array", "token_array", ["xformOp:transform"]),
+      attr("xformOp:transform", "matrix4d", "matrix4d", IDENTITY),
+    ];
+    const gate = evaluateGizmoGate("/A", gateDetails({ attributes: attrs }));
+    expect(gate).toEqual({ attachable: true, message: null });
+  });
+});
+
+describe("transformWriteTime", () => {
+  it.each([
+    [false, 24, "auto", null],
+    [true, 24, "auto", 24],
+    [false, 24, "playhead", 24],
+    [true, 24, "default", null],
+    [true, NaN, "playhead", 0],
+  ] as [boolean, number, TransformWriteTiming, number | null][])(
+    "hasAnimated=%s playhead=%s timing=%s -> %s",
+    (hasAnimated, playheadTime, timing, expected) => {
+      expect(transformWriteTime(hasAnimated, playheadTime, timing)).toBe(expected);
+    },
+  );
 });

@@ -148,3 +148,22 @@ describe("storage failures", () => {
     }
   });
 });
+
+describe("gizmo space toggle keybinding", () => {
+  it("binds gizmoToggleSpace to x without collisions", () => {
+    expect(DEFAULT_KEYBINDINGS.gizmoToggleSpace).toBe("x");
+    const others = Object.entries(DEFAULT_KEYBINDINGS)
+      .filter(([action]) => action !== "gizmoToggleSpace")
+      .map(([, key]) => key);
+    expect(others).not.toContain("x");
+  });
+
+  it("applies the new default to an older saved keybinding blob", () => {
+    localStorage.setItem("usdbee_keybindings", JSON.stringify({ gizmoTranslate: "7" }));
+
+    loadControlPreferences();
+
+    expect(controlsState.keybindings.gizmoTranslate).toBe("7");
+    expect(controlsState.keybindings.gizmoToggleSpace).toBe("x");
+  });
+});

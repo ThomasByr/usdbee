@@ -117,6 +117,18 @@ export class TransformGizmo {
     if (this.controls.object !== this.proxy) this.controls.attach(this.proxy);
   }
 
+  applySettings(opts: {
+    space: "world" | "local";
+    translationSnap: number;
+    rotationSnap: number;
+    scaleSnap: number;
+  }): void {
+    this.controls.setSpace(opts.space);
+    this.controls.setTranslationSnap(opts.translationSnap);
+    this.controls.setRotationSnap(opts.rotationSnap);
+    this.controls.setScaleSnap(opts.scaleSnap);
+  }
+
   detach(): void {
     this.controls.detach();
   }

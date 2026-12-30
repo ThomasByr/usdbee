@@ -28,6 +28,19 @@ export interface OpWrite {
 
 export type ComposeResult = { ok: true; writes: OpWrite[] } | { ok: false; error: string };
 
+export type TransformWriteTiming = "auto" | "default" | "playhead";
+
+export function transformWriteTime(
+  hasAnimated: boolean,
+  playheadTime: number,
+  timing: TransformWriteTiming,
+): number | null {
+  const playhead = Number.isFinite(playheadTime) ? playheadTime : 0;
+  if (timing === "default") return null;
+  if (timing === "playhead") return playhead;
+  return hasAnimated ? playhead : null;
+}
+
 // The op each gizmo mode authors. Rotations always land in rotateXYZ (XYZ
 // Euler, degrees — the USD convention), matching the numeric editor.
 export const GIZMO_TARGET_OPS: Record<GizmoMode, string> = {
@@ -224,6 +237,21 @@ export function matricesClose(a: number[], b: number[]): boolean {
   return true;
 }
 
+// Pure preflight over an authored xformOpOrder: every op must be
+// evaluable and a reset token may only appear first (USD ignores nothing
+// before it; a mid-stack reset is not something the gizmo can author).
+export function canComposeOrder(order: string[], attrs: AttributeInfo[]): string | null {
+  for (const [index, entry] of order.entries()) {
+    if (entry === RESET_TOKEN) {
+      if (index === 0) continue;
+      return "!resetXformStack! mid-stack is not editable";
+    }
+    const built = opMatrix(entry, attrs);
+    if ("error" in built) return built.error;
+  }
+  return null;
+}
+
 // The gizmo gate (pure so Vitest can pin it): a gizmo needs a world
 // matrix to anchor to and a local stack it can author into. Instances and
 // stacks the Rust evaluator refuses (None transforms: orient, unsupported
@@ -258,7 +286,9 @@ export function evaluateGizmoGate(
       message: "transform stack not editable (unsupported op in this prim or an ancestor)",
     };
   }
-  return { attachable: true, message: null };
+  const attrs = Array.isArray(details.attributes) ? details.attributes : [];
+  const reason = canComposeOrder(readXformOpOrder(attrs), attrs);
+  return reason !== null ? { attachable: false, message: reason } : { attachable: true, message: null };
 }
 
 // The op the gizmo flow must author for one drag. `targetLocalMatrix` is

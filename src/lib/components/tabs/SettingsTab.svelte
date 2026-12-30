@@ -37,6 +37,7 @@
     gizmoTranslate: "Switch to Gizmo Translate",
     gizmoRotate: "Switch to Gizmo Rotate",
     gizmoScale: "Switch to Gizmo Scale",
+    gizmoToggleSpace: "Switch to Gizmo World/Local Space",
     cycleCamera: "Cycle Through Cameras",
     commandPalette: "Open the Command Palette",
     nextTab: "Next Tab",

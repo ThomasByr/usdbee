@@ -50,6 +50,8 @@
   import { layerTextState } from "#lib/state/layerTextState.svelte.js";
   import { renderState, toAbsoluteTime } from "#lib/render/renderState.svelte.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
+  import { getGizmoGate, toggleGizmoSpace } from "#lib/render/gizmoCommit.svelte.js";
+  import { shouldApplyGizmoModeShortcut } from "#lib/render/gizmoControlsModel.js";
   import { watchStageNotices } from "#lib/stage/stageNoticeEffect.svelte.js";
   import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
   import NotificationToast from "#lib/components/NotificationToast.svelte";
@@ -401,9 +403,16 @@
         return;
       }
       if (key === kb.playPause) viewer.isPlayingAnim = !viewer.isPlayingAnim;
-      else if (key === kb.gizmoTranslate) gizmoMode = "translate";
-      else if (key === kb.gizmoRotate) gizmoMode = "rotate";
-      else if (key === kb.gizmoScale) gizmoMode = "scale";
+      else if (key === kb.gizmoTranslate) {
+        if (shouldApplyGizmoModeShortcut(Boolean(stageState.selectedPath), getGizmoGate().attachable))
+          gizmoMode = "translate";
+      } else if (key === kb.gizmoRotate) {
+        if (shouldApplyGizmoModeShortcut(Boolean(stageState.selectedPath), getGizmoGate().attachable))
+          gizmoMode = "rotate";
+      } else if (key === kb.gizmoScale) {
+        if (shouldApplyGizmoModeShortcut(Boolean(stageState.selectedPath), getGizmoGate().attachable))
+          gizmoMode = "scale";
+      } else if (key === kb.gizmoToggleSpace) toggleGizmoSpace();
       // The dispatcher raises the notice; a second call here would show it twice.
       else if (key === kb.cycleCamera) void dispatchCommand(viewer, "cycle_camera", {}).catch(() => {});
     };

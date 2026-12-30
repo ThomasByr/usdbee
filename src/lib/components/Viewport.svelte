@@ -26,8 +26,10 @@
     gateCommitStageRefresh,
     getGizmoError,
     getGizmoGate,
+    gizmoPolicy,
     initGizmo,
   } from "#lib/render/gizmoCommit.svelte.js";
+  import { snapFieldValues } from "#lib/render/gizmoSettings.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
   import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
@@ -66,6 +68,12 @@
 
   const gizmoGate = $derived(getGizmoGate());
   const gizmoMessage = $derived(getGizmoError() ?? gizmoGate.message);
+
+  $effect(() => {
+    const kit = gizmoPolicy.kit;
+    if (!kit) return;
+    kit.applySettings({ space: gizmoPolicy.space, ...snapFieldValues(gizmoPolicy) });
+  });
 
   // Review fix (playhead units): the timeline works in 0..(end-start)
   // offsets; this is the boundary to the absolute USD time codes that
