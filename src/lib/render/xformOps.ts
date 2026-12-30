@@ -46,6 +46,30 @@ const CREATED_OP_TYPES: Record<GizmoMode, string> = {
 
 const RESET_TOKEN = "!resetXformStack!";
 
+// The op kind of one xformOpOrder entry: strips one leading inversion
+// flag, refuses residual "!" markers, and takes the segment after
+// "xformOp:" up to the first ":". Returns null for unsupported spellings.
+export function baseXformOpKind(entry: string): string | null {
+  let rest = entry;
+  if (rest.startsWith("!invert!")) rest = rest.slice("!invert!".length);
+  else if (rest.startsWith("!inverted!")) rest = rest.slice("!inverted!".length);
+  if (rest.startsWith("!")) return null;
+  if (!rest.startsWith("xformOp:")) return null;
+  const kind = rest.slice("xformOp:".length).split(":")[0];
+  return kind === "" ? null : kind;
+}
+
+// A copy of the prim's authored xformOpOrder tokens (empty when unauthored
+// or malformed).
+export function readXformOpOrder(attrs: AttributeInfo[]): string[] {
+  const a = attrs.find((x) => x.name === "xformOpOrder");
+  const data = a?.value.data;
+  if (Array.isArray(data) && data.every((el) => typeof el === "string")) {
+    return [...data] as string[];
+  }
+  return [];
+}
+
 function fail(error: string): { ok: false; error: string } {
   return { ok: false, error };
 }
@@ -142,8 +166,50 @@ function opMatrix(entry: string, attrs: AttributeInfo[]): { matrix: THREE.Matrix
     matrix = axisRotation(C, angle[C])
       .multiply(axisRotation(B, angle[B]))
       .multiply(axisRotation(A, angle[A]));
+  } else if (base === "transform") {
+    if (
+      !Array.isArray(data) ||
+      data.length !== 16 ||
+      !data.every((v) => typeof v === "number" && Number.isFinite(v))
+    ) {
+      return { error: `${entry} has no readable matrix4d value` };
+    }
+    matrix = new THREE.Matrix4().fromArray(data as number[]);
+  } else if (base === "translateX" || base === "translateY" || base === "translateZ") {
+    if (typeof data !== "number" || !Number.isFinite(data)) {
+      return { error: `${entry} has no readable scalar value` };
+    }
+    const t = [0, 0, 0];
+    t[base === "translateX" ? 0 : base === "translateY" ? 1 : 2] = data;
+    matrix = new THREE.Matrix4().makeTranslation(t[0], t[1], t[2]);
+  } else if (base === "scaleX" || base === "scaleY" || base === "scaleZ") {
+    if (typeof data !== "number" || !Number.isFinite(data)) {
+      return { error: `${entry} has no readable scalar value` };
+    }
+    const s = [1, 1, 1];
+    s[base === "scaleX" ? 0 : base === "scaleY" ? 1 : 2] = data;
+    matrix = new THREE.Matrix4().makeScale(s[0], s[1], s[2]);
+  } else if (base === "orient") {
+    if (
+      !Array.isArray(data) ||
+      data.length !== 4 ||
+      !data.every((v) => typeof v === "number" && Number.isFinite(v))
+    ) {
+      return { error: `${entry} has no readable quat value` };
+    }
+    const [w, x, y, z] = data as number[];
+    const imagLen = Math.hypot(x, y, z);
+    if (imagLen <= 1e-10) {
+      matrix = new THREE.Matrix4();
+    } else {
+      const angle = 2 * Math.acos(Math.min(1, Math.max(-1, w)));
+      matrix = new THREE.Matrix4().makeRotationAxis(
+        new THREE.Vector3(x / imagLen, y / imagLen, z / imagLen),
+        angle,
+      );
+    }
   } else {
-    // orient, transform, and anything unknown: refuse rather than guess.
+    // anything unknown: refuse rather than guess.
     return { error: `gizmo does not support ${entry}` };
   }
   return { matrix: inverted ? matrix.clone().invert() : matrix };

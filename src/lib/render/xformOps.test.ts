@@ -8,7 +8,14 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import type { AttributeInfo, PrimDetails } from "../stage/types";
-import { composeOpUpdate, evaluateGizmoGate, matricesClose } from "./xformOps";
+import {
+  baseXformOpKind,
+  composeOpUpdate,
+  evaluateGizmoGate,
+  matricesClose,
+  readXformOpOrder,
+  type OpWrite,
+} from "./xformOps";
 
 function attr(name: string, declared: string, vecType: string, data: unknown): AttributeInfo {
   return {
@@ -376,15 +383,14 @@ describe("composeOpUpdate", () => {
     expect(result.error).toContain("pure translation");
   });
 
-  it("refuses stacks it cannot evaluate (orient, missing values, mid-stack reset, mismatch)", () => {
-    const orient = compose([new THREE.Matrix4()]); // orient never composes here
+  it("refuses stacks it cannot evaluate (unsupported op, missing values, mid-stack reset, mismatch)", () => {
     expect(
       composeOpUpdate({
         mode: "translate",
-        order: ["xformOp:orient"],
-        attrs: [attr("xformOp:orient", "quatf", "quatf", [1, 0, 0, 0])],
-        localMatrix: orient,
-        targetLocalMatrix: orient,
+        order: ["xformOp:flip"],
+        attrs: [attr("xformOp:flip", "float3", "float3", [1, 2, 3])],
+        localMatrix: IDENTITY,
+        targetLocalMatrix: IDENTITY,
       }),
     ).toMatchObject({ ok: false });
 
@@ -484,5 +490,208 @@ describe("matricesClose", () => {
     const target = compose([translation(0, 0, 1e-9), rotZ(90), translation(1, 2, 3)]);
     expect(matricesClose(local, target)).toBe(true);
     expect(matricesClose(local, compose([translation(1, 0, 0), rotZ(90), translation(1, 2, 3)]))).toBe(false);
+  });
+});
+
+// Evaluates an xformOpOrder against attributes using only THREE (the op
+// matrices are recomputed independently of composeOpUpdate's opMatrix).
+function evalStack(order: string[], attrs: AttributeInfo[]): number[] {
+  const m = new THREE.Matrix4();
+  for (const entry of order) {
+    if (entry === "!resetXformStack!") continue;
+    const a = attrs.find((x) => x.name === entry);
+    const d = a?.value.data;
+    const base = entry.slice("xformOp:".length).split(":")[0];
+    let op: THREE.Matrix4;
+    if (base === "transform") {
+      op = new THREE.Matrix4().fromArray(d as number[]);
+    } else if (base === "translate") {
+      const v = d as number[];
+      op = translation(v[0], v[1], v[2]);
+    } else if (base === "scale") {
+      const v = d as number[];
+      op = scaleOf(v[0], v[1], v[2]);
+    } else if (base === "translateX") {
+      op = translation(d as number, 0, 0);
+    } else if (base === "translateY") {
+      op = translation(0, d as number, 0);
+    } else if (base === "translateZ") {
+      op = translation(0, 0, d as number);
+    } else if (base === "scaleX") {
+      op = scaleOf(d as number, 1, 1);
+    } else if (base === "scaleY") {
+      op = scaleOf(1, d as number, 1);
+    } else if (base === "scaleZ") {
+      op = scaleOf(1, 1, d as number);
+    } else if (base === "rotateXYZ") {
+      const v = d as number[];
+      op = new THREE.Matrix4()
+        .makeRotationZ(rad(v[2]))
+        .multiply(new THREE.Matrix4().makeRotationY(rad(v[1])))
+        .multiply(new THREE.Matrix4().makeRotationX(rad(v[0])));
+    } else if (base === "orient") {
+      const [w, x, y, z] = d as number[];
+      const imagLen = Math.hypot(x, y, z);
+      op =
+        imagLen <= 1e-10
+          ? new THREE.Matrix4()
+          : new THREE.Matrix4().makeRotationAxis(
+              new THREE.Vector3(x / imagLen, y / imagLen, z / imagLen),
+              2 * Math.acos(Math.min(1, Math.max(-1, w))),
+            );
+    } else {
+      throw new Error(`test helper does not evaluate ${entry}`);
+    }
+    m.multiply(op);
+  }
+  return m.toArray() as number[];
+}
+
+// Applies OpWrite[] onto a copy of the stack and recomposes it.
+function recomposedStack(order: string[], attrs: AttributeInfo[], writes: OpWrite[]): number[] {
+  const orderWrite = writes.find((w) => w.name === "xformOpOrder");
+  const nextOrder = orderWrite ? [...(orderWrite.data as string[])] : [...order];
+  const nextAttrs = attrs.map((a) => ({ ...a, value: { ...a.value } }));
+  for (const w of writes) {
+    if (w.name === "xformOpOrder") continue;
+    const existing = nextAttrs.find((a) => a.name === w.name);
+    if (existing) {
+      existing.value = { ...existing.value, type: w.type, data: w.data };
+    } else {
+      nextAttrs.push(attr(w.name, w.type, w.type, w.data));
+    }
+  }
+  return evalStack(nextOrder, nextAttrs);
+}
+
+describe("extended op evaluation", () => {
+  it("solves around matrix4d xformOp:transform via sibling TRS target", () => {
+    const M = new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(1, 2, 3);
+    const order = ["xformOp:transform"];
+    const attrs = [attr("xformOp:transform", "matrix4d", "matrix4d", M.toArray())];
+    const localMatrix = M.toArray() as number[];
+    const target = new THREE.Matrix4().makeTranslation(5, 0, 0).multiply(M);
+    const targetLocalMatrix = target.toArray() as number[];
+    const res = composeOpUpdate({ mode: "translate", order, attrs, localMatrix, targetLocalMatrix });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const w = res.writes.find((x) => x.name === "xformOp:translate");
+    expect(w).toBeDefined();
+    expect(Array.isArray(w?.data)).toBe(true);
+    expect(matricesClose(recomposedStack(order, attrs, res.writes), targetLocalMatrix)).toBe(true);
+    expect(order).toEqual(["xformOp:transform"]);
+  });
+
+  it.each([
+    ["xformOp:translateX", 0],
+    ["xformOp:translateY", 1],
+    ["xformOp:translateZ", 2],
+  ])("solves single-axis %s via sibling translate op", (name, axis) => {
+    const offset = [0, 0, 0];
+    offset[axis] = 4;
+    const localMatrix = translation(offset[0], offset[1], offset[2]).toArray() as number[];
+    const targetLocalMatrix = translation(7, 8, 9).toArray() as number[];
+    const order = [name];
+    const attrs = [attr(name, "float", "float", 4)];
+    const res = composeOpUpdate({ mode: "translate", order, attrs, localMatrix, targetLocalMatrix });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(matricesClose(recomposedStack(order, attrs, res.writes), targetLocalMatrix)).toBe(true);
+  });
+
+  it.each([
+    ["xformOp:scaleX", 0],
+    ["xformOp:scaleY", 1],
+    ["xformOp:scaleZ", 2],
+  ])("solves single-axis %s and keeps other axes at 1", (name, axis) => {
+    const localScales = [1, 1, 1];
+    localScales[axis] = 2;
+    const targetScales = [1, 1, 1];
+    targetScales[axis] = 3;
+    const localMatrix = scaleOf(localScales[0], localScales[1], localScales[2]).toArray() as number[];
+    const targetLocalMatrix = scaleOf(
+      targetScales[0],
+      targetScales[1],
+      targetScales[2],
+    ).toArray() as number[];
+    const order = [name];
+    const attrs = [attr(name, "float", "float", 2)];
+    const res = composeOpUpdate({ mode: "scale", order, attrs, localMatrix, targetLocalMatrix });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(matricesClose(recomposedStack(order, attrs, res.writes), targetLocalMatrix)).toBe(true);
+  });
+
+  it("evaluates orient unit and non-unit quats with Rust from_quat formula", () => {
+    const unit = Math.SQRT1_2;
+    const rotX90 = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+    const unitAttrs = [attr("xformOp:orient", "quatd", "quatd", [unit, unit, 0, 0])];
+    const unitTarget = new THREE.Matrix4().makeTranslation(3, 0, 0).multiply(rotX90);
+    const unitRes = composeOpUpdate({
+      mode: "translate",
+      order: ["xformOp:orient"],
+      attrs: unitAttrs,
+      localMatrix: rotX90.toArray() as number[],
+      targetLocalMatrix: unitTarget.toArray() as number[],
+    });
+    expect(unitRes.ok).toBe(true);
+    if (!unitRes.ok) return;
+    expect(
+      matricesClose(
+        recomposedStack(["xformOp:orient"], unitAttrs, unitRes.writes),
+        unitTarget.toArray() as number[],
+      ),
+    ).toBe(true);
+
+    const localAngle = 2 * Math.acos(0.8);
+    const nonUnitLocal = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), localAngle);
+    const nonUnitTarget = new THREE.Matrix4().makeRotationZ(0.2).multiply(nonUnitLocal);
+    const nonUnitAttrs = [attr("xformOp:orient", "quatd", "quatd", [0.8, 0.8, 0, 0])];
+    const nonUnitRes = composeOpUpdate({
+      mode: "rotate",
+      order: ["xformOp:orient"],
+      attrs: nonUnitAttrs,
+      localMatrix: nonUnitLocal.toArray() as number[],
+      targetLocalMatrix: nonUnitTarget.toArray() as number[],
+    });
+    expect(nonUnitRes.ok).toBe(true);
+    if (!nonUnitRes.ok) return;
+    expect(nonUnitRes.writes.some((w) => w.name !== "xformOpOrder")).toBe(true);
+    expect(
+      matricesClose(
+        recomposedStack(["xformOp:orient"], nonUnitAttrs, nonUnitRes.writes),
+        nonUnitTarget.toArray() as number[],
+      ),
+    ).toBe(true);
+
+    const identityAttrs = [attr("xformOp:orient", "quatd", "quatd", [0.5, 0, 0, 0])];
+    const identityRes = composeOpUpdate({
+      mode: "translate",
+      order: ["xformOp:orient"],
+      attrs: identityAttrs,
+      localMatrix: IDENTITY,
+      targetLocalMatrix: IDENTITY,
+    });
+    expect(identityRes.ok).toBe(true);
+    if (!identityRes.ok) return;
+    expect(
+      matricesClose(recomposedStack(["xformOp:orient"], identityAttrs, identityRes.writes), IDENTITY),
+    ).toBe(true);
+  });
+
+  it("baseXformOpKind and readXformOpOrder follow exact spellings", () => {
+    expect(baseXformOpKind("xformOp:translate:pivot")).toBe("translate");
+    expect(baseXformOpKind("!invert!xformOp:transform")).toBe("transform");
+    expect(baseXformOpKind("!inverted!xformOp:scale")).toBe("scale");
+    expect(baseXformOpKind("!resetXformStack!")).toBeNull();
+    expect(baseXformOpKind("xformOpOrder")).toBeNull();
+    expect(baseXformOpKind("xformOp:")).toBeNull();
+
+    const data = ["xformOp:translate", "xformOp:scale"];
+    const got = readXformOpOrder([attr("xformOpOrder", "token_array", "token_array", data)]);
+    expect(got).toEqual(["xformOp:translate", "xformOp:scale"]);
+    expect(got).not.toBe(data);
+    expect(readXformOpOrder([])).toEqual([]);
+    expect(readXformOpOrder([attr("xformOpOrder", "token_array", "token_array", null)])).toEqual([]);
   });
 });

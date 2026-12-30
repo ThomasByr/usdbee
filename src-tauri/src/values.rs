@@ -513,6 +513,14 @@ pub fn value_payload_to_sdf(payload: &ValuePayload) -> Result<Value, String> {
             let (x, y, z) = payload_vec3(payload)?;
             Value::Vec3d(gf::Vec3d { x, y, z })
         }
+        "half3" | "vec3h" => {
+            let (x, y, z) = payload_vec3(payload)?;
+            Value::Vec3h(gf::vec3h(
+                gf::f16::from_f32(checked_f32(payload, x, F16_MAX_ABS)?),
+                gf::f16::from_f32(checked_f32(payload, y, F16_MAX_ABS)?),
+                gf::f16::from_f32(checked_f32(payload, z, F16_MAX_ABS)?),
+            ))
+        }
         "token_array" => Value::TokenVec(
             payload
                 .data
@@ -2004,6 +2012,52 @@ mod tests {
             .unwrap_or_else(|e| panic!("{} should convert: {}", r#type, e));
             assert_eq!(converted, expected, "{}", r#type);
         }
+    }
+
+    #[test]
+    fn half3_and_vec3h_payloads_convert_and_check_range() {
+        let converted = value_payload_to_sdf(&ValuePayload {
+            r#type: "half3".to_string(),
+            data: json!([1.5, -2.0, 0.25]),
+            truncated: None,
+            count: None,
+        })
+        .expect("half3 should convert");
+        match converted {
+            Value::Vec3h(v) => {
+                assert_eq!(v.x.to_f32(), 1.5);
+                assert_eq!(v.y.to_f32(), -2.0);
+                assert_eq!(v.z.to_f32(), 0.25);
+            }
+            other => panic!("expected Vec3h, got {:?}", other),
+        }
+
+        let vec3h = value_payload_to_sdf(&ValuePayload {
+            r#type: "vec3h".to_string(),
+            data: json!([0.5, 0.5, 0.5]),
+            truncated: None,
+            count: None,
+        })
+        .expect("vec3h should convert");
+        assert!(matches!(vec3h, Value::Vec3h(_)));
+
+        let overflow = value_payload_to_sdf(&ValuePayload {
+            r#type: "half3".to_string(),
+            data: json!([70000.0, 0.0, 0.0]),
+            truncated: None,
+            count: None,
+        })
+        .expect_err("half3 overflow must refuse");
+        assert!(overflow.contains("half3"), "{}", overflow);
+
+        let null_data = value_payload_to_sdf(&ValuePayload {
+            r#type: "half3".to_string(),
+            data: json!(null),
+            truncated: None,
+            count: None,
+        })
+        .expect_err("half3 null data must refuse");
+        assert!(null_data.contains("half3"), "{}", null_data);
     }
 
     #[test]
