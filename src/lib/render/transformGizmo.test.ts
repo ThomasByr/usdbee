@@ -693,3 +693,65 @@ describe("snap translate and scale relative to drag start", () => {
     expect(Math.max(...thirtyDeg.map((d) => Math.abs(d)))).toBeGreaterThan(60);
   });
 });
+
+describe("TransformGizmo focus position and visibility", () => {
+  it("anchorWorldPosition returns anchor position in world and isVisible true while attached", () => {
+    const gizmo = makeGizmo();
+    try {
+      const world = new THREE.Matrix4().makeTranslation(0.4, 0.5, 0.6);
+      const anchor = new THREE.Vector3(2.5, 1.25, -3);
+      gizmo.attach(world, anchor);
+      expect(gizmo.isVisible).toBe(true);
+      const pos = gizmo.anchorWorldPosition!;
+      expect(pos.x).toBeCloseTo(2.5, 6);
+      expect(pos.y).toBeCloseTo(1.25, 6);
+      expect(pos.z).toBeCloseTo(-3, 6);
+      const worldOrigin = new THREE.Vector3().setFromMatrixPosition(world);
+      expect(pos.distanceTo(worldOrigin)).toBeGreaterThan(1);
+      const p1 = gizmo.anchorWorldPosition!;
+      const p2 = gizmo.anchorWorldPosition!;
+      expect(p1).not.toBe(p2);
+      p1.set(99, 99, 99);
+      expect(gizmo.anchorWorldPosition!.x).toBeCloseTo(2.5, 6);
+    } finally {
+      gizmo.dispose();
+    }
+  });
+
+  it("anchorWorldPosition tracks proxy position changes after attach", () => {
+    const gizmo = makeGizmo();
+    try {
+      const world = new THREE.Matrix4().makeTranslation(0.4, 0.5, 0.6);
+      gizmo.attach(world, new THREE.Vector3(2.5, 1.25, -3));
+      const proxy = gizmo.controls.object!;
+      proxy.position.set(-1, 2, 3);
+      proxy.updateMatrix();
+      const pos = gizmo.anchorWorldPosition!;
+      expect(pos.x).toBeCloseTo(-1, 6);
+      expect(pos.y).toBeCloseTo(2, 6);
+      expect(pos.z).toBeCloseTo(3, 6);
+    } finally {
+      gizmo.dispose();
+    }
+  });
+
+  it("isVisible false and anchorWorldPosition null when detached or helper hidden", () => {
+    const gizmo = makeGizmo();
+    try {
+      const world = new THREE.Matrix4().makeTranslation(0.4, 0.5, 0.6);
+      const anchor = new THREE.Vector3(2.5, 1.25, -3);
+      gizmo.attach(world, anchor);
+      gizmo.detach();
+      expect(gizmo.isVisible).toBe(false);
+      expect(gizmo.anchorWorldPosition).toBeNull();
+      gizmo.attach(world, anchor);
+      expect(gizmo.isVisible).toBe(true);
+      gizmo.controls.getHelper().visible = false;
+      expect(gizmo.isVisible).toBe(false);
+      expect(gizmo.anchorWorldPosition).toBeNull();
+      gizmo.controls.getHelper().visible = true;
+    } finally {
+      gizmo.dispose();
+    }
+  });
+});

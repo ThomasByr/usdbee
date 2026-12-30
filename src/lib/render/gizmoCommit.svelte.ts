@@ -126,6 +126,17 @@ export function toggleGizmoSnap(): void {
   applyGizmoSettingsToKit();
 }
 
+const FOCUS_GIZMO_TURN_DURATION_MS = 300;
+
+export function focusCameraOnGizmo(): boolean {
+  const gizmo = gizmoPolicy.kit;
+  const viewer = gizmoViewer;
+  if (!gizmo || !viewer || !gizmo.isVisible || gizmo.controls.dragging) return false;
+  const world = gizmo.anchorWorldPosition;
+  if (!world) return false;
+  return viewer.focusCameraOnPoint(world, FOCUS_GIZMO_TURN_DURATION_MS);
+}
+
 export function setGizmoPivotMode(mode: PivotMode): void {
   gizmoPolicy.pivotMode = mode;
   saveCurrentGizmoSettings();

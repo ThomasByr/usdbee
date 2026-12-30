@@ -39,6 +39,8 @@ export interface BridgeViewer {
   selectionHelper: THREE.Box3Helper | null;
   camera: THREE.Camera;
   controls: { target: THREE.Vector3; update: () => void };
+  // Cancels any in-flight focus tween before another camera command writes pose.
+  cancelCameraFocus?(): void;
   fov: number;
   pinnedCamera: { position: THREE.Vector3; target: THREE.Vector3 } | null;
   // F6: the camera prim the view is framed from (free camera = null) and the
@@ -257,6 +259,7 @@ function setCamera(viewer: BridgeViewer, args: Record<string, unknown>) {
   if (!position && !target && fov === null) throw new Error("set_camera needs position, target or fov");
 
   if (position || target) {
+    viewer.cancelCameraFocus?.();
     saveView(viewer);
     if (position) viewer.camera.position.fromArray(position);
     if (target) viewer.controls.target.fromArray(target);
@@ -323,6 +326,7 @@ function lookThroughCamera(viewer: BridgeViewer, args: Record<string, unknown>) 
   // Keep the framing distance the viewer had, so the look-through lands with
   // comparable context instead of on the camera prim itself.
   const distance = viewer.controls.target.distanceTo(viewer.camera.position) || viewer.sceneSize;
+  viewer.cancelCameraFocus?.();
   saveView(viewer);
   viewer.camera.position.copy(position);
   viewer.controls.target.copy(position).addScaledVector(forward, distance);
@@ -357,6 +361,7 @@ function releaseCamera(viewer: BridgeViewer) {
   // No saved view: nothing to restore, and that is not an error (a second
   // click on Free camera, or a release after an orbit).
   if (!saved) return { ok: true, released: false, fov: viewer.fov };
+  viewer.cancelCameraFocus?.();
   viewer.camera.position.copy(saved.position);
   viewer.controls.target.copy(saved.target);
   viewer.fov = saved.fov;

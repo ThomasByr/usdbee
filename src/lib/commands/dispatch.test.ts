@@ -767,3 +767,57 @@ describe("select_node prototype paths", () => {
     expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("camera commands cancel active focus tween", () => {
+  type Cancelable = { cancelCameraFocus: ReturnType<typeof vi.fn> };
+
+  it("set_camera pose change and release_camera restore cancel active focus", async () => {
+    const view = viewer();
+    const cancelSpy = vi.fn();
+    (view as unknown as Cancelable).cancelCameraFocus = cancelSpy;
+
+    await dispatchCommand(view, "set_camera", { position: [1, 2, 3], target: [0, 0, 0] });
+    expect(cancelSpy).toHaveBeenCalled();
+
+    cancelSpy.mockClear();
+    view.savedView = {
+      position: new THREE.Vector3(0, 1, 5),
+      target: new THREE.Vector3(0, 0, 0),
+      fov: 75,
+      near: 0.1,
+      far: 100,
+    };
+    await dispatchCommand(view, "release_camera", {});
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+    cancelSpy.mockClear();
+    view.savedView = null;
+    await dispatchCommand(view, "release_camera", {});
+    expect(cancelSpy).not.toHaveBeenCalled();
+  });
+
+  it("look_through_camera cancels active focus while an fov-only set_camera does not", async () => {
+    const view = viewer();
+    const cancelSpy = vi.fn();
+    (view as unknown as Cancelable).cancelCameraFocus = cancelSpy;
+    const cam: CameraInfo = {
+      path: "/World/Cam_wide",
+      name: "Cam_wide",
+      projection: "perspective",
+      focal_length: 24,
+      horizontal_aperture: 36,
+      vertical_aperture: 24,
+      clipping_range: [1, 1000],
+      world_transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 2, -5, 1],
+    };
+    view.stageCameras = [cam];
+    view.camera.position.set(0, 0, 10);
+
+    await dispatchCommand(view, "look_through_camera", { path: cam.path });
+    expect(cancelSpy).toHaveBeenCalled();
+
+    cancelSpy.mockClear();
+    await dispatchCommand(view, "set_camera", { fov: 50 });
+    expect(cancelSpy).not.toHaveBeenCalled();
+  });
+});

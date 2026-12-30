@@ -213,6 +213,16 @@ export class TransformGizmo {
     return this.controls.axis != null;
   }
 
+  get isVisible(): boolean {
+    return this.controls.object === this.proxy && this.controls.getHelper().visible;
+  }
+
+  get anchorWorldPosition(): THREE.Vector3 | null {
+    if (!this.isVisible) return null;
+    this.proxy.updateWorldMatrix(true, false);
+    return this.proxy.getWorldPosition(new THREE.Vector3());
+  }
+
   detach(): void {
     this.controls.detach();
   }

@@ -24,6 +24,7 @@
   } from "#lib/render/sceneIntegration.js";
   import {
     disposeGizmo,
+    focusCameraOnGizmo,
     gateCommitStageRefresh,
     getGizmoError,
     getGizmoGate,
@@ -31,6 +32,13 @@
     initGizmo,
     setGizmoPrototypeContext,
   } from "#lib/render/gizmoCommit.svelte.js";
+  import {
+    FOCUS_EYE_FADE_MS,
+    createFocusEyeActivity,
+    gizmoEyeScreenPosition,
+    isFocusEyeAwake,
+    stepFocusEyeActivity,
+  } from "#lib/render/gizmoFocusEye.js";
   import { findPrototypeContext, representativeRenderPath } from "#lib/render/prototypeGizmo.js";
   import { computeOrbitPivotCenter } from "#lib/render/orbitTarget.js";
   import { snapFieldValues } from "#lib/render/gizmoSettings.js";
@@ -58,6 +66,7 @@
   import Toolbar from "./Toolbar.svelte";
   import AudioVolumeControl from "./AudioVolumeControl.svelte";
   import { blurAfterMouseActivation, blurAfterPointerDrag } from "./focus.js";
+  import Icon from "./icons/Icon.svelte";
   import CameraNotice from "./CameraNotice.svelte";
   import CompatNotice from "./CompatNotice.svelte";
 
@@ -81,6 +90,11 @@
   } = $props();
 
   let canvas: HTMLCanvasElement;
+
+  let focusEyeRevealed = $state(false);
+  let focusEyeX = $state(0);
+  let focusEyeY = $state(0);
+  let focusEyeHoveringIcon = false;
 
   let manifestCache = $state<RenderNode[] | null>(null);
   let manifestCacheStage = $state<number | null>(null);
@@ -591,12 +605,73 @@
       }),
     ];
 
+    let focusEyeRaf = 0;
+    let focusEyeModifierHeld = false;
+    let focusEyePointerInViewport = false;
+    let focusEyeLastAwakeAt = -Infinity;
+    let focusEyeActivity = createFocusEyeActivity(performance.now());
+    const onFocusEyeKey = (event: KeyboardEvent) => {
+      if (event.key === "Control" || event.key === "Meta") focusEyeModifierHeld = event.type === "keydown";
+    };
+    const onFocusEyeWindowBlur = () => {
+      focusEyeModifierHeld = false;
+      focusEyePointerInViewport = false;
+    };
+    const onFocusEyeEnter = () => {
+      focusEyePointerInViewport = true;
+    };
+    const onFocusEyeLeave = () => {
+      focusEyePointerInViewport = false;
+    };
+    const tickFocusEye = () => {
+      const now = performance.now();
+      const g = gizmoPolicy.kit;
+      const world = g && g.isVisible ? g.anchorWorldPosition : null;
+      const hoveringGizmo =
+        !!g && !!world && focusEyePointerInViewport && (g.isHoveringAxis || g.controls.dragging);
+      focusEyeActivity = stepFocusEyeActivity(
+        focusEyeActivity,
+        {
+          hoveringGizmo,
+          hoveringIcon: focusEyeHoveringIcon,
+          modifierHeld: focusEyeModifierHeld,
+        },
+        now,
+      );
+      const cam = viewer.camera;
+      let nextAwake = false;
+      if (world && cam) {
+        const pos = gizmoEyeScreenPosition(world, cam, canvas.clientWidth || 1, canvas.clientHeight || 1);
+        const awake = pos.visible && isFocusEyeAwake(focusEyeActivity, now);
+        if (awake) focusEyeLastAwakeAt = now;
+        nextAwake = awake;
+        if (pos.visible && (awake || now - focusEyeLastAwakeAt <= FOCUS_EYE_FADE_MS)) {
+          focusEyeX = pos.x;
+          focusEyeY = pos.y;
+        }
+      }
+      if (focusEyeRevealed !== nextAwake) focusEyeRevealed = nextAwake;
+      focusEyeRaf = requestAnimationFrame(tickFocusEye);
+    };
+    window.addEventListener("keydown", onFocusEyeKey);
+    window.addEventListener("keyup", onFocusEyeKey);
+    window.addEventListener("blur", onFocusEyeWindowBlur);
+    canvas.addEventListener("pointerenter", onFocusEyeEnter);
+    canvas.addEventListener("pointerleave", onFocusEyeLeave);
+    focusEyeRaf = requestAnimationFrame(tickFocusEye);
+
     return () => {
       disposed = true;
       setBridgeViewer(null);
       stopBridge?.();
       stopKeepAlive?.();
       unlisteners.forEach((u) => u.then((f) => f()));
+      cancelAnimationFrame(focusEyeRaf);
+      window.removeEventListener("keydown", onFocusEyeKey);
+      window.removeEventListener("keyup", onFocusEyeKey);
+      window.removeEventListener("blur", onFocusEyeWindowBlur);
+      canvas.removeEventListener("pointerenter", onFocusEyeEnter);
+      canvas.removeEventListener("pointerleave", onFocusEyeLeave);
       disposeGizmo();
       setGizmoPrototypeContext(null, null);
       disposeAudioManager();
@@ -619,6 +694,26 @@
   <CompatNotice {onOpenRenderingSettings} />
 
   <canvas bind:this={canvas} class="webgl-canvas" class:visible={!!loadOrchestrator.rootFile}></canvas>
+
+  <button
+    type="button"
+    class="gizmo-focus-eye"
+    class:revealed={focusEyeRevealed}
+    style={`transform: translate(${focusEyeX}px, ${focusEyeY}px) translate(-50%, -50%)`}
+    data-testid="gizmo-focus-eye"
+    aria-label="Focus camera on gizmo (Ctrl+F)"
+    title="Focus camera on gizmo (Ctrl+F)"
+    tabindex={focusEyeRevealed ? 0 : -1}
+    onpointerenter={() => (focusEyeHoveringIcon = true)}
+    onpointerleave={() => (focusEyeHoveringIcon = false)}
+    onpointerdown={(event) => event.stopPropagation()}
+    onclick={(event) => {
+      focusCameraOnGizmo();
+      blurAfterMouseActivation(event);
+    }}
+  >
+    <Icon name="eye" size={14} />
+  </button>
 
   {#if viewer.hasAnimation || renderState.hasAudio}
     <div class="timeline-row">
@@ -728,6 +823,32 @@
 
   .webgl-canvas.visible {
     display: block;
+  }
+
+  .gizmo-focus-eye {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--overlay-strong);
+    color: var(--overlay-text);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms ease;
+  }
+
+  .gizmo-focus-eye.revealed {
+    opacity: 1;
+    pointer-events: auto;
   }
 
   .timeline-row {

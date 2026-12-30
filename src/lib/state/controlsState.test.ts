@@ -199,3 +199,60 @@ describe("selectionModifier preference", () => {
     expect(controlsState.selectionModifier).toBe("mod");
   });
 });
+
+describe("focusGizmo keybinding", () => {
+  it("binds focusGizmo to mod+f by default without collisions and matches Ctrl/Cmd+f", async () => {
+    const { matchesBinding } = await import("../utils/keys.js");
+    expect(DEFAULT_KEYBINDINGS.focusGizmo).toBe("mod+f");
+    const values = Object.values(DEFAULT_KEYBINDINGS);
+    expect(new Set(values).size).toBe(values.length);
+    expect(
+      matchesBinding(
+        new KeyboardEvent("keydown", { key: "f", ctrlKey: true }),
+        controlsState.keybindings.focusGizmo,
+      ),
+    ).toBe(true);
+    expect(
+      matchesBinding(
+        new KeyboardEvent("keydown", { key: "f", metaKey: true }),
+        controlsState.keybindings.focusGizmo,
+      ),
+    ).toBe(true);
+    expect(
+      matchesBinding(new KeyboardEvent("keydown", { key: "f" }), controlsState.keybindings.focusGizmo),
+    ).toBe(false);
+    expect(
+      matchesBinding(
+        new KeyboardEvent("keydown", { key: "f", ctrlKey: true, shiftKey: true }),
+        controlsState.keybindings.focusGizmo,
+      ),
+    ).toBe(false);
+  });
+
+  it("applies default focusGizmo binding to an older saved keybinding blob that omits it", () => {
+    localStorage.setItem("usdbee_keybindings", JSON.stringify({ gizmoToggleSpace: "v" }));
+    loadControlPreferences();
+    expect(controlsState.keybindings.focusGizmo).toBe("mod+f");
+    expect(controlsState.keybindings.gizmoToggleSpace).toBe("v");
+  });
+
+  it("loads custom stored focusGizmo binding and persists it on save", async () => {
+    const { matchesBinding } = await import("../utils/keys.js");
+    localStorage.setItem("usdbee_keybindings", JSON.stringify({ focusGizmo: "f" }));
+    loadControlPreferences();
+    expect(controlsState.keybindings.focusGizmo).toBe("f");
+    expect(
+      matchesBinding(new KeyboardEvent("keydown", { key: "f" }), controlsState.keybindings.focusGizmo),
+    ).toBe(true);
+    saveKeybindings();
+    expect(JSON.parse(localStorage.getItem("usdbee_keybindings")!).focusGizmo).toBe("f");
+  });
+
+  it("resetKeybindings restores default focusGizmo binding in place on shared keybindings object", () => {
+    const ref = controlsState.keybindings;
+    controlsState.keybindings.focusGizmo = "f";
+    resetKeybindings();
+    expect(controlsState.keybindings).toBe(ref);
+    expect(controlsState.keybindings.focusGizmo).toBe("mod+f");
+  });
+});

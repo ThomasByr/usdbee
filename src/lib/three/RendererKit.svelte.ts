@@ -22,6 +22,8 @@ import { gpuNameFromRenderer } from "#lib/three/gpuName.js";
 import {
   applyRigidOrbitAroundPivot,
   applyYawAtCameraInPlace,
+  computeLookAtQuaternion,
+  easeOutCubic,
   isOrbitPress,
 } from "#lib/render/orbitTarget.js";
 
@@ -29,6 +31,13 @@ import {
 const CAMERA_POSE_EPSILON = 1e-6;
 const MIN_CAMERA_PIVOT_DISTANCE = 1e-4;
 const orbitForwardScratch = new THREE.Vector3();
+
+interface CameraFocusTurn {
+  from: THREE.Quaternion;
+  to: THREE.Quaternion;
+  startedAt: number;
+  durationMs: number;
+}
 
 export class RendererKit {
   canvas: HTMLCanvasElement | null = null;
@@ -134,6 +143,10 @@ export class RendererKit {
   private wasPlaying = false;
   private hasShownWindow = false;
   private resizeObserver: ResizeObserver | null = null;
+  private cameraFocusTurn: CameraFocusTurn | null = null;
+  private readonly onUserCameraFocusCancel = () => {
+    this.cancelCameraFocus();
+  };
   public keysPressed = new Set<string>();
   public showExportModal = $state(false);
 
@@ -265,12 +278,16 @@ export class RendererKit {
       this.orbitPointerId = -1;
     };
     canvas.addEventListener("pointerdown", onPointerDown);
+    canvas.addEventListener("pointerdown", this.onUserCameraFocusCancel);
+    canvas.addEventListener("wheel", this.onUserCameraFocusCancel, { passive: true });
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", clearOrbit);
     window.addEventListener("blur", clearOrbit);
     this.removeOrbitListeners = () => {
       canvas.removeEventListener("pointerdown", onPointerDown);
+      canvas.removeEventListener("pointerdown", this.onUserCameraFocusCancel);
+      canvas.removeEventListener("wheel", this.onUserCameraFocusCancel);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", clearOrbit);
@@ -451,6 +468,7 @@ export class RendererKit {
       if (moved) this.camera.updateProjectionMatrix();
     }
     this.lastNavTime = performance.now();
+    this.advanceCameraFocus(performance.now());
 
     if (
       (this.controls && !this.controls.enabled) ||
@@ -567,11 +585,111 @@ export class RendererKit {
     if (this.resizeObserver) this.resizeObserver.disconnect();
   }
 
+  public get isFocusingCamera(): boolean {
+    return this.cameraFocusTurn !== null;
+  }
+
+  public cancelCameraFocus(): void {
+    this.cameraFocusTurn = null;
+  }
+
+  private hasNavKeyPressed(): boolean {
+    const kb = controlsState.keybindings;
+    return (
+      this.keysPressed.has(kb.forward) ||
+      this.keysPressed.has(kb.backward) ||
+      this.keysPressed.has(kb.left) ||
+      this.keysPressed.has(kb.right) ||
+      this.keysPressed.has(kb.up) ||
+      this.keysPressed.has(kb.down) ||
+      this.keysPressed.has(kb.turnLeft) ||
+      this.keysPressed.has(kb.turnRight)
+    );
+  }
+
+  public focusCameraOnPoint(target: THREE.Vector3, durationMs = 300): boolean {
+    if (
+      !this.camera ||
+      !this.controls ||
+      this.controls.enabled === false ||
+      this.activeCameraIndex >= 0 ||
+      this.orbitDragging
+    )
+      return false;
+    if (this.camera.position.distanceTo(target) < MIN_CAMERA_PIVOT_DISTANCE) return false;
+
+    // Drop pending OrbitControls damping inertia so update() never moves camera position or target mid-turn.
+    const damping = this.controls as unknown as {
+      _sphericalDelta?: THREE.Spherical;
+      _panOffset?: THREE.Vector3;
+      _scale?: number;
+    };
+    damping._sphericalDelta?.set(0, 0, 0);
+    damping._panOffset?.set(0, 0, 0);
+    if (damping._scale !== undefined) damping._scale = 1;
+
+    const to = computeLookAtQuaternion(this.camera.position, target, this.camera.up);
+    // Like any deliberate orbit: focused view owns the camera from now on, not an old pin.
+    this.pinnedCamera = null;
+    this.pinnedCameraPath = null;
+    this.savedView = null;
+    this.orbitPivotCenter.copy(target);
+
+    if (durationMs <= 0) {
+      this.cameraFocusTurn = null;
+      this.camera.quaternion.copy(to);
+      this.syncOrbitControlTarget();
+      this.controls.update();
+      requestShadowUpdate();
+      return true;
+    }
+
+    this.cameraFocusTurn = {
+      from: this.camera.quaternion.clone(),
+      to,
+      startedAt: performance.now(),
+      durationMs,
+    };
+    requestShadowUpdate();
+    return true;
+  }
+
+  public advanceCameraFocus(nowMs: number = performance.now()): boolean {
+    const turn = this.cameraFocusTurn;
+    if (!turn) return false;
+    if (
+      !this.camera ||
+      !this.controls ||
+      this.activeCameraIndex >= 0 ||
+      this.orbitDragging ||
+      this.hasNavKeyPressed()
+    ) {
+      this.cameraFocusTurn = null;
+      return false;
+    }
+
+    const u = (nowMs - turn.startedAt) / turn.durationMs;
+    if (u >= 1) {
+      this.cameraFocusTurn = null;
+      this.camera.quaternion.copy(turn.to);
+      this.syncOrbitControlTarget();
+      this.controls.update();
+      requestShadowUpdate();
+      return false;
+    }
+
+    this.camera.quaternion.slerpQuaternions(turn.from, turn.to, easeOutCubic(u));
+    this.syncOrbitControlTarget();
+    requestShadowUpdate();
+    return true;
+  }
+
   public setOrbitPivotCenter(center: THREE.Vector3): void {
     this.orbitPivotCenter.copy(center);
   }
 
   public resetOrbitPivotToTarget(): void {
+    this.cancelCameraFocus();
     if (!this.controls) return;
     this.orbitPivotCenter.copy(this.controls.target);
   }
@@ -585,6 +703,7 @@ export class RendererKit {
       this.orbitBlockedProvider?.()
     )
       return;
+    this.cancelCameraFocus();
     const radius = this.camera.position.distanceTo(this.orbitPivotCenter);
     if (radius < MIN_CAMERA_PIVOT_DISTANCE) return;
     applyRigidOrbitAroundPivot(
@@ -614,6 +733,7 @@ export class RendererKit {
   }
 
   public resetCameraView() {
+    this.cancelCameraFocus();
     if (!this.camera || !this.controls || !this.sceneSize) return;
 
     // Reset View wins over a bridge pin: otherwise the next rebuild puts the

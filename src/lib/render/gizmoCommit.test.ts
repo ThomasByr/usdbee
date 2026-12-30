@@ -1747,3 +1747,89 @@ describe("gizmo prototype and mid-drag commit edge cases", () => {
     expect(detachSpy).toHaveBeenCalled();
   });
 });
+
+describe("focusCameraOnGizmo", () => {
+  afterEach(() => {
+    disposeGizmo();
+  });
+
+  async function callFocus(): Promise<boolean> {
+    const mod = (await import("./gizmoCommit.svelte.js")) as any;
+    return mod.focusCameraOnGizmo();
+  }
+
+  function viewerWithSpy(node: THREE.Object3D | null = new THREE.Object3D()) {
+    const viewer = makeViewer(node);
+    const spy = vi.fn(() => true);
+    (viewer as any).focusCameraOnPoint = spy;
+    return { viewer, spy };
+  }
+
+  it("returns false without focusing when no gizmo kit is attached", async () => {
+    const { viewer, spy } = viewerWithSpy();
+    setGizmoPrototypeContext(null, null);
+    initGizmo(viewer, () => "translate");
+    disposeGizmo();
+    expect(gizmoPolicy.kit).toBeNull();
+    expect(await callFocus()).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("focuses toward attached gizmo anchor world position with 300ms duration", async () => {
+    const { viewer, spy } = viewerWithSpy();
+    setGizmoPrototypeContext(null, null);
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.attach(new THREE.Matrix4().makeTranslation(0, 0, 0), new THREE.Vector3(2.5, 1.25, -3));
+    expect(await callFocus()).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const call = spy.mock.calls[0] as unknown as [THREE.Vector3, number];
+    expect(call[0].x).toBeCloseTo(2.5, 6);
+    expect(call[0].y).toBeCloseTo(1.25, 6);
+    expect(call[0].z).toBeCloseTo(-3, 6);
+    expect(call[1]).toBe(300);
+  });
+
+  it("uses gizmo proxy position (multi pivot) rather than selected node origin", async () => {
+    const node = new THREE.Object3D();
+    node.position.set(9, 9, 9);
+    node.updateMatrixWorld(true);
+    const { viewer, spy } = viewerWithSpy(node);
+    setGizmoPrototypeContext(null, null);
+    initGizmo(viewer, () => "translate");
+    const multiCenter = new THREE.Vector3(-4, 0.5, 2);
+    gizmoPolicy.kit!.attach(new THREE.Matrix4().makeTranslation(9, 9, 9), multiCenter);
+    expect(await callFocus()).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+    const call = spy.mock.calls[0] as unknown as [THREE.Vector3, number];
+    expect(call[0].x).toBeCloseTo(-4, 6);
+    expect(call[0].y).toBeCloseTo(0.5, 6);
+    expect(call[0].z).toBeCloseTo(2, 6);
+    expect(call[0].x).not.toBeCloseTo(9, 1);
+  });
+
+  it("returns false without focusing while gizmo is being dragged", async () => {
+    const { viewer, spy } = viewerWithSpy();
+    setGizmoPrototypeContext(null, null);
+    initGizmo(viewer, () => "translate");
+    const kit = gizmoPolicy.kit!;
+    kit.attach(new THREE.Matrix4().makeTranslation(0, 0, 0), new THREE.Vector3(1, 2, 3));
+    kit.controls.dragging = true;
+    try {
+      expect(await callFocus()).toBe(false);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      kit.controls.dragging = false;
+    }
+  });
+
+  it("returns false when gizmo is detached", async () => {
+    const { viewer, spy } = viewerWithSpy();
+    setGizmoPrototypeContext(null, null);
+    initGizmo(viewer, () => "translate");
+    const kit = gizmoPolicy.kit!;
+    kit.attach(new THREE.Matrix4().makeTranslation(0, 0, 0), new THREE.Vector3(1, 2, 3));
+    kit.detach();
+    expect(await callFocus()).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+  });
+});

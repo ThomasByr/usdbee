@@ -194,3 +194,52 @@ describe("applyYawAtCameraInPlace", () => {
     expect(pivot.toArray()).toEqual([4, 5, 6]);
   });
 });
+
+describe("focus look-at helpers", () => {
+  it("computeLookAtQuaternion aims camera -Z forward directly at target", async () => {
+    const mod = (await import("./orbitTarget.js")) as any;
+    const pos = new THREE.Vector3(3, 4, 12);
+    const target = new THREE.Vector3(-1, 2, 0);
+    const up = new THREE.Vector3(0, 1, 0);
+    const q = mod.computeLookAtQuaternion(pos, target, up);
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+    const expected = target.clone().sub(pos).normalize();
+    expect(forward.x).toBeCloseTo(expected.x, 8);
+    expect(forward.y).toBeCloseTo(expected.y, 8);
+    expect(forward.z).toBeCloseTo(expected.z, 8);
+  });
+
+  it("computeLookAtQuaternion handles target straight above position with finite unit quaternion", async () => {
+    const mod = (await import("./orbitTarget.js")) as any;
+    const pos = new THREE.Vector3(1, 2, 3);
+    const target = new THREE.Vector3(1, 5, 3);
+    const up = new THREE.Vector3(0, 1, 0);
+    const q = mod.computeLookAtQuaternion(pos, target, up);
+    expect(q).toBeTruthy();
+    for (const c of [q.x, q.y, q.z, q.w]) expect(Number.isFinite(c)).toBe(true);
+    expect(q.length()).toBeCloseTo(1, 6);
+  });
+
+  it("easeOutCubic maps endpoints, midpoint and clamps outside [0,1]", async () => {
+    const mod = (await import("./orbitTarget.js")) as any;
+    expect(mod.easeOutCubic(0)).toBeCloseTo(0, 10);
+    expect(mod.easeOutCubic(1)).toBeCloseTo(1, 10);
+    expect(mod.easeOutCubic(0.5)).toBeCloseTo(0.875, 10);
+    expect(mod.easeOutCubic(-0.5)).toBeCloseTo(0, 10);
+    expect(mod.easeOutCubic(1.5)).toBeCloseTo(1, 10);
+  });
+
+  it("slerping with eased progress produces strictly intermediate orientation at half time", async () => {
+    const mod = (await import("./orbitTarget.js")) as any;
+    const pos = new THREE.Vector3(0, 0, 0);
+    const up = new THREE.Vector3(0, 1, 0);
+    const startTarget = pos.clone().add(new THREE.Vector3(0, 0, -1));
+    const target = pos.clone().add(new THREE.Vector3(5, 0, -5));
+    const fromQ = mod.computeLookAtQuaternion(pos, startTarget, up);
+    const toQ = mod.computeLookAtQuaternion(pos, target, up);
+    const qHalf = new THREE.Quaternion().slerpQuaternions(fromQ, toQ, mod.easeOutCubic(0.5));
+    const linearHalf = new THREE.Quaternion().slerpQuaternions(fromQ, toQ, 0.5);
+    expect(qHalf.angleTo(fromQ)).toBeGreaterThan(linearHalf.angleTo(fromQ));
+    expect(qHalf.angleTo(toQ)).toBeLessThan(linearHalf.angleTo(toQ));
+  });
+});

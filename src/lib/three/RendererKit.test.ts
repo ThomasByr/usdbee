@@ -735,3 +735,260 @@ describe("multi selection box frame updates", () => {
     expect(helper.visible).toBe(true);
   });
 });
+
+describe("focusCameraOnPoint turn-in-place", () => {
+  function makeFocusKit() {
+    const kit = new RendererKit();
+    kit.scene = new THREE.Scene();
+    kit.camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+    kit.camera.position.set(0, 0, 10);
+    kit.camera.lookAt(0, 0, 0);
+    kit.camera.updateMatrixWorld();
+    const shadowMap = { autoUpdate: true, needsUpdate: false };
+    kit.renderer = {
+      render: vi.fn(() => {
+        shadowMap.needsUpdate = false;
+      }),
+      setSize: vi.fn(),
+      shadowMap,
+    } as unknown as THREE.WebGLRenderer;
+    kit.controls = {
+      target: new THREE.Vector3(),
+      update: vi.fn(() => false),
+      enabled: true,
+      mouseButtons: {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      },
+    } as unknown as RendererKit["controls"];
+    kit.selectedNode = null;
+    kit.selectionHelper = null;
+    kit.isPlayingAnim = false;
+    const api = kit as any;
+    return { kit, api };
+  }
+
+  function angleToTarget(kit: RendererKit, target: THREE.Vector3): number {
+    const dir = kit.camera.getWorldDirection(new THREE.Vector3());
+    return dir.angleTo(target.clone().sub(kit.camera.position).normalize());
+  }
+
+  it("focusCameraOnPoint aims camera at target while keeping camera position unchanged", () => {
+    const { kit, api } = makeFocusKit();
+    const t0 = performance.now();
+    const target = new THREE.Vector3(6, 3, -4);
+    const beforePos = kit.camera.position.clone();
+    expect(api.focusCameraOnPoint(target, 300)).toBe(true);
+    expect(api.isFocusingCamera).toBe(true);
+    expect(api.advanceCameraFocus(t0 + 300)).toBe(false);
+    expect(api.isFocusingCamera).toBe(false);
+    const dir = kit.camera.getWorldDirection(new THREE.Vector3());
+    const expected = target.clone().sub(kit.camera.position).normalize();
+    expect(dir.x).toBeCloseTo(expected.x, 6);
+    expect(dir.y).toBeCloseTo(expected.y, 6);
+    expect(dir.z).toBeCloseTo(expected.z, 6);
+    expect(kit.camera.position.x).toBeCloseTo(beforePos.x, 9);
+    expect(kit.camera.position.y).toBeCloseTo(beforePos.y, 9);
+    expect(kit.camera.position.z).toBeCloseTo(beforePos.z, 9);
+  });
+
+  it("sets orbitPivotCenter to target and keeps controls.target on forward ray at constant radius every step", () => {
+    const { kit, api } = makeFocusKit();
+    const t0 = performance.now();
+    const target = new THREE.Vector3(6, 3, -4);
+    kit.orbitPivotCenter.set(0, 0, 0);
+    kit.controls.target.set(0, 0, 0);
+    const R = kit.camera.position.distanceTo(target);
+    expect(api.focusCameraOnPoint(target, 300)).toBe(true);
+    for (const dt of [0, 75, 150, 300]) {
+      if (dt < 300) expect(api.advanceCameraFocus(t0 + dt)).toBe(true);
+      else expect(api.advanceCameraFocus(t0 + dt)).toBe(false);
+      expect(kit.orbitPivotCenter.x).toBeCloseTo(target.x, 9);
+      expect(kit.orbitPivotCenter.y).toBeCloseTo(target.y, 9);
+      expect(kit.orbitPivotCenter.z).toBeCloseTo(target.z, 9);
+      expect(kit.controls.target.distanceTo(kit.camera.position)).toBeCloseTo(R, 5);
+      const toTarget = kit.controls.target.clone().sub(kit.camera.position).normalize();
+      const forward = kit.camera.getWorldDirection(new THREE.Vector3());
+      expect(toTarget.dot(forward)).toBeCloseTo(1, 6);
+    }
+  });
+
+  it("turns progressively through intermediate angles instead of snapping immediately", () => {
+    const { kit, api } = makeFocusKit();
+    const t0 = performance.now();
+    const target = new THREE.Vector3(10, 0, 10);
+    const angle0 = angleToTarget(kit, target);
+    expect(angle0).toBeGreaterThan(0.5);
+    expect(api.focusCameraOnPoint(target, 300)).toBe(true);
+    expect(api.advanceCameraFocus(t0 + 50)).toBe(true);
+    const angleNow = angleToTarget(kit, target);
+    expect(angleNow).toBeGreaterThan(0.05);
+    expect(angleNow).toBeLessThan(angle0 * 0.8);
+    expect(api.advanceCameraFocus(t0 + 300)).toBe(false);
+    expect(angleToTarget(kit, target)).toBeLessThan(1e-6);
+  });
+
+  it("integrates into animate loop frames", () => {
+    const { kit, api } = makeFocusKit();
+    viewerSettings.maxFps = 60;
+    const target = new THREE.Vector3(10, 0, 10);
+    const angle0 = angleToTarget(kit, target);
+    expect(api.focusCameraOnPoint(target, 200)).toBe(true);
+    frame(kit, 50);
+    expect(api.isFocusingCamera).toBe(true);
+    const midAngle = angleToTarget(kit, target);
+    expect(midAngle).toBeLessThan(angle0);
+    expect(midAngle).toBeGreaterThan(0);
+    frame(kit, 200);
+    expect(api.isFocusingCamera).toBe(false);
+    expect(angleToTarget(kit, target)).toBeLessThan(1e-5);
+  });
+
+  it("clears tween state and advanceCameraFocus is a no-op once idle", () => {
+    const { kit, api } = makeFocusKit();
+    const t0 = performance.now();
+    expect(api.focusCameraOnPoint(new THREE.Vector3(6, 3, -4), 300)).toBe(true);
+    expect(api.advanceCameraFocus(t0 + 300)).toBe(false);
+    expect(api.isFocusingCamera).toBe(false);
+    const q = kit.camera.quaternion.clone();
+    expect(api.advanceCameraFocus(t0 + 999)).toBe(false);
+    expect(kit.camera.quaternion.x).toBeCloseTo(q.x, 10);
+    expect(kit.camera.quaternion.y).toBeCloseTo(q.y, 10);
+    expect(kit.camera.quaternion.z).toBeCloseTo(q.z, 10);
+    expect(kit.camera.quaternion.w).toBeCloseTo(q.w, 10);
+  });
+
+  it("cancelCameraFocus aborts in-progress tween without applying final pose", () => {
+    const { kit, api } = makeFocusKit();
+    const t0 = performance.now();
+    expect(api.focusCameraOnPoint(new THREE.Vector3(10, 0, 10), 300)).toBe(true);
+    expect(api.advanceCameraFocus(t0 + 50)).toBe(true);
+    const partial = kit.camera.quaternion.clone();
+    api.cancelCameraFocus();
+    expect(api.isFocusingCamera).toBe(false);
+    expect(api.advanceCameraFocus(t0 + 300)).toBe(false);
+    expect(kit.camera.quaternion.x).toBeCloseTo(partial.x, 10);
+    expect(kit.camera.quaternion.y).toBeCloseTo(partial.y, 10);
+    expect(kit.camera.quaternion.z).toBeCloseTo(partial.z, 10);
+    expect(kit.camera.quaternion.w).toBeCloseTo(partial.w, 10);
+  });
+
+  it("cancels active focus tween when navigation keys are held (ignores unrelated keys)", () => {
+    const { kit, api } = makeFocusKit();
+    const t0 = performance.now();
+    try {
+      expect(api.focusCameraOnPoint(new THREE.Vector3(10, 0, 10), 300)).toBe(true);
+      kit.keysPressed.add("k");
+      expect(api.advanceCameraFocus(t0 + 50)).toBe(true);
+      expect(api.isFocusingCamera).toBe(true);
+      const partial = kit.camera.quaternion.clone();
+      kit.keysPressed.add(controlsState.keybindings.forward);
+      expect(api.advanceCameraFocus(t0 + 100)).toBe(false);
+      expect(api.isFocusingCamera).toBe(false);
+      expect(kit.camera.quaternion.x).toBeCloseTo(partial.x, 10);
+      expect(kit.camera.quaternion.y).toBeCloseTo(partial.y, 10);
+      expect(kit.camera.quaternion.z).toBeCloseTo(partial.z, 10);
+      expect(kit.camera.quaternion.w).toBeCloseTo(partial.w, 10);
+    } finally {
+      kit.keysPressed.clear();
+    }
+  });
+
+  it("cancels active focus tween on orbitByPixels and resetOrbitPivotToTarget", () => {
+    const { kit, api } = makeFocusKit();
+    expect(api.focusCameraOnPoint(new THREE.Vector3(6, 3, -4), 300)).toBe(true);
+    kit.orbitByPixels(15, 0, 600);
+    expect(api.isFocusingCamera).toBe(false);
+    expect(api.focusCameraOnPoint(new THREE.Vector3(6, 3, -4), 300)).toBe(true);
+    kit.resetOrbitPivotToTarget();
+    expect(api.isFocusingCamera).toBe(false);
+    expect(kit.orbitPivotCenter.x).toBeCloseTo(kit.controls.target.x, 9);
+    expect(kit.orbitPivotCenter.y).toBeCloseTo(kit.controls.target.y, 9);
+    expect(kit.orbitPivotCenter.z).toBeCloseTo(kit.controls.target.z, 9);
+  });
+
+  it("focusCameraOnPoint refuses invalid target or unavailable camera states without starting tween", () => {
+    const { kit, api } = makeFocusKit();
+    expect(api.focusCameraOnPoint(kit.camera.position.clone(), 300)).toBe(false);
+    expect(api.isFocusingCamera).toBe(false);
+    kit.activeCameraIndex = 0;
+    try {
+      expect(api.focusCameraOnPoint(new THREE.Vector3(6, 3, -4), 300)).toBe(false);
+    } finally {
+      kit.activeCameraIndex = -1;
+    }
+    kit.controls.enabled = false;
+    try {
+      expect(api.focusCameraOnPoint(new THREE.Vector3(6, 3, -4), 300)).toBe(false);
+    } finally {
+      kit.controls.enabled = true;
+    }
+    kit.orbitDragging = true;
+    try {
+      expect(api.focusCameraOnPoint(new THREE.Vector3(6, 3, -4), 300)).toBe(false);
+    } finally {
+      kit.orbitDragging = false;
+    }
+    expect(api.isFocusingCamera).toBe(false);
+  });
+
+  it("keeps camera position fixed during tween despite real OrbitControls damping residuals", async () => {
+    const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
+    const { kit, api } = makeFocusKit();
+    const fakeDoc = { addEventListener: () => {}, removeEventListener: () => {} };
+    const fakeEl = {
+      clientHeight: 800,
+      clientWidth: 1200,
+      style: {} as Record<string, string>,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      setPointerCapture: () => {},
+      releasePointerCapture: () => {},
+      getRootNode: () => fakeDoc,
+      ownerDocument: fakeDoc,
+    } as unknown as HTMLElement;
+    const oc = new OrbitControls(kit.camera, fakeEl);
+    oc.enableDamping = true;
+    oc.dampingFactor = 0.05;
+    oc.enableRotate = false;
+    oc.autoRotate = false;
+    kit.controls = oc as unknown as RendererKit["controls"];
+    kit.camera.position.set(0, 0, 10);
+    kit.camera.lookAt(0, 0, 0);
+    oc.target.set(0, 0, 0);
+    oc.update();
+    const t0 = performance.now();
+    const target = new THREE.Vector3(4, 2, -2);
+    const posBefore = kit.camera.position.clone();
+    const R = posBefore.distanceTo(target);
+    try {
+      (oc as any)._sphericalDelta.set(0.8, 0.4, 0);
+      (oc as any)._panOffset.set(0.6, -0.3, 0.2);
+      expect(api.focusCameraOnPoint(target, 300)).toBe(true);
+      const steps = [0, 50, 100, 150, 200, 250, 300];
+      for (let i = 0; i < steps.length; i++) {
+        const t = t0 + steps[i];
+        api.advanceCameraFocus(t);
+        oc.update();
+        expect(kit.camera.position.distanceTo(posBefore)).toBeLessThan(1e-6);
+        expect(kit.controls.target.distanceTo(kit.camera.position)).toBeCloseTo(R, 5);
+        const toTarget = kit.controls.target.clone().sub(kit.camera.position).normalize();
+        const forward = kit.camera.getWorldDirection(new THREE.Vector3());
+        expect(toTarget.dot(forward)).toBeCloseTo(1, 5);
+      }
+      for (const extra of [350, 400, 450, 500, 550, 600]) {
+        api.advanceCameraFocus(t0 + extra);
+        oc.update();
+        expect(kit.camera.position.distanceTo(posBefore)).toBeLessThan(1e-6);
+      }
+      const finalDir = kit.camera.getWorldDirection(new THREE.Vector3());
+      const expected = target.clone().sub(posBefore).normalize();
+      expect(finalDir.x).toBeCloseTo(expected.x, 5);
+      expect(finalDir.y).toBeCloseTo(expected.y, 5);
+      expect(finalDir.z).toBeCloseTo(expected.z, 5);
+    } finally {
+      if (typeof (oc as any).dispose === "function") (oc as any).dispose();
+    }
+  });
+});

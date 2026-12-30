@@ -93,3 +93,17 @@ export function applyYawAtCameraInPlace(
   pivot.sub(position).applyQuaternion(q).add(position);
   quaternion.premultiply(q).normalize();
 }
+
+export function easeOutCubic(t: number): number {
+  const u = Math.min(1, Math.max(0, t));
+  return 1 - Math.pow(1 - u, 3);
+}
+
+export function computeLookAtQuaternion(
+  position: THREE.Vector3,
+  target: THREE.Vector3,
+  up: THREE.Vector3,
+): THREE.Quaternion {
+  const m = new THREE.Matrix4().lookAt(position, target, up);
+  return new THREE.Quaternion().setFromRotationMatrix(m);
+}

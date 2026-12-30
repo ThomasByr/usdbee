@@ -50,7 +50,7 @@
   import { layerTextState } from "#lib/state/layerTextState.svelte.js";
   import { renderState, toAbsoluteTime } from "#lib/render/renderState.svelte.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
-  import { getGizmoGate, toggleGizmoSpace } from "#lib/render/gizmoCommit.svelte.js";
+  import { focusCameraOnGizmo, getGizmoGate, toggleGizmoSpace } from "#lib/render/gizmoCommit.svelte.js";
   import { shouldApplyGizmoModeShortcut } from "#lib/render/gizmoControlsModel.js";
   import { watchStageNotices } from "#lib/stage/stageNoticeEffect.svelte.js";
   import { notificationStore } from "#lib/notifications/notificationStore.svelte.js";
@@ -360,6 +360,11 @@
         e.preventDefault();
         viewer.keysPressed.clear();
         void tabsState.closeTab(tabsState.activeId);
+        return;
+      }
+      if (matchesBinding(e, kb.focusGizmo)) {
+        e.preventDefault();
+        focusCameraOnGizmo();
         return;
       }
       // The mod file and undo chords: the only mod actions past the tab block.
