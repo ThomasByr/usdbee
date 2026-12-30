@@ -1,8 +1,9 @@
 mod common;
 
+use openusd::gf;
 use usdbee_lib::stage::{
     request_geometry_data, request_list_dirty_layers, request_save_layers, request_scene_manifest,
-    request_stage_tree, LayerSaveRequest, RenderNode,
+    request_set_attribute_values, request_stage_tree, AttributeWrite, LayerSaveRequest, RenderNode,
 };
 
 use common::{
@@ -565,6 +566,145 @@ fn set_value_creates_the_first_op_and_order_on_a_plain_prim() {
             expected
         );
     }
+}
+
+#[test]
+fn author_new_transform_matrix4d_and_orient_quatf_attributes() {
+    let (state, _events) = owner_with_events();
+    open_via_owner(&state, "basic.usda");
+
+    let mat16 = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 4.0, 5.0, 6.0, 1.0,
+    ];
+    request_set_attribute_values(
+        &state.sender(),
+        "/World/Ball",
+        &[
+            AttributeWrite {
+                name: "xformOp:transform".into(),
+                value: payload("matrix4d", serde_json::json!(mat16)),
+                time: None,
+            },
+            AttributeWrite {
+                name: "xformOpOrder".into(),
+                value: payload("token_array", serde_json::json!(["xformOp:transform"])),
+                time: None,
+            },
+        ],
+    )
+    .expect("creating a matrix4d transform op should succeed");
+
+    let details = details_via_owner(&state, "/World/Ball", None);
+    let transform = attribute(&details, "xformOp:transform");
+    assert_eq!(transform.type_name, "matrix4d");
+    assert_eq!(transform.value.data, serde_json::json!(mat16));
+    let local = details.local_transform.expect("the matrix composes");
+    for (got, want) in local.iter().zip(mat16) {
+        assert!(
+            (got - want).abs() < 1e-6,
+            "local transform {:?} != {:?}",
+            local,
+            mat16
+        );
+    }
+
+    // A quatf orient op must be accepted and evaluated by the evaluator.
+    let quatf_xyzw = [0.70710678, 0.70710678, 0.0, 0.0];
+    request_set_attribute_values(
+        &state.sender(),
+        "/World/Ground",
+        &[
+            AttributeWrite {
+                name: "xformOp:orient".into(),
+                value: payload("quatf", serde_json::json!(quatf_xyzw)),
+                time: None,
+            },
+            AttributeWrite {
+                name: "xformOpOrder".into(),
+                value: payload("token_array", serde_json::json!(["xformOp:orient"])),
+                time: None,
+            },
+        ],
+    )
+    .expect("creating a quatf orient op should succeed");
+
+    let details = details_via_owner(&state, "/World/Ground", None);
+    let orient = attribute(&details, "xformOp:orient");
+    assert_eq!(orient.type_name, "quatf");
+    let local = details.local_transform.expect("the quatf orient composes");
+    let expected = gf::Mat4d::rotation_x(std::f64::consts::FRAC_PI_2).0;
+    for (got, want) in local.iter().zip(expected) {
+        assert!(
+            (got - want).abs() < 1e-6,
+            "local transform {:?} != {:?}",
+            local,
+            expected
+        );
+    }
+
+    // The schema precision matches quatd as well.
+    let exact = std::f64::consts::FRAC_1_SQRT_2;
+    request_set_attribute_values(
+        &state.sender(),
+        "/World",
+        &[
+            AttributeWrite {
+                name: "xformOp:orient".into(),
+                value: payload("quatd", serde_json::json!([exact, exact, 0.0, 0.0])),
+                time: None,
+            },
+            AttributeWrite {
+                name: "xformOpOrder".into(),
+                value: payload("token_array", serde_json::json!(["xformOp:orient"])),
+                time: None,
+            },
+        ],
+    )
+    .expect("creating a quatd orient op should succeed");
+
+    let details = details_via_owner(&state, "/World", None);
+    assert_eq!(attribute(&details, "xformOp:orient").type_name, "quatd");
+    let local = details.local_transform.expect("the quatd orient composes");
+    for (got, want) in local.iter().zip(expected) {
+        assert!(
+            (got - want).abs() < 1e-6,
+            "local transform {:?} != {:?}",
+            local,
+            expected
+        );
+    }
+}
+
+#[test]
+fn half3_translate_attribute_writes_roundtrip_via_half3_type() {
+    let (state, _events) = owner_with_events();
+    open_via_owner(&state, "basic.usda");
+
+    request_set_value(
+        &state,
+        "/World/Ball",
+        "xformOp:translate",
+        payload("half3", serde_json::json!([1.5, -2.0, 0.25])),
+        None,
+    )
+    .expect("creating a half3 translate should succeed");
+    let details = details_via_owner(&state, "/World/Ball", None);
+    let translate = attribute(&details, "xformOp:translate");
+    assert_eq!(translate.type_name, "half3");
+    assert_eq!(translate.value.data, serde_json::json!([1.5, -2.0, 0.25]));
+
+    request_set_value(
+        &state,
+        "/World/Ball",
+        "xformOp:translate",
+        payload("half3", serde_json::json!([0.5, 0.25, -1.0])),
+        None,
+    )
+    .expect("updating a half3 translate should succeed");
+    let details = details_via_owner(&state, "/World/Ball", None);
+    let translate = attribute(&details, "xformOp:translate");
+    assert_eq!(translate.type_name, "half3");
+    assert_eq!(translate.value.data, serde_json::json!([0.5, 0.25, -1.0]));
 }
 
 // Uniform attributes (the schema declares Imageable.purpose uniform)

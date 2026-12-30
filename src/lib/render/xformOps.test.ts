@@ -568,14 +568,21 @@ function recomposedStack(order: string[], attrs: AttributeInfo[], writes: OpWrit
 }
 
 describe("extended op evaluation", () => {
-  it("solves around matrix4d xformOp:transform via sibling TRS target", () => {
+  it("solves around matrix4d xformOp:transform via sibling TRS target when preserveRepresentation is false", () => {
     const M = new THREE.Matrix4().makeRotationX(Math.PI / 2).setPosition(1, 2, 3);
     const order = ["xformOp:transform"];
     const attrs = [attr("xformOp:transform", "matrix4d", "matrix4d", M.toArray())];
     const localMatrix = M.toArray() as number[];
     const target = new THREE.Matrix4().makeTranslation(5, 0, 0).multiply(M);
     const targetLocalMatrix = target.toArray() as number[];
-    const res = composeOpUpdate({ mode: "translate", order, attrs, localMatrix, targetLocalMatrix });
+    const res = composeOpUpdate({
+      mode: "translate",
+      order,
+      attrs,
+      localMatrix,
+      targetLocalMatrix,
+      preserveRepresentation: false,
+    });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const w = res.writes.find((x) => x.name === "xformOp:translate");
@@ -660,6 +667,9 @@ describe("extended op evaluation", () => {
     expect(nonUnitRes.ok).toBe(true);
     if (!nonUnitRes.ok) return;
     expect(nonUnitRes.writes.some((w) => w.name !== "xformOpOrder")).toBe(true);
+    expect(nonUnitRes.writes.map((w) => w.name)).toEqual(["xformOp:orient"]);
+    expect(nonUnitRes.writes[0].type).toBe("quatd");
+    expect(nonUnitRes.writes[0].data).toHaveLength(4);
     expect(
       matricesClose(
         recomposedStack(["xformOp:orient"], nonUnitAttrs, nonUnitRes.writes),
@@ -757,6 +767,274 @@ describe("evaluateGizmoGate stack checks", () => {
     ];
     const gate = evaluateGizmoGate("/A", gateDetails({ attributes: attrs }));
     expect(gate).toEqual({ attachable: true, message: null });
+  });
+});
+
+describe("in-place matrix, orient, and mirror scale authoring", () => {
+  it("rewrites pure matrix4d xformOp:transform in place for translate, rotate, and scale without residual", () => {
+    const M = new THREE.Matrix4().makeRotationY(0.3).setPosition(1, 2, 3);
+    const order = ["xformOp:transform"];
+    const attrs = [attr("xformOp:transform", "matrix4d", "matrix4d", M.toArray())];
+    const localMatrix = M.toArray() as number[];
+    const sheared = M.clone();
+    sheared.elements[1] += 0.5;
+    const target = sheared.toArray() as number[];
+    for (const mode of ["translate", "rotate", "scale"] as const) {
+      const res = composeOpUpdate({ mode, order, attrs, localMatrix, targetLocalMatrix: target });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expect(res.writes.map((w) => w.name)).toEqual(["xformOp:transform"]);
+      expect(res.writes[0].type).toBe("matrix4d");
+      expect(matricesClose(res.writes[0].data as number[], target)).toBe(true);
+    }
+
+    const rigidTarget = new THREE.Matrix4().makeTranslation(5, 0, 0).multiply(M);
+    const fallback = composeOpUpdate({
+      mode: "translate",
+      order,
+      attrs,
+      localMatrix,
+      targetLocalMatrix: rigidTarget.toArray() as number[],
+      preserveRepresentation: false,
+    });
+    expect(fallback.ok).toBe(true);
+    if (!fallback.ok) return;
+    expect(fallback.writes.some((w) => w.name === "xformOp:transform")).toBe(false);
+    expect(
+      matricesClose(recomposedStack(order, attrs, fallback.writes), rigidTarget.toArray() as number[]),
+    ).toBe(true);
+  });
+
+  it("updates orient in place for orient-only rotate stacks with quaternion sign continuity", () => {
+    const unit = Math.SQRT1_2;
+    const prevQuat = [unit, unit, 0, 0];
+    const order = ["xformOp:orient"];
+    const attrs = [attr("xformOp:orient", "quatd", "quatd", prevQuat)];
+    const localMatrix = new THREE.Matrix4().makeRotationX(Math.PI / 2).toArray() as number[];
+    const targetMatrix = new THREE.Matrix4().makeRotationFromQuaternion(
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (2 * Math.PI) / 3),
+    );
+    const target = targetMatrix.toArray() as number[];
+    const res = composeOpUpdate({ mode: "rotate", order, attrs, localMatrix, targetLocalMatrix: target });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.writes.some((w) => w.name === "xformOp:orient")).toBe(true);
+    expect(res.writes.some((w) => w.name === "xformOp:rotateXYZ")).toBe(false);
+    const orientWrite = res.writes.find((w) => w.name === "xformOp:orient");
+    expect(orientWrite?.type).toBe("quatd");
+    const data = orientWrite?.data as number[];
+    expect(data).toHaveLength(4);
+    expect(Math.abs(Math.hypot(...data) - 1)).toBeLessThan(1e-6);
+    const dot = data[0] * prevQuat[0] + data[1] * prevQuat[1] + data[2] * prevQuat[2] + data[3] * prevQuat[3];
+    expect(dot).toBeGreaterThanOrEqual(0);
+    expect(matricesClose(recomposedStack(order, attrs, res.writes), target)).toBe(true);
+
+    const translateTarget = new THREE.Matrix4().makeTranslation(3, 0, 0).toArray() as number[];
+    const translateRes = composeOpUpdate({
+      mode: "translate",
+      order,
+      attrs,
+      localMatrix,
+      targetLocalMatrix: translateTarget,
+    });
+    expect(translateRes.ok).toBe(true);
+    if (!translateRes.ok) return;
+    expect(translateRes.writes.some((w) => w.name === "xformOp:orient")).toBe(false);
+    expect(translateRes.writes.some((w) => w.name === "xformOp:translate")).toBe(true);
+
+    const mixedOrder = ["xformOp:orient", "xformOp:rotateXYZ"];
+    const mixedAttrs = [
+      attr("xformOp:orient", "quatd", "quatd", prevQuat),
+      attr("xformOp:rotateXYZ", "float3", "vec3f", [0, 0, 0]),
+    ];
+    const mixedLocal = new THREE.Matrix4().makeRotationX(Math.PI / 2).toArray() as number[];
+    const mixedTarget = new THREE.Matrix4()
+      .makeRotationX(Math.PI / 2)
+      .multiply(new THREE.Matrix4().makeRotationZ(Math.PI / 6))
+      .toArray() as number[];
+    const mixedRes = composeOpUpdate({
+      mode: "rotate",
+      order: mixedOrder,
+      attrs: mixedAttrs,
+      localMatrix: mixedLocal,
+      targetLocalMatrix: mixedTarget,
+    });
+    expect(mixedRes.ok).toBe(true);
+    if (!mixedRes.ok) return;
+    expect(mixedRes.writes.some((w) => w.name === "xformOp:rotateXYZ")).toBe(true);
+    expect(mixedRes.writes.some((w) => w.name === "xformOp:orient")).toBe(false);
+    expect(matricesClose(recomposedStack(mixedOrder, mixedAttrs, mixedRes.writes), mixedTarget)).toBe(true);
+  });
+
+  it("authors mirror scale via sign-aware TRS and refuses shear on TRS stacks with exact message", () => {
+    const scaleOrder = ["xformOp:scale"];
+    const scaleAttrs = [attr("xformOp:scale", "float3", "vec3f", [1, 1, 1])];
+    const mirror = new THREE.Matrix4().makeScale(-2, 1, 1).toArray() as number[];
+    const mirrorRes = composeOpUpdate({
+      mode: "scale",
+      order: scaleOrder,
+      attrs: scaleAttrs,
+      localMatrix: IDENTITY,
+      targetLocalMatrix: mirror,
+    });
+    expect(mirrorRes.ok).toBe(true);
+    if (!mirrorRes.ok) return;
+    const scaleWrite = mirrorRes.writes.find((w) => w.name === "xformOp:scale");
+    expect(scaleWrite?.data).toEqual([-2, 1, 1]);
+
+    const sheared = IDENTITY.slice();
+    sheared[1] = 0.6;
+    const shearRes = composeOpUpdate({
+      mode: "scale",
+      order: scaleOrder,
+      attrs: scaleAttrs,
+      localMatrix: IDENTITY,
+      targetLocalMatrix: sheared,
+    });
+    expect(shearRes.ok).toBe(false);
+    if (shearRes.ok) return;
+    expect(shearRes.error).toBe(
+      "target linear transform has shear; author xformOp:transform directly or use a pure matrix stack",
+    );
+
+    const ambiguousTargets = [
+      new THREE.Matrix4().makeScale(-2, -1, -1).toArray() as number[],
+      new THREE.Matrix4()
+        .makeRotationZ(Math.PI / 4)
+        .multiply(new THREE.Matrix4().makeScale(-2, 1, 1))
+        .toArray() as number[],
+    ];
+    for (const targetLocalMatrix of ambiguousTargets) {
+      const res = composeOpUpdate({
+        mode: "scale",
+        order: scaleOrder,
+        attrs: scaleAttrs,
+        localMatrix: IDENTITY,
+        targetLocalMatrix,
+      });
+      expect(res.ok).toBe(false);
+      if (res.ok) return;
+      expect(res.error).toBe("off-pivot residual is not a pure translation; refusing to author");
+    }
+  });
+
+  it("negates the emitted orient quaternion for sign continuity when the previous quaternion has opposite sign", () => {
+    const prevQuat = [-Math.SQRT1_2, -Math.SQRT1_2, 0, 0];
+    const order = ["xformOp:orient"];
+    const attrs = [attr("xformOp:orient", "quatd", "quatd", prevQuat)];
+    const localMatrix = new THREE.Matrix4().makeRotationX(Math.PI / 2).toArray() as number[];
+    const target = new THREE.Matrix4().makeRotationX((2 * Math.PI) / 3).toArray() as number[];
+    const res = composeOpUpdate({ mode: "rotate", order, attrs, localMatrix, targetLocalMatrix: target });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.writes.map((w) => w.name)).toEqual(["xformOp:orient"]);
+    const data = res.writes[0].data as number[];
+    expect(data).toHaveLength(4);
+    expect(data[0]).toBeLessThan(0);
+    const dot = data[0] * prevQuat[0] + data[1] * prevQuat[1] + data[2] * prevQuat[2] + data[3] * prevQuat[3];
+    expect(dot).toBeGreaterThan(0);
+  });
+
+  it("authors mirror scale on each axis with non-uniform magnitudes", () => {
+    const scaleOrder = ["xformOp:scale"];
+    const scaleAttrs = [attr("xformOp:scale", "float3", "vec3f", [1, 1, 1])];
+    const cases: [number[], number[]][] = [
+      [new THREE.Matrix4().makeScale(-2, 3, 4).toArray() as number[], [-2, 3, 4]],
+      [new THREE.Matrix4().makeScale(3, -2, 5).toArray() as number[], [3, -2, 5]],
+      [new THREE.Matrix4().makeScale(1, 1, -2).toArray() as number[], [1, 1, -2]],
+    ];
+    for (const [targetLocalMatrix, expected] of cases) {
+      const res = composeOpUpdate({
+        mode: "scale",
+        order: scaleOrder,
+        attrs: scaleAttrs,
+        localMatrix: IDENTITY,
+        targetLocalMatrix,
+      });
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      const scaleWrite = res.writes.find((w) => w.name === "xformOp:scale");
+      expect(scaleWrite?.data).toEqual(expected);
+    }
+  });
+
+  it("applies 3e-3 final recomposition tolerance to half3 targets while float3 refuses and pre-check stays 1e-6", () => {
+    const order = ["xformOp:scale"];
+    const base = new THREE.Matrix4().makeScale(1.2, 0.8, 1.5).toArray() as number[];
+    // Perturbing the homogeneous w entry survives the translate residual
+    // (linear discrepancies get absorbed there) so the final tolerance runs.
+    const target = [...base];
+    target[15] += 0.0002;
+
+    const halfRes = composeOpUpdate({
+      mode: "scale",
+      order,
+      attrs: [attr("xformOp:scale", "half3", "half3", [1.2, 0.8, 1.5])],
+      localMatrix: base,
+      targetLocalMatrix: target,
+    });
+    expect(halfRes.ok).toBe(true);
+    if (!halfRes.ok) return;
+    const halfWrite = halfRes.writes.find((x) => x.name === "xformOp:scale");
+    expect(halfWrite?.type).toBe("half3");
+    expect(halfWrite?.data).toEqual([1.2, 0.8, 1.5]);
+
+    const floatRes = composeOpUpdate({
+      mode: "scale",
+      order,
+      attrs: [attr("xformOp:scale", "float3", "float3", [1.2, 0.8, 1.5])],
+      localMatrix: base,
+      targetLocalMatrix: target,
+    });
+    expect(floatRes.ok).toBe(false);
+    if (floatRes.ok) return;
+    expect(floatRes.error).toBe("emitted writes disagree with the target transform; refusing to author");
+
+    const preBad = [...base];
+    preBad[13] += 2e-4;
+    const preRes = composeOpUpdate({
+      mode: "scale",
+      order,
+      attrs: [attr("xformOp:scale", "half3", "half3", [1.2, 0.8, 1.5])],
+      localMatrix: preBad,
+      targetLocalMatrix: target,
+    });
+    expect(preRes.ok).toBe(false);
+    if (preRes.ok) return;
+    expect(preRes.error).toBe("composed ops disagree with the stage transform; refusing to author");
+  });
+
+  it("applies 3e-3 final recomposition tolerance to quath targets while quatd refuses", () => {
+    const order = ["xformOp:orient"];
+    const local = new THREE.Matrix4().makeRotationZ(0.2).toArray() as number[];
+    // The homogeneous w perturbation reaches the final guard, not the residual.
+    const target = [...local];
+    target[15] += 0.0005;
+    const quat = [Math.cos(0.1), 0, 0, Math.sin(0.1)];
+
+    const quathRes = composeOpUpdate({
+      mode: "rotate",
+      order,
+      attrs: [attr("xformOp:orient", "quath", "quath", quat)],
+      localMatrix: local,
+      targetLocalMatrix: target,
+    });
+    expect(quathRes.ok).toBe(true);
+    if (!quathRes.ok) return;
+    const orientWrite = quathRes.writes.find((x) => x.name === "xformOp:orient");
+    expect(orientWrite?.type).toBe("quath");
+    expect((orientWrite?.data as number[]).length).toBe(4);
+
+    const quatdRes = composeOpUpdate({
+      mode: "rotate",
+      order,
+      attrs: [attr("xformOp:orient", "quatd", "quatd", quat)],
+      localMatrix: local,
+      targetLocalMatrix: target,
+    });
+    expect(quatdRes.ok).toBe(false);
+    if (quatdRes.ok) return;
+    expect(quatdRes.error).toBe("emitted writes disagree with the target transform; refusing to author");
   });
 });
 

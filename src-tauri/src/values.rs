@@ -455,9 +455,11 @@ fn as_bool(payload: &ValuePayload) -> Result<bool, String> {
 /// integer and floating scalars (incl. half and timecode), string, token,
 /// assetpath — plus the vec3 and token-array families the transform
 /// gizmo authors (float3/double3 accept both the declared USD spelling and
-/// the serializer's generic vec3f/vec3d). Every other family (matrices,
-/// dicts, path arrays) is a readable "not editable yet" error: better a
-/// clear refusal than a silent wrong-kind authoring.
+/// the serializer's generic vec3f/vec3d), the half3/vec3h family, and the
+/// matrix4d and quatf/quatd/quath families the gizmo authors for matrix and
+/// orient transforms. Every other family (dicts, path arrays) is a
+/// readable "not editable yet" error: better a clear refusal than a
+/// silent wrong-kind authoring.
 pub fn value_payload_to_sdf(payload: &ValuePayload) -> Result<Value, String> {
     let not_editable = || format!("type not editable yet: {}", payload.r#type);
     Ok(match payload.r#type.as_str() {
@@ -520,6 +522,29 @@ pub fn value_payload_to_sdf(payload: &ValuePayload) -> Result<Value, String> {
                 gf::f16::from_f32(checked_f32(payload, y, F16_MAX_ABS)?),
                 gf::f16::from_f32(checked_f32(payload, z, F16_MAX_ABS)?),
             ))
+        }
+        "matrix4d" => Value::Matrix4d(gf::Mat4d(payload_mat4d16(payload)?)),
+        "quatf" => {
+            let [w, x, y, z] = payload_quat4(payload)?;
+            Value::Quatf(gf::Quatf {
+                w: checked_f32(payload, w, f32::MAX as f64)?,
+                x: checked_f32(payload, x, f32::MAX as f64)?,
+                y: checked_f32(payload, y, f32::MAX as f64)?,
+                z: checked_f32(payload, z, f32::MAX as f64)?,
+            })
+        }
+        "quatd" => {
+            let [w, x, y, z] = payload_quat4(payload)?;
+            Value::Quatd(gf::Quatd { w, x, y, z })
+        }
+        "quath" => {
+            let [w, x, y, z] = payload_quat4(payload)?;
+            Value::Quath(gf::Quath {
+                w: gf::f16::from_f32(checked_f32(payload, w, F16_MAX_ABS)?),
+                x: gf::f16::from_f32(checked_f32(payload, x, F16_MAX_ABS)?),
+                y: gf::f16::from_f32(checked_f32(payload, y, F16_MAX_ABS)?),
+                z: gf::f16::from_f32(checked_f32(payload, z, F16_MAX_ABS)?),
+            })
         }
         "token_array" => Value::TokenVec(
             payload
@@ -595,6 +620,49 @@ fn payload_vec3(payload: &ValuePayload) -> Result<(f64, f64, f64), String> {
             .ok_or_else(|| format!("{} component {} is not a number", payload.r#type, index))?;
     }
     Ok((out[0], out[1], out[2]))
+}
+
+/// The payload's [w, x, y, z] quaternion numbers (quat families).
+fn payload_quat4(payload: &ValuePayload) -> Result<[f64; 4], String> {
+    let items = payload
+        .data
+        .as_array()
+        .ok_or_else(|| format!("{} value must be 4 finite numbers", payload.r#type))?;
+    if items.len() != 4 {
+        return Err(format!("{} value must be 4 finite numbers", payload.r#type));
+    }
+    let mut out = [0.0; 4];
+    for (index, item) in items.iter().enumerate() {
+        let value = item
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{} value must be 4 finite numbers", payload.r#type))?;
+        out[index] = value;
+    }
+    Ok(out)
+}
+
+/// The payload's 16 row-major matrix numbers (matrix4d family).
+fn payload_mat4d16(payload: &ValuePayload) -> Result<[f64; 16], String> {
+    let items = payload
+        .data
+        .as_array()
+        .ok_or_else(|| format!("{} value must be 16 finite numbers", payload.r#type))?;
+    if items.len() != 16 {
+        return Err(format!(
+            "{} value must be 16 finite numbers",
+            payload.r#type
+        ));
+    }
+    let mut out = [0.0; 16];
+    for (index, item) in items.iter().enumerate() {
+        let value = item
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{} value must be 16 finite numbers", payload.r#type))?;
+        out[index] = value;
+    }
+    Ok(out)
 }
 
 fn string_repr(value: &Value) -> String {
@@ -1918,14 +1986,7 @@ mod tests {
 
     #[test]
     fn payload_to_sdf_refuses_non_scalars_and_bad_data() {
-        for r#type in [
-            "int_array",
-            "float_array",
-            "vec3f",
-            "matrix4d",
-            "dict",
-            "unauthored",
-        ] {
+        for r#type in ["int_array", "float_array", "vec3f", "dict", "unauthored"] {
             let error = value_payload_to_sdf(&ValuePayload {
                 r#type: r#type.to_string(),
                 data: json!(null),
@@ -2058,6 +2119,98 @@ mod tests {
         })
         .expect_err("half3 null data must refuse");
         assert!(null_data.contains("half3"), "{}", null_data);
+    }
+
+    #[test]
+    fn matrix4d_and_quat_payloads_convert_exactly() {
+        let matrix = value_payload_to_sdf(&ValuePayload {
+            r#type: "matrix4d".to_string(),
+            data: json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
+            truncated: None,
+            count: None,
+        })
+        .expect("matrix4d should convert");
+        match matrix {
+            Value::Matrix4d(m) => {
+                assert_eq!(m.0[0], 0.0);
+                assert_eq!(m.0[12], 12.0);
+                assert_eq!(m.0[15], 15.0);
+            }
+            other => panic!("expected Matrix4d, got {:?}", other),
+        }
+
+        let quatf = value_payload_to_sdf(&ValuePayload {
+            r#type: "quatf".to_string(),
+            data: json!([0.5, 0.5, 0.5, 0.5]),
+            truncated: None,
+            count: None,
+        })
+        .expect("quatf should convert");
+        match quatf {
+            Value::Quatf(q) => {
+                assert_eq!(q.w, 0.5);
+                assert_eq!(q.z, 0.5);
+            }
+            other => panic!("expected Quatf, got {:?}", other),
+        }
+
+        let quatd = value_payload_to_sdf(&ValuePayload {
+            r#type: "quatd".to_string(),
+            data: json!([1.0, 0.0, 0.0, 0.0]),
+            truncated: None,
+            count: None,
+        })
+        .expect("quatd should convert");
+        match quatd {
+            Value::Quatd(q) => assert_eq!(q.w, 1.0),
+            other => panic!("expected Quatd, got {:?}", other),
+        }
+
+        let quath = value_payload_to_sdf(&ValuePayload {
+            r#type: "quath".to_string(),
+            data: json!([0.5, 0.5, 0.0, -0.5]),
+            truncated: None,
+            count: None,
+        })
+        .expect("quath should convert");
+        match quath {
+            Value::Quath(q) => assert_eq!(q.w.to_f32(), 0.5),
+            other => panic!("expected Quath, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn matrix4d_and_quat_payloads_reject_bad_shapes_and_ranges() {
+        let bad_shapes = [
+            (
+                "matrix4d",
+                json!([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]),
+            ),
+            ("quatf", json!([0.5, 0.5])),
+            ("quath", json!([70000.0, 0.0, 0.0, 1.0])),
+            ("quatd", json!([null, 0.0, 0.0, 1.0])),
+        ];
+        for (r#type, data) in bad_shapes {
+            let error = value_payload_to_sdf(&ValuePayload {
+                r#type: r#type.to_string(),
+                data,
+                truncated: None,
+                count: None,
+            })
+            .expect_err("bad matrix/quat payloads must refuse");
+            assert!(error.contains(r#type), "{}: {}", r#type, error);
+        }
+
+        for r#type in ["matrix4d", "quatf", "quatd", "quath"] {
+            let error = value_payload_to_sdf(&ValuePayload {
+                r#type: r#type.to_string(),
+                data: json!(null),
+                truncated: None,
+                count: None,
+            })
+            .expect_err("null data must refuse");
+            assert!(error.contains(r#type), "{}: {}", r#type, error);
+        }
     }
 
     #[test]

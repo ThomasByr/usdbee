@@ -228,14 +228,21 @@ function opMatrix(entry: string, attrs: AttributeInfo[]): { matrix: THREE.Matrix
   return { matrix: inverted ? matrix.clone().invert() : matrix };
 }
 
-// Element-wise closeness with a relative tolerance (drag no-ops and
-// evaluator agreement both pass through this).
-export function matricesClose(a: number[], b: number[]): boolean {
+function closeWithScale(a: number[], b: number[], tolerance: number): boolean {
   for (let i = 0; i < 16; i++) {
-    if (Math.abs(a[i] - b[i]) > 1e-6 * (1 + Math.abs(b[i]))) return false;
+    if (Math.abs(a[i] - b[i]) > tolerance * (1 + Math.abs(b[i]))) return false;
   }
   return true;
 }
+
+// Element-wise closeness with a relative tolerance (drag no-ops and
+// evaluator agreement both pass through this).
+export function matricesClose(a: number[], b: number[]): boolean {
+  return closeWithScale(a, b, 1e-6);
+}
+
+const SHEAR_ERROR =
+  "target linear transform has shear; author xformOp:transform directly or use a pure matrix stack";
 
 // Pure preflight over an authored xformOpOrder: every op must be
 // evaluable and a reset token may only appear first (USD ignores nothing
@@ -254,8 +261,8 @@ export function canComposeOrder(order: string[], attrs: AttributeInfo[]): string
 
 // The gizmo gate (pure so Vitest can pin it): a gizmo needs a world
 // matrix to anchor to and a local stack it can author into. Instances and
-// stacks the Rust evaluator refuses (None transforms: orient, unsupported
-// ops, an unevaluable ancestor somewhere in the chain) disable it with a
+// stacks the Rust evaluator refuses (None transforms: unsupported ops, an
+// unevaluable ancestor somewhere in the chain) disable it with a
 // readable status — no data beats wrong data. A prim with no authored
 // xformOpOrder reports identity transforms and stays EDITABLE: the
 // create-op path authors both the op and the order from scratch.
@@ -306,7 +313,9 @@ export function composeOpUpdate(input: {
   attrs: AttributeInfo[];
   localMatrix: number[];
   targetLocalMatrix: number[];
+  preserveRepresentation?: boolean;
 }): ComposeResult {
+  const preserve = input.preserveRepresentation !== false;
   const ops: THREE.Matrix4[] = [];
   for (const [index, entry] of input.order.entries()) {
     if (entry === RESET_TOKEN) {
@@ -326,7 +335,47 @@ export function composeOpUpdate(input: {
     return fail("composed ops disagree with the stage transform; refusing to author");
   }
 
-  const target = GIZMO_TARGET_OPS[input.mode];
+  // A pure matrix stack keeps its representation: rewrite the transform op
+  // in place (shear and mirror included) instead of decomposing to TRS.
+  const active = input.order[0] === RESET_TOKEN ? input.order.slice(1) : input.order;
+  if (
+    preserve &&
+    active.length === 1 &&
+    baseXformOpKind(active[0]) === "transform" &&
+    !active[0].includes("!")
+  ) {
+    const attr = input.attrs.find((a) => a.name === active[0]);
+    if (!attr) return fail(`no composed value for ${active[0]}`);
+    return {
+      ok: true,
+      writes: [
+        {
+          name: attr.name,
+          type: attr.type_name || "matrix4d",
+          data: input.targetLocalMatrix.slice(0, 16),
+        },
+      ],
+    };
+  }
+
+  // Orient-only stacks authored in Rotate mode update the quaternion in
+  // place when no rotate* op owns the rotation.
+  let orientTargetName: string | null = null;
+  if (preserve && input.mode === "rotate") {
+    const hasUninvertedRotate = input.order.some(
+      (entry) => !entry.includes("!") && (baseXformOpKind(entry) ?? "").startsWith("rotate"),
+    );
+    if (!hasUninvertedRotate) {
+      const orientEntry = input.order.find((entry) => {
+        if (entry.includes("!") || baseXformOpKind(entry) !== "orient") return false;
+        const attr = input.attrs.find((a) => a.name === entry);
+        return attr !== undefined && ["quatf", "quatd", "quath"].includes(attr.type_name);
+      });
+      if (orientEntry) orientTargetName = orientEntry;
+    }
+  }
+  const target = orientTargetName ?? GIZMO_TARGET_OPS[input.mode];
+  const targetIsOrient = orientTargetName !== null && target === orientTargetName;
   const orderIndex = input.order.indexOf(target);
   const exists = orderIndex !== -1;
   const opIndex = exists
@@ -360,14 +409,74 @@ export function composeOpUpdate(input: {
     return Math.abs(v - near) < 1e-9 ? near : v;
   };
   let data: number[];
-  if (input.mode === "translate") {
+  if (targetIsOrient) {
+    const eT = input.targetLocalMatrix;
+    const c0 = new THREE.Vector3(eT[0], eT[1], eT[2]);
+    const c1 = new THREE.Vector3(eT[4], eT[5], eT[6]);
+    const c2 = new THREE.Vector3(eT[8], eT[9], eT[10]);
+    const l0 = c0.length();
+    const l1 = c1.length();
+    const l2 = c2.length();
+    if (l0 < 1e-12 || l1 < 1e-12 || l2 < 1e-12) return fail("op value collapsed; refusing");
+    const u0 = c0.divideScalar(l0);
+    const u1 = c1.divideScalar(l1);
+    const u2 = c2.divideScalar(l2);
+    if (Math.abs(u0.dot(u1)) > 1e-3 || Math.abs(u0.dot(u2)) > 1e-3 || Math.abs(u1.dot(u2)) > 1e-3) {
+      return fail(SHEAR_ERROR);
+    }
+    const rotM = new THREE.Matrix4().makeBasis(u0, u1, u2);
+    const q = new THREE.Quaternion().setFromRotationMatrix(rotM).normalize();
+    const prevQ = input.attrs.find((x) => x.name === target)?.value.data;
+    if (
+      Array.isArray(prevQ) &&
+      prevQ.length === 4 &&
+      prevQ.every((v) => typeof v === "number" && Number.isFinite(v))
+    ) {
+      const prev = prevQ as number[];
+      if (q.w * prev[0] + q.x * prev[1] + q.y * prev[2] + q.z * prev[3] < 0) {
+        q.set(-q.x, -q.y, -q.z, -q.w);
+      }
+    }
+    data = [q.w, q.x, q.y, q.z];
+  } else if (input.mode === "translate") {
     // shortcut: residual rotation/scale from a mixed stack is dropped —
     // only the translation component of the recomputed op is authored.
     data = [e[12], e[13], e[14]];
   } else if (input.mode === "scale") {
-    // Basis-column lengths; any rotation/translation the recomputed op
-    // leaked is checked against the recomposition invariant below.
-    data = [Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10])];
+    const l0 = Math.hypot(e[0], e[1], e[2]);
+    const l1 = Math.hypot(e[4], e[5], e[6]);
+    const l2 = Math.hypot(e[8], e[9], e[10]);
+    if (l0 < 1e-12 || l1 < 1e-12 || l2 < 1e-12) return fail("op value collapsed; refusing");
+    const u0 = [e[0] / l0, e[1] / l0, e[2] / l0];
+    const u1 = [e[4] / l1, e[5] / l1, e[6] / l1];
+    const u2 = [e[8] / l2, e[9] / l2, e[10] / l2];
+    const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    if (Math.abs(dot(u0, u1)) > 1e-4 || Math.abs(dot(u0, u2)) > 1e-4 || Math.abs(dot(u1, u2)) > 1e-4) {
+      return fail(SHEAR_ERROR);
+    }
+    const det3 =
+      e[0] * (e[5] * e[10] - e[9] * e[6]) -
+      e[4] * (e[1] * e[10] - e[9] * e[2]) +
+      e[8] * (e[1] * e[6] - e[5] * e[2]);
+    let s = [l0, l1, l2];
+    if (det3 < 0) {
+      // A mirror needs one negative scale axis: pick the negation whose
+      // signed values best match the slot matrix's own linear diagonal.
+      const diag = [e[0], e[5], e[10]];
+      let best = s;
+      let bestErr = Infinity;
+      for (let axis = 0; axis < 3; axis++) {
+        const cand = [...s];
+        cand[axis] = -cand[axis];
+        const err = (cand[0] - diag[0]) ** 2 + (cand[1] - diag[1]) ** 2 + (cand[2] - diag[2]) ** 2;
+        if (err < bestErr) {
+          bestErr = err;
+          best = cand;
+        }
+      }
+      s = best;
+    }
+    data = s;
   } else {
     // Euler extraction from the normalized basis; the pivot residual is
     // handled below (a sheared stack cannot be captured by rotateXYZ and
@@ -416,8 +525,11 @@ export function composeOpUpdate(input: {
     // writes recompose to exactly targetLocalMatrix; refuse when the
     // residual is not a pure translation (shear/rotation residue) — no
     // data beats wrong data.
-    const modeOp =
-      input.mode === "scale"
+    const modeOp = targetIsOrient
+      ? new THREE.Matrix4().makeRotationFromQuaternion(
+          new THREE.Quaternion(data[1], data[2], data[3], data[0]),
+        )
+      : input.mode === "scale"
         ? new THREE.Matrix4().makeScale(data[0], data[1], data[2])
         : axisRotation("Z", data[2])
             .multiply(axisRotation("Y", data[1]))
@@ -496,7 +608,11 @@ export function composeOpUpdate(input: {
       }
       recomposition.multiply(m);
     }
-    if (!matricesClose(recomposition.toArray() as number[], input.targetLocalMatrix)) {
+    const targetAttr = exists ? input.attrs.find((x) => x.name === target) : undefined;
+    const targetHalf = targetAttr !== undefined && ["half", "half3", "quath"].includes(targetAttr.type_name);
+    if (
+      !closeWithScale(recomposition.toArray() as number[], input.targetLocalMatrix, targetHalf ? 3e-3 : 1e-6)
+    ) {
       return fail("emitted writes disagree with the target transform; refusing to author");
     }
   }
