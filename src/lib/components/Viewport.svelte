@@ -32,7 +32,7 @@
     setGizmoPrototypeContext,
   } from "#lib/render/gizmoCommit.svelte.js";
   import { findPrototypeContext, representativeRenderPath } from "#lib/render/prototypeGizmo.js";
-  import { collectMultiTargetNodes } from "#lib/render/multiGizmo.js";
+  import { computeOrbitPivotCenter } from "#lib/render/orbitTarget.js";
   import { snapFieldValues } from "#lib/render/gizmoSettings.js";
   import { getSceneManifest } from "#lib/platform/commands.js";
   import { createSurfaceTintApplier } from "#lib/render/hoverHighlight.js";
@@ -266,20 +266,32 @@
     setGizmoPrototypeContext(path, m && path ? findPrototypeContext(path, m) : null);
   });
 
+  // Latch orbit pivot once per selection/scene change; animated poses and
+  // deselect never move it afterwards.
   $effect(() => {
-    viewer.orbitNodesProvider = () =>
-      stageState.selectedPaths.length > 1
-        ? collectMultiTargetNodes(
-            stageState.selectedPaths,
-            viewer.loadedGroup,
-            stageState.selectedPath,
-            viewer.selectedNode,
-          ).filter((n): n is THREE.Object3D => n !== null)
-        : viewer.selectedNode
-          ? [viewer.selectedNode]
+    const paths =
+      stageState.selectedPaths.length > 0
+        ? [...stageState.selectedPaths]
+        : stageState.selectedPath
+          ? [stageState.selectedPath]
           : [];
+    void stageState.activeStageId;
+    const group = viewer.loadedGroup;
+    if (paths.length === 0 || !group) return;
+    const nodes: THREE.Object3D[] = [];
+    for (const p of paths) {
+      const obj = group.getObjectByName(p) ?? (p === stageState.selectedPath ? viewer.selectedNode : null);
+      if (obj) nodes.push(obj);
+    }
+    const center = computeOrbitPivotCenter(nodes, new THREE.Vector3());
+    if (center) viewer.setOrbitPivotCenter(center);
+  });
+
+  $effect(() => {
+    viewer.orbitBlockedProvider = () =>
+      (gizmoPolicy.kit?.controls.dragging ?? false) || (gizmoPolicy.kit?.isHoveringAxis ?? false);
     return () => {
-      viewer.orbitNodesProvider = null;
+      viewer.orbitBlockedProvider = null;
     };
   });
 

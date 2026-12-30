@@ -350,6 +350,30 @@ describe("reset camera view", () => {
     expect(kit.controls.reset).toHaveBeenCalled();
     expect(kit.fov).toBe(75);
   });
+
+  it("resets the saved orbit center to the reset controls target", () => {
+    const kit = new RendererKit();
+    kit.camera = new THREE.PerspectiveCamera(50, 1);
+    kit.camera.position.set(0, 0, 20);
+    const target = new THREE.Vector3(9, 9, 9);
+    kit.controls = {
+      target,
+      reset: vi.fn(() => {
+        target.set(0, 0, 0);
+        kit.camera.position.set(0, 0, 30);
+      }),
+      update: vi.fn(),
+      saveState: vi.fn(),
+    } as unknown as RendererKit["controls"];
+    kit.sceneSize = 10;
+    vi.stubGlobal("localStorage", { setItem: vi.fn() });
+    kit.orbitPivotCenter.set(50, 60, 70);
+
+    kit.resetCameraView();
+
+    expect(kit.orbitPivotCenter.toArray()).toEqual([0, 0, 0]);
+    expect(kit.camera.position.distanceTo(kit.orbitPivotCenter)).toBe(30);
+  });
 });
 
 describe("active gpu name", () => {
@@ -404,8 +428,8 @@ describe("frame diagnostics logging", () => {
   });
 });
 
-describe("orbit around selection", () => {
-  function makeOrbitKit() {
+describe("fixed center orbit", () => {
+  function makePivotKit() {
     const kit = new RendererKit();
     kit.scene = new THREE.Scene();
     kit.camera = new THREE.PerspectiveCamera();
@@ -428,7 +452,7 @@ describe("orbit around selection", () => {
         MIDDLE: THREE.MOUSE.DOLLY,
         RIGHT: THREE.MOUSE.PAN,
       },
-      update: vi.fn(() => true),
+      update: vi.fn(() => false),
       enabled: true,
     } as unknown as RendererKit["controls"];
     kit.selectedNode = null;
@@ -437,126 +461,164 @@ describe("orbit around selection", () => {
     return { kit, target };
   }
 
-  it("copies the selection center into the orbit target only during a drag", () => {
-    const { kit, target } = makeOrbitKit();
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-    mesh.position.set(10, 2, -5);
-    kit.scene.add(mesh);
-    kit.selectedNode = mesh;
+  it("latches the saved center without moving or turning the camera", () => {
+    const { kit, target } = makePivotKit();
+    const beforePos = kit.camera.position.toArray();
+    const beforeQuat = kit.camera.quaternion.toArray();
 
-    kit.orbitDragging = true;
-    frame(kit);
+    kit.setOrbitPivotCenter(new THREE.Vector3(5, 3, -2));
 
-    expect(target.x).toBeCloseTo(10, 6);
-    expect(target.y).toBeCloseTo(2, 6);
-    expect(target.z).toBeCloseTo(-5, 6);
-  });
-
-  it("keeps the orbit target untouched outside an active drag", () => {
-    const { kit, target } = makeOrbitKit();
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-    mesh.position.set(10, 2, -5);
-    kit.scene.add(mesh);
-    kit.selectedNode = mesh;
-
-    frame(kit);
-    frame(kit);
-
+    expect(kit.orbitPivotCenter.toArray()).toEqual([5, 3, -2]);
+    expect(kit.camera.position.toArray()).toEqual(beforePos);
+    expect(kit.camera.quaternion.toArray()).toEqual(beforeQuat);
     expect(target.toArray()).toEqual([0, 0, 0]);
   });
 
-  it("moves the target with WASD after an orbit ends without snapping back", () => {
-    const { kit, target } = makeOrbitKit();
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-    mesh.position.set(10, 2, -5);
-    kit.scene.add(mesh);
-    kit.selectedNode = mesh;
-    kit.orbitDragging = true;
-    frame(kit);
-    const orbitCenter = target.clone();
+  it("orbits around the saved center at fixed radius and keeps controls.update() from snapping", async () => {
+    const { OrbitControls } = await import("three/addons/controls/OrbitControls.js");
+    const { kit } = makePivotKit();
+    const fakeDoc = { addEventListener: () => {}, removeEventListener: () => {} };
+    const fakeEl = {
+      clientHeight: 800,
+      clientWidth: 1200,
+      style: {} as Record<string, string>,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      setPointerCapture: () => {},
+      releasePointerCapture: () => {},
+      getRootNode: () => fakeDoc,
+      ownerDocument: fakeDoc,
+    } as unknown as HTMLElement;
+    const oc = new OrbitControls(kit.camera, fakeEl);
+    oc.enableDamping = false;
+    oc.enableRotate = false;
+    oc.target.set(0, 0, 0);
+    kit.camera.position.set(0, 0, 20);
+    kit.camera.lookAt(0, 0, 0);
+    oc.update();
+    // Turn the camera off the pivot ray so a stale controls.target would snap it back.
+    kit.camera.quaternion.premultiply(
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(35)),
+    );
+    kit.camera.updateMatrixWorld();
+    kit.controls = oc;
+    kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+    kit.pinnedCamera = {
+      position: new THREE.Vector3(1, 1, 1),
+      target: new THREE.Vector3(0, 0, 0),
+    };
 
-    kit.orbitDragging = false;
-    const beforeCam = kit.camera.position.clone();
-    const beforeTarget = target.clone();
+    kit.orbitByPixels(120, 45, 800);
+
+    const pos = kit.camera.position.clone();
+    const quat = kit.camera.quaternion.clone();
+    const radius = kit.camera.position.distanceTo(kit.orbitPivotCenter);
+    expect(radius).toBeCloseTo(20, 9);
+    expect(kit.pinnedCamera).toBeNull();
+    const forward = kit.camera.getWorldDirection(new THREE.Vector3());
+    const toTarget = oc.target.clone().sub(kit.camera.position).normalize();
+    expect(forward.dot(toTarget)).toBeCloseTo(1, 9);
+
+    oc.update();
+
+    expect(kit.camera.position.distanceTo(pos)).toBeLessThan(1e-6);
+    expect(kit.camera.quaternion.angleTo(quat)).toBeLessThan(1e-6);
+    expect(kit.camera.position.distanceTo(kit.orbitPivotCenter)).toBeCloseTo(radius, 9);
+    oc.dispose();
+  });
+
+  it("refuses to orbit while controls are disabled, a USD camera is active, or orbit is blocked", () => {
+    const { kit } = makePivotKit();
+    kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+    const before = kit.camera.position.toArray();
+
+    kit.controls.enabled = false;
+    kit.orbitByPixels(40, 20, 800);
+    expect(kit.camera.position.toArray()).toEqual(before);
+
+    kit.controls.enabled = true;
+    kit.activeCameraIndex = 0;
+    kit.orbitByPixels(40, 20, 800);
+    expect(kit.camera.position.toArray()).toEqual(before);
+
+    kit.activeCameraIndex = -1;
+    kit.orbitBlockedProvider = () => true;
+    kit.orbitByPixels(40, 20, 800);
+    expect(kit.camera.position.toArray()).toEqual(before);
+  });
+
+  it("keeps the saved center and camera untouched across deselect and animation frames", () => {
+    const { kit } = makePivotKit();
+    kit.setOrbitPivotCenter(new THREE.Vector3(4, 5, 6));
+    const pos = kit.camera.position.toArray();
+
+    frame(kit);
+    frame(kit);
+    frame(kit);
+
+    expect(kit.orbitPivotCenter.toArray()).toEqual([4, 5, 6]);
+    expect(kit.camera.position.toArray()).toEqual(pos);
+  });
+
+  it("translates the saved center with the camera on WASD keys at unchanged radius", () => {
+    const { kit } = makePivotKit();
+    kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 5));
+    const camBefore = kit.camera.position.clone();
+    const pivotBefore = kit.orbitPivotCenter.clone();
+    const radiusBefore = camBefore.distanceTo(pivotBefore);
+
     kit.keysPressed.add(controlsState.keybindings.forward);
     frame(kit);
     frame(kit);
     kit.keysPressed.clear();
 
-    const cameraDelta = kit.camera.position.clone().sub(beforeCam);
-    const targetDelta = target.clone().sub(beforeTarget);
-    expect(cameraDelta.length()).toBeGreaterThan(0);
-    expect(targetDelta.x).toBeCloseTo(cameraDelta.x, 6);
-    expect(targetDelta.y).toBeCloseTo(cameraDelta.y, 6);
-    expect(targetDelta.z).toBeCloseTo(cameraDelta.z, 6);
-    expect(target.distanceTo(orbitCenter)).toBeGreaterThan(0);
+    const camDelta = kit.camera.position.clone().sub(camBefore);
+    const pivotDelta = kit.orbitPivotCenter.clone().sub(pivotBefore);
+    expect(camDelta.length()).toBeGreaterThan(0);
+    expect(pivotDelta.x).toBeCloseTo(camDelta.x, 6);
+    expect(pivotDelta.y).toBeCloseTo(camDelta.y, 6);
+    expect(pivotDelta.z).toBeCloseTo(camDelta.z, 6);
+    expect(kit.camera.position.distanceTo(kit.orbitPivotCenter)).toBeCloseTo(radiusBefore, 6);
   });
 
-  it("uses orbitNodesProvider over selectedNode", () => {
-    const { kit, target } = makeOrbitKit();
-    const meshA = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-    const meshB = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-    meshB.position.set(4, 0, 0);
-    kit.scene.add(meshA);
-    kit.scene.add(meshB);
-    kit.selectedNode = meshA;
-    kit.orbitNodesProvider = () => [meshA, meshB];
+  it("turns the camera in place with turn keys and keeps the saved center on the view ray", () => {
+    const { kit } = makePivotKit();
+    kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+    const startPos = kit.camera.position.clone();
 
-    kit.orbitDragging = true;
+    kit.keysPressed.add(controlsState.keybindings.turnLeft);
     frame(kit);
-
-    expect(target.x).toBeCloseTo(2, 6);
-    expect(target.y).toBeCloseTo(0, 6);
-    expect(target.z).toBeCloseTo(0, 6);
-  });
-
-  it("ignores orbit tracking while a USD camera is active", () => {
-    const { kit, target } = makeOrbitKit();
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-    mesh.position.set(10, 2, -5);
-    kit.scene.add(mesh);
-    kit.selectedNode = mesh;
-    kit.orbitDragging = true;
-    kit.activeCameraIndex = 0;
-    kit.usdCameras = [new THREE.PerspectiveCamera()];
-
     frame(kit);
+    kit.keysPressed.clear();
 
-    expect(target.toArray()).toEqual([0, 0, 0]);
+    expect(kit.camera.position.distanceTo(startPos)).toBeCloseTo(0, 10);
+    expect(kit.camera.position.distanceTo(kit.orbitPivotCenter)).toBeCloseTo(20, 8);
+    expect(kit.orbitPivotCenter.x).toBeLessThan(0);
+    const forward = new THREE.Vector3();
+    kit.camera.getWorldDirection(forward);
+    const toPivot = kit.orbitPivotCenter.clone().sub(kit.camera.position).normalize();
+    expect(forward.dot(toPivot)).toBeCloseTo(1, 7);
+
+    const { kit: rightKit } = makePivotKit();
+    rightKit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+    rightKit.keysPressed.add(controlsState.keybindings.turnRight);
+    frame(rightKit);
+    rightKit.keysPressed.clear();
+    expect(rightKit.orbitPivotCenter.x).toBeGreaterThan(0);
+    expect(rightKit.camera.position.distanceTo(rightKit.orbitPivotCenter)).toBeCloseTo(20, 8);
   });
 
-  describe("gizmo drag gating", () => {
-    it("holds the camera target while OrbitControls is disabled and clears the orbit latch", () => {
-      const { kit, target } = makeOrbitKit();
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-      mesh.position.set(10, 2, -5);
-      kit.scene.add(mesh);
-      kit.selectedNode = mesh;
-      target.set(7, 8, 9);
-      kit.controls.enabled = false;
-      kit.orbitDragging = true;
+  it("clears the orbit drag latch when controls are disabled or orbit is blocked", () => {
+    const { kit } = makePivotKit();
+    kit.orbitDragging = true;
+    kit.controls.enabled = false;
+    frame(kit);
+    expect(kit.orbitDragging).toBe(false);
 
-      frame(kit);
-
-      expect(target.toArray()).toEqual([7, 8, 9]);
-      expect(kit.orbitDragging).toBe(false);
-    });
-
-    it("still tracks the selection pivot while OrbitControls is enabled", () => {
-      const { kit, target } = makeOrbitKit();
-      const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
-      mesh.position.set(10, 2, -5);
-      kit.scene.add(mesh);
-      kit.selectedNode = mesh;
-      target.set(7, 8, 9);
-      kit.orbitDragging = true;
-
-      frame(kit);
-
-      expect(target.x).toBeCloseTo(10, 6);
-      expect(target.y).toBeCloseTo(2, 6);
-      expect(target.z).toBeCloseTo(-5, 6);
-      expect(kit.orbitDragging).toBe(true);
-    });
+    kit.controls.enabled = true;
+    kit.orbitDragging = true;
+    kit.orbitBlockedProvider = () => true;
+    frame(kit);
+    expect(kit.orbitDragging).toBe(false);
   });
 });

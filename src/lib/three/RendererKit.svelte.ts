@@ -19,11 +19,16 @@ import { nextFrameTime, shouldRenderFrame } from "#lib/three/fpsLimiter.js";
 import { configureTextureSupport } from "#lib/render/textureLoaders.js";
 import type { CameraInfo, LightInfo } from "#lib/stage/types.js";
 import { gpuNameFromRenderer } from "#lib/three/gpuName.js";
-import { computeOrbitPivotCenter, isOrbitPress } from "#lib/render/orbitTarget.js";
+import {
+  applyRigidOrbitAroundPivot,
+  applyYawAtCameraInPlace,
+  isOrbitPress,
+} from "#lib/render/orbitTarget.js";
 
 // Same threshold as OrbitControls' motion check, so its per-frame lookAt / spherical round-trip noise does not count as movement.
 const CAMERA_POSE_EPSILON = 1e-6;
-const orbitPivotScratch = new THREE.Vector3();
+const MIN_CAMERA_PIVOT_DISTANCE = 1e-4;
+const orbitForwardScratch = new THREE.Vector3();
 
 export class RendererKit {
   canvas: HTMLCanvasElement | null = null;
@@ -38,7 +43,8 @@ export class RendererKit {
   selectionHelper = $state.raw<THREE.Box3Helper | null>(null);
   selectedNode = $state.raw<any | null>(null);
   orbitDragging = false;
-  orbitNodesProvider: (() => THREE.Object3D[]) | null = null;
+  orbitPivotCenter = new THREE.Vector3();
+  orbitBlockedProvider: (() => boolean) | null = null;
 
   dirLight = $state.raw<THREE.DirectionalLight | null>(null);
   ambientLight = $state.raw<THREE.AmbientLight | null>(null);
@@ -113,6 +119,8 @@ export class RendererKit {
   private animationFrameId: number = 0;
   private orbitButton = -1;
   private orbitPointerId = -1;
+  private orbitLastX = 0;
+  private orbitLastY = 0;
   private removeOrbitListeners: (() => void) | null = null;
   private lastFrameTime = 0;
   private lastNavTime = performance.now();
@@ -184,6 +192,9 @@ export class RendererKit {
     RectAreaLightUniformsLib.init();
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    // Rotate drags orbit the saved pivot directly; OrbitControls keeps zoom and pan.
+    this.controls.enableRotate = false;
+    this.orbitPivotCenter.copy(this.controls.target);
     this.controls.enableDamping = this.enableDamping;
     this.controls.dampingFactor = 0.05;
     // Any user camera move ends a bridge pin, or the next rebuild snaps the
@@ -209,7 +220,14 @@ export class RendererKit {
     }
 
     const onPointerDown = (e: PointerEvent) => {
-      if (this.orbitDragging || !this.controls) return;
+      if (
+        this.orbitDragging ||
+        !this.controls ||
+        !this.controls.enabled ||
+        e.altKey ||
+        this.orbitBlockedProvider?.()
+      )
+        return;
       const mouseButtons = this.controls.mouseButtons;
       const mapped = {
         LEFT: mouseButtons?.LEFT ?? -1,
@@ -220,7 +238,17 @@ export class RendererKit {
         this.orbitDragging = true;
         this.orbitButton = e.button;
         this.orbitPointerId = e.pointerId;
+        this.orbitLastX = e.clientX;
+        this.orbitLastY = e.clientY;
       }
+    };
+    const onPointerMove = (e: PointerEvent) => {
+      if (!this.orbitDragging || e.pointerId !== this.orbitPointerId) return;
+      const dx = e.clientX - this.orbitLastX;
+      const dy = e.clientY - this.orbitLastY;
+      this.orbitLastX = e.clientX;
+      this.orbitLastY = e.clientY;
+      if (dx !== 0 || dy !== 0) this.orbitByPixels(dx, dy);
     };
     const onPointerUp = (e: PointerEvent) => {
       if (e.pointerId === this.orbitPointerId && e.button === this.orbitButton) {
@@ -235,11 +263,13 @@ export class RendererKit {
       this.orbitPointerId = -1;
     };
     canvas.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", clearOrbit);
     window.addEventListener("blur", clearOrbit);
     this.removeOrbitListeners = () => {
       canvas.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", clearOrbit);
       window.removeEventListener("blur", clearOrbit);
@@ -360,76 +390,72 @@ export class RendererKit {
       if (this.keysPressed.has(controlsState.keybindings.forward)) {
         this.camera.position.addScaledVector(forward, speed);
         this.controls.target.addScaledVector(forward, speed);
+        this.orbitPivotCenter.addScaledVector(forward, speed);
         moved = true;
       }
       if (this.keysPressed.has(controlsState.keybindings.backward)) {
         this.camera.position.addScaledVector(forward, -speed);
         this.controls.target.addScaledVector(forward, -speed);
+        this.orbitPivotCenter.addScaledVector(forward, -speed);
         moved = true;
       }
       if (this.keysPressed.has(controlsState.keybindings.left)) {
         this.camera.position.addScaledVector(right, -speed);
         this.controls.target.addScaledVector(right, -speed);
+        this.orbitPivotCenter.addScaledVector(right, -speed);
         moved = true;
       }
       if (this.keysPressed.has(controlsState.keybindings.right)) {
         this.camera.position.addScaledVector(right, speed);
         this.controls.target.addScaledVector(right, speed);
+        this.orbitPivotCenter.addScaledVector(right, speed);
         moved = true;
       }
       if (this.keysPressed.has(controlsState.keybindings.up)) {
         this.camera.position.addScaledVector(this.camera.up, speed);
         this.controls.target.addScaledVector(this.camera.up, speed);
+        this.orbitPivotCenter.addScaledVector(this.camera.up, speed);
         moved = true;
       }
       if (this.keysPressed.has(controlsState.keybindings.down)) {
         this.camera.position.addScaledVector(this.camera.up, -speed);
         this.controls.target.addScaledVector(this.camera.up, -speed);
+        this.orbitPivotCenter.addScaledVector(this.camera.up, -speed);
         moved = true;
       }
 
       if (this.keysPressed.has(controlsState.keybindings.turnLeft)) {
-        forward.applyAxisAngle(this.camera.up, turnSpeed);
-        this.controls.target
-          .copy(this.camera.position)
-          .add(
-            forward
-              .clone()
-              .multiplyScalar(Math.max(1.0, this.camera.position.distanceTo(this.controls.target))),
-          );
+        applyYawAtCameraInPlace(
+          this.camera.position,
+          this.camera.quaternion,
+          this.orbitPivotCenter,
+          turnSpeed,
+          this.camera.up,
+        );
+        this.syncOrbitControlTarget();
         moved = true;
       }
       if (this.keysPressed.has(controlsState.keybindings.turnRight)) {
-        forward.applyAxisAngle(this.camera.up, -turnSpeed);
-        this.controls.target
-          .copy(this.camera.position)
-          .add(
-            forward
-              .clone()
-              .multiplyScalar(Math.max(1.0, this.camera.position.distanceTo(this.controls.target))),
-          );
+        applyYawAtCameraInPlace(
+          this.camera.position,
+          this.camera.quaternion,
+          this.orbitPivotCenter,
+          -turnSpeed,
+          this.camera.up,
+        );
+        this.syncOrbitControlTarget();
         moved = true;
       }
       if (moved) this.camera.updateProjectionMatrix();
     }
     this.lastNavTime = performance.now();
 
-    if (this.controls && !this.controls.enabled) {
-      this.orbitDragging = false;
-    } else if (
-      this.orbitDragging &&
-      this.controls &&
-      this.controls.enabled &&
-      this.camera &&
-      this.activeCameraIndex < 0
+    if (
+      (this.controls && !this.controls.enabled) ||
+      this.activeCameraIndex >= 0 ||
+      (this.orbitBlockedProvider && this.orbitBlockedProvider())
     ) {
-      const nodes = this.orbitNodesProvider
-        ? this.orbitNodesProvider()
-        : this.selectedNode
-          ? [this.selectedNode]
-          : [];
-      const pivot = computeOrbitPivotCenter(nodes, orbitPivotScratch);
-      if (pivot) this.controls.target.copy(pivot);
+      this.orbitDragging = false;
     }
 
     const controlsChanged = this.controls ? this.controls.update() : false;
@@ -513,6 +539,52 @@ export class RendererKit {
     if (this.resizeObserver) this.resizeObserver.disconnect();
   }
 
+  public setOrbitPivotCenter(center: THREE.Vector3): void {
+    this.orbitPivotCenter.copy(center);
+  }
+
+  public resetOrbitPivotToTarget(): void {
+    if (!this.controls) return;
+    this.orbitPivotCenter.copy(this.controls.target);
+  }
+
+  public orbitByPixels(dxPixels: number, dyPixels: number, viewportHeight?: number): void {
+    if (
+      !this.camera ||
+      !this.controls ||
+      this.controls.enabled === false ||
+      this.activeCameraIndex >= 0 ||
+      this.orbitBlockedProvider?.()
+    )
+      return;
+    const radius = this.camera.position.distanceTo(this.orbitPivotCenter);
+    if (radius < MIN_CAMERA_PIVOT_DISTANCE) return;
+    applyRigidOrbitAroundPivot(
+      this.orbitPivotCenter,
+      this.camera.position,
+      this.camera.quaternion,
+      dxPixels,
+      dyPixels,
+      viewportHeight ?? this.renderer?.domElement?.clientHeight ?? 1,
+      controlsState.invertMouseX,
+      controlsState.invertMouseY,
+    );
+    if (dxPixels !== 0 || dyPixels !== 0) {
+      this.pinnedCamera = null;
+      this.pinnedCameraPath = null;
+      this.savedView = null;
+    }
+    this.syncOrbitControlTarget();
+  }
+
+  private syncOrbitControlTarget(): void {
+    if (!this.camera || !this.controls) return;
+    const radius = this.camera.position.distanceTo(this.orbitPivotCenter);
+    if (radius < MIN_CAMERA_PIVOT_DISTANCE) return;
+    const forward = this.camera.getWorldDirection(orbitForwardScratch);
+    this.controls.target.copy(this.camera.position).addScaledVector(forward, radius);
+  }
+
   public resetCameraView() {
     if (!this.camera || !this.controls || !this.sceneSize) return;
 
@@ -523,6 +595,8 @@ export class RendererKit {
     this.pinnedCameraPath = null;
     this.savedView = null;
     this.controls.reset();
+    this.orbitPivotCenter.copy(this.controls.target);
+    this.orbitDragging = false;
 
     this.fov = 75;
     this.camera.fov = this.fov;

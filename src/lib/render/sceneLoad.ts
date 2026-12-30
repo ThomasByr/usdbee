@@ -121,6 +121,8 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
     // Deliberately not saveState: the controls baseline must stay the
     // automatic framing, or controls.reset() (Reset View) restores the pin.
   }
+  // Orbit pivot follows the settled camera target after framing.
+  viewer.resetOrbitPivotToTarget?.();
 
   if (viewer.gridHelper) {
     viewer.scene!.remove(viewer.gridHelper);
