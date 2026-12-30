@@ -6,6 +6,7 @@ import {
   evaluateGizmoGate,
   matricesClose,
   resetTransformWrites,
+  transformWriteTime,
   type GizmoMode,
   type OpWrite,
 } from "#lib/render/xformOps.js";
@@ -391,7 +392,11 @@ export async function resetGizmoTransform(): Promise<void> {
     return;
   }
   const stageId = stageState.activeStageId;
-  const opTime: number | null = renderState.hasAnimated ? renderState.time : null;
+  const opTime: number | null = transformWriteTime(
+    renderState.hasAnimated,
+    renderState.time ?? 0,
+    gizmoPolicy.timing,
+  );
   gizmoPolicy.error = null;
   const error = await writeOpUpdate(writes, opTime, path, stageId);
   if (error !== null) {
@@ -420,7 +425,11 @@ export async function clearGizmoTransformOverride(): Promise<void> {
     return;
   }
   const stageId = stageState.activeStageId;
-  const opTime: number | null = renderState.hasAnimated ? renderState.time : null;
+  const opTime: number | null = transformWriteTime(
+    renderState.hasAnimated,
+    renderState.time ?? 0,
+    gizmoPolicy.timing,
+  );
   gizmoPolicy.error = null;
   const error = await writeOpUpdate([], opTime, path, stageId, clearNames);
   if (error !== null) {
@@ -447,9 +456,12 @@ export async function authorLocalTransform(
   if (!gate.attachable) return gate.message ?? "transform stack is not editable";
   const result = composeFor(details, gizmoMode, targetLocalMatrix);
   if (!result.ok) return result.error;
-  // Hybrid authoring time, same as the commit: a static stage authors at
-  // the default time.
-  const opTime: number | null = renderState.hasAnimated ? renderState.time : null;
+  // Same unified write-time policy as the drag commit.
+  const opTime: number | null = transformWriteTime(
+    renderState.hasAnimated,
+    renderState.time ?? 0,
+    gizmoPolicy.timing,
+  );
   return writeOpUpdate(result.writes, opTime, details.path, stageState.activeStageId);
 }
 
@@ -524,7 +536,11 @@ async function handleGizmoCommit(commit: GizmoCommit) {
     // where the user is looking.
     // shortcut: stage-level granularity, not per-prim; per-prim when
     // animated stages' static prims feel slow to release
-    const opTime: number | null = renderState.hasAnimated ? renderState.time : null;
+    const opTime: number | null = transformWriteTime(
+      renderState.hasAnimated,
+      renderState.time ?? 0,
+      gizmoPolicy.timing,
+    );
     const error = await writeOpUpdate(result.writes, opTime, primPath, stageId);
     if (error !== null) {
       gizmoPolicy.error = error;

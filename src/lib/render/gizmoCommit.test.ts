@@ -552,3 +552,74 @@ describe("authorLocalTransform", () => {
     expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("unified write timing", () => {
+  afterEach(() => {
+    gizmoPolicy.timing = "auto";
+    renderState.hasAnimated = false;
+    renderState.time = null;
+  });
+
+  function lastWrites(): Array<{ name: string; time: number | null }> {
+    return (stage.setAttributeValues.mock.calls.at(-1)?.[0] ?? []) as Array<{
+      name: string;
+      time: number | null;
+    }>;
+  }
+
+  it("authors at the playhead on a static stage when timing is playhead", async () => {
+    renderState.hasAnimated = false;
+    renderState.time = 15;
+    gizmoPolicy.timing = "playhead";
+    stage.setAttributeValues.mockClear();
+
+    await expect(authorLocalTransform(detailsAt(0), "translate", translateArray(8))).resolves.toBeNull();
+
+    expect(lastWrites().find((w) => w.name === "xformOp:translate")?.time).toBe(15);
+  });
+
+  it("authors at the default time on an animated stage when timing is default", async () => {
+    renderState.hasAnimated = true;
+    renderState.time = 15;
+    gizmoPolicy.timing = "default";
+    stage.setAttributeValues.mockClear();
+
+    await expect(authorLocalTransform(detailsAt(0), "translate", translateArray(8))).resolves.toBeNull();
+
+    expect(lastWrites().find((w) => w.name === "xformOp:translate")?.time).toBeNull();
+  });
+
+  it("keeps xformOpOrder at the default time while new ops follow the timing policy", async () => {
+    renderState.hasAnimated = false;
+    renderState.time = 15;
+    gizmoPolicy.timing = "playhead";
+    stage.setAttributeValues.mockClear();
+    const details = {
+      ...detailsAt(0),
+      attributes: [],
+      local_transform: [...IDENTITY],
+      world_transform: [...IDENTITY],
+    };
+
+    await expect(authorLocalTransform(details, "translate", translateArray(8))).resolves.toBeNull();
+
+    const writes = lastWrites();
+    expect(writes.find((w) => w.name === "xformOp:translate")?.time).toBe(15);
+    expect(writes.find((w) => w.name === "xformOpOrder")?.time).toBeNull();
+  });
+
+  it("applies the timing policy to drag commits", async () => {
+    renderState.hasAnimated = true;
+    renderState.time = 15;
+    gizmoPolicy.timing = "default";
+    const viewer = makeViewer(new THREE.Object3D());
+    stage.details = detailsAt(5);
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.onDragStart!();
+    stage.setAttributeValues.mockClear();
+
+    await commit(5, 8);
+
+    expect(lastWrites().find((w) => w.name === "xformOp:translate")?.time).toBeNull();
+  });
+});

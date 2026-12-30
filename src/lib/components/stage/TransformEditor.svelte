@@ -1,16 +1,20 @@
 <script lang="ts">
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import type { AttributeInfo } from "#lib/stage/types.js";
-  import { parseEditedValue } from "#lib/stage/valueEdit.js";
+  import { renderState } from "#lib/render/renderState.svelte.js";
+  import { transformWriteTime } from "#lib/render/xformOps.js";
+  import {
+    buildTransformRows,
+    parseTransformRowInput,
+    rowValuePayload,
+    type TransformEditorRow,
+  } from "./transformEditModel.js";
 
-  // Numeric transform-op editors (Phase 3, Task 4): per-axis fields for
-  // the authored triplet ops the gizmo also authors (translate, rotateXYZ
-  // degrees, scale). Commit contract mirrors AttributeEditor: Enter/blur
+  // Transform-op editors: per-component fields for every supported xform op
+  // in the prim's stack. Commit contract mirrors AttributeEditor: Enter/blur
   // commit, failed commits keep the draft, a failed or successful Enter
   // commit swallows the immediate follow-up blur.
   let { attributes }: { attributes: AttributeInfo[] } = $props();
-
-  const EDITABLE_OPS = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"] as const;
 
   // Only ops the prim's xformOpOrder actually lists take effect in the
   // composed transform; an authored-but-not-in-order op would commit with
@@ -20,100 +24,92 @@
     return attr && Array.isArray(attr.value.data) ? (attr.value.data as string[]) : null;
   });
 
-  const ops = $derived(
-    order === null
-      ? []
-      : EDITABLE_OPS.map((name) => attributes.find((a) => a.name === name)).filter(
-          (a): a is AttributeInfo =>
-            !!a &&
-            order.includes(a.name) &&
-            Array.isArray(a.value.data) &&
-            a.value.data.length === 3 &&
-            a.value.data.every((v) => typeof v === "number"),
-        ),
-  );
+  const rows = $derived(buildTransformRows(order ?? [], attributes));
 
-  let drafts = $state<Record<string, [string, string, string]>>({});
+  let drafts = $state<Record<string, string[]>>({});
   let errors = $state<Record<string, string | null>>({});
   let suppressNextBlur = $state<Record<string, boolean>>({});
 
   // Sync drafts on every details refresh (a successful commit refreshes
-  // details and rewrites all three fields; a failed one keeps the draft).
+  // details and rewrites all fields; a failed one keeps the draft).
   $effect(() => {
-    for (const op of ops) {
-      drafts[op.name] = (op.value.data as number[]).map(String) as [string, string, string];
-      errors[op.name] = null;
+    for (const row of rows) {
+      drafts[row.attrName] = row.values.map(String);
+      errors[row.attrName] = null;
     }
   });
 
-  // The declared spelling the backend validates against; undeclared custom
-  // ops fall back to the payload's vec family.
-  function payloadType(op: AttributeInfo): string {
-    if (op.type_name) return op.type_name;
-    return op.value.type === "vec3d" ? "double3" : "float3";
+  function labelsFor(row: TransformEditorRow): string[] {
+    if (row.kind === "quat4") return ["w", "x", "y", "z"];
+    if (row.kind === "scalar") return ["value"];
+    return ["x", "y", "z"];
   }
 
-  function setDraft(op: AttributeInfo, axis: number, text: string) {
-    const draft = drafts[op.name] ?? ["", "", ""];
+  function setDraft(row: TransformEditorRow, axis: number, text: string) {
+    const draft = drafts[row.attrName] ? [...drafts[row.attrName]] : row.values.map(String);
     draft[axis] = text;
-    drafts[op.name] = draft;
+    drafts[row.attrName] = draft;
   }
 
-  async function commit(op: AttributeInfo, axis: 0 | 1 | 2, fromBlur: boolean) {
-    if (fromBlur && suppressNextBlur[op.name]) {
-      suppressNextBlur[op.name] = false;
+  async function commit(row: TransformEditorRow, axis: number, fromBlur: boolean) {
+    const key = row.attrName;
+    if (fromBlur && suppressNextBlur[key]) {
+      suppressNextBlur[key] = false;
       return;
     }
-    const current = op.value.data as number[];
-    const parsed = parseEditedValue("double", drafts[op.name]?.[axis] ?? "");
-    if (!parsed.ok || typeof parsed.data !== "number") {
-      errors[op.name] = parsed.ok ? "not a number" : parsed.error;
-      suppressNextBlur[op.name] = true;
+    const parsed = parseTransformRowInput(drafts[key]?.[axis] ?? "", 1)?.[0];
+    if (parsed === undefined) {
+      errors[key] = "not a number";
+      suppressNextBlur[key] = true;
       return;
     }
-    const data = [...current];
-    data[axis] = parsed.data;
-    if (data.every((v, i) => v === current[i])) {
-      errors[op.name] = null;
+    const next = row.values.slice();
+    next[axis] = parsed;
+    if (row.readable && next.every((value, i) => value === row.values[i])) {
+      errors[key] = null;
       return;
     }
-    errors[op.name] = await stageState.setAttributeValue(op.name, {
-      type: payloadType(op),
-      data,
-    });
-    if (!fromBlur || errors[op.name] !== null) suppressNextBlur[op.name] = true;
+    const payload = rowValuePayload(row, next);
+    if (!payload) {
+      errors[key] = "not a number";
+      suppressNextBlur[key] = true;
+      return;
+    }
+    const time = transformWriteTime(renderState.hasAnimated, renderState.time ?? 0, "auto");
+    errors[key] = await stageState.setAttributeValue(row.attrName, payload, time);
+    if (!fromBlur || errors[key] !== null) suppressNextBlur[key] = true;
   }
 </script>
 
-{#if ops.length > 0}
+{#if rows.length > 0}
   <div class="inspector-section">
     <h4>Transform Ops</h4>
-    {#each ops as op (op.name)}
+    {#each rows as row (row.attrName)}
       <div class="transform-op-row">
-        <span class="transform-op-name" title="{op.type_name} · degrees for rotateXYZ"
-          >{op.name.replace("xformOp:", "")}</span
-        >
+        <span class="transform-op-name" title={row.attrName}>{row.label}</span>
         <span class="transform-fields">
-          {#each ["X", "Y", "Z"] as label, axis (label)}
+          {#each labelsFor(row) as label, axis (label)}
             <input
               class="transform-input"
-              class:value-error={errors[op.name] != null}
+              class:value-error={errors[row.attrName] != null}
               type="text"
               inputmode="decimal"
-              value={drafts[op.name]?.[axis] ?? ""}
-              title="{op.name}.{label}"
-              onfocus={() => (suppressNextBlur[op.name] = false)}
-              oninput={(event) => setDraft(op, axis, event.currentTarget.value)}
+              value={drafts[row.attrName]?.[axis] ?? ""}
+              aria-label="{row.label} {label}"
+              title={row.readable ? `${row.attrName}.${label}` : "Value not readable at current time"}
+              disabled={!row.readable}
+              onfocus={() => (suppressNextBlur[row.attrName] = false)}
+              oninput={(event) => setDraft(row, axis, event.currentTarget.value)}
               onkeydown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
-                  void commit(op, axis as 0 | 1 | 2, false);
+                  void commit(row, axis, false);
                 }
               }}
-              onblur={() => void commit(op, axis as 0 | 1 | 2, true)}
+              onblur={() => void commit(row, axis, true)}
             />
           {/each}
-          {#if errors[op.name]}<span class="transform-error" title={errors[op.name]}>!</span>{/if}
+          {#if errors[row.attrName]}<span class="transform-error" title={errors[row.attrName]}>!</span>{/if}
         </span>
       </div>
     {/each}
