@@ -41,6 +41,12 @@ export class TransformGizmo {
   private readonly proxy = new THREE.Object3D();
   private readonly anchor = new THREE.Matrix4();
   private readonly correction = new THREE.Matrix4();
+  private translationSnap = 0;
+  private scaleSnap = 0;
+  private readonly dragStartPosition = new THREE.Vector3();
+  private readonly dragStartQuaternion = new THREE.Quaternion();
+  private readonly dragStartScale = new THREE.Vector3(1, 1, 1);
+  private dragStartLatched = false;
   onCommit: ((commit: GizmoCommit) => void) | null = null;
   // Fired on the gizmo's pointerdown, before TransformControls latches its
   // drag-start pose: the host pauses playback and re-anchors the proxy here
@@ -82,6 +88,10 @@ export class TransformGizmo {
       if (event.value) {
         this.proxy.updateMatrixWorld();
         this.anchor.copy(this.proxy.matrixWorld);
+        this.dragStartPosition.copy(this.proxy.position);
+        this.dragStartQuaternion.copy(this.proxy.quaternion);
+        this.dragStartScale.copy(this.proxy.scale);
+        this.dragStartLatched = true;
       } else {
         this.proxy.updateMatrixWorld();
         // proxy pose * correction = the prim's true world matrix, so
@@ -91,13 +101,16 @@ export class TransformGizmo {
           startWorld: this.anchor.clone().multiply(this.correction),
           endWorld: this.proxy.matrixWorld.clone().multiply(this.correction),
         });
+        this.dragStartLatched = false;
       }
     });
     // objectChange fires continuously mid-drag: the host moves the prim's
     // node with the knob instead of waiting for the drag to end.
     this.controls.addEventListener("objectChange", () => {
-      if (!this.controls.dragging || !this.onPreview) return;
+      if (!this.controls.dragging) return;
+      this.snapProxyPose();
       this.proxy.updateMatrixWorld();
+      if (!this.onPreview) return;
       this.onPreview(this.proxy.matrixWorld.clone().multiply(this.correction));
     });
   }
@@ -124,9 +137,48 @@ export class TransformGizmo {
     scaleSnap: number;
   }): void {
     this.controls.setSpace(opts.space);
-    this.controls.setTranslationSnap(opts.translationSnap);
+    // Native translate/scale snap rounds absolute poses; snap deltas ourselves instead.
+    this.controls.setTranslationSnap(0);
+    this.controls.setScaleSnap(0);
     this.controls.setRotationSnap(opts.rotationSnap);
-    this.controls.setScaleSnap(opts.scaleSnap);
+    this.translationSnap = opts.translationSnap || 0;
+    this.scaleSnap = opts.scaleSnap || 0;
+  }
+
+  private snapProxyPose(): void {
+    if (!this.dragStartLatched) return;
+    const axis = this.controls.axis;
+    if (!axis) return;
+    if (this.controls.mode === "translate" && this.translationSnap > 0) {
+      const snap = this.translationSnap;
+      const local = this.controls.space === "local" && axis !== "XYZ";
+      const delta = this.proxy.position.clone().sub(this.dragStartPosition);
+      if (local) delta.applyQuaternion(this.dragStartQuaternion.clone().invert());
+      if (axis.includes("X")) delta.x = Math.round(delta.x / snap) * snap;
+      if (axis.includes("Y")) delta.y = Math.round(delta.y / snap) * snap;
+      if (axis.includes("Z")) delta.z = Math.round(delta.z / snap) * snap;
+      if (local) delta.applyQuaternion(this.dragStartQuaternion);
+      this.proxy.position.copy(this.dragStartPosition).add(delta);
+    } else if (this.controls.mode === "scale" && this.scaleSnap > 0) {
+      const snap = this.scaleSnap;
+      const next = this.proxy.scale.clone();
+      for (const [c, letter] of [
+        ["x", "X"],
+        ["y", "Y"],
+        ["z", "Z"],
+      ] as const) {
+        if (!axis.includes(letter)) continue;
+        const start = this.dragStartScale[c];
+        const raw = next[c];
+        const step = Math.round((raw - start) / snap);
+        let value = start + step * snap;
+        const sign = start < 0 ? -1 : 1;
+        const minAbs = Math.min(Math.abs(start) || snap * 0.5, snap * 0.5);
+        value = sign > 0 ? Math.max(minAbs, value) : Math.min(-minAbs, value);
+        next[c] = value;
+      }
+      this.proxy.scale.copy(next);
+    }
   }
 
   get isHoveringAxis(): boolean {
