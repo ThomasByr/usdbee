@@ -78,6 +78,60 @@ fn editable_prim(
     editable_prim_with_options(stage, path, allow_inactive, false)
 }
 
+/// Whether `target_id` names a layer of the stage's local layer stack — the
+/// session layer or any root layer stack layer. Writing on those targets
+/// maps scene paths to themselves.
+pub(crate) fn is_local_layer_target(stage: &Stage, target_id: &str) -> bool {
+    if let Some(session) = stage.edit_target_session() {
+        if same_layer(stage, session.layer_identifier(), target_id) {
+            return true;
+        }
+    }
+    stage
+        .layer_stack()
+        .iter()
+        .any(|id| same_layer(stage, id, target_id))
+}
+
+/// Run `f` with the current edit target mapped for `path`. A local layer
+/// stack target maps identity; an external layer target the prim composes
+/// from is mapped through the matching arc target, whose guard restores the
+/// user's target on drop. A target that neither option sources refuses.
+pub(crate) fn with_mapped_edit_target<T>(
+    stage: &Stage,
+    prim: &openusd::usd::Prim,
+    path: &str,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let target_id = stage.edit_target().layer_identifier().to_string();
+    if is_local_layer_target(stage, &target_id) {
+        return f();
+    }
+    for arc in [
+        EditTargetArc::Reference,
+        EditTargetArc::Payload,
+        EditTargetArc::Inherit,
+        EditTargetArc::Specialize,
+    ] {
+        let Ok(arc_target) = prim.edit_target_for_arc(arc) else {
+            continue;
+        };
+        if !same_layer(stage, arc_target.layer_identifier(), &target_id) {
+            continue;
+        }
+        let context = stage
+            .edit_context(arc_target)
+            .map_err(|e| format!("cannot enter edit context for {}: {}", path, e))?;
+        let result = f();
+        drop(context);
+        return result;
+    }
+    Err(format!(
+        "edit target layer {} does not source prim {}; switch edit target to the session layer or a layer that sources this prim",
+        target_id, path
+    ))
+}
+
 /// The ValueTypeName spelling for a payload type: identical to the payload
 /// family except the value-type registry calls asset paths "asset".
 fn payload_type_name(payload: &ValuePayload) -> Result<ValueTypeName, String> {
@@ -116,36 +170,38 @@ pub(crate) fn author_attribute_value(
     let prim = editable_prim_with_options(stage, path, false, allow_root)?;
     let value = value_payload_to_sdf(payload)?;
     let time = time.map(TimeCode::new);
-    let authored = prim
-        .attributes()
-        .map_err(stage_err)?
-        .into_iter()
-        .find(|attribute| attribute.name() == name);
-    match authored {
-        // set_at stamps the edit-target spec from the composed declaration
-        // when the attribute is declared but unauthored.
-        Some(attribute) => {
-            attribute
-                .set_at(value, time)
-                .map_err(|e| format!("failed to set {} on {}: {}", name, path, e))?;
+    with_mapped_edit_target(stage, &prim, path, || {
+        let authored = prim
+            .attributes()
+            .map_err(stage_err)?
+            .into_iter()
+            .find(|attribute| attribute.name() == name);
+        match authored {
+            // set_at stamps the edit-target spec from the composed declaration
+            // when the attribute is declared but unauthored.
+            Some(attribute) => {
+                attribute
+                    .set_at(value, time)
+                    .map_err(|e| format!("failed to set {} on {}: {}", name, path, e))?;
+            }
+            None => {
+                let attribute_path = prim
+                    .path()
+                    .append_property(name)
+                    .map_err(|e| format!("invalid attribute path {}.{}: {}", path, name, e))?;
+                // One builder edit: the spec AND its value commit as a single
+                // transaction, so one undo reverts the whole creation — a
+                // separate create_attribute call would make the creation two
+                // undo steps.
+                stage
+                    .attribute_builder(attribute_path, payload_type_name(payload)?)
+                    .set_at(value, time)
+                    .build()
+                    .map_err(|e| format!("failed to create {} on {}: {}", name, path, e))?;
+            }
         }
-        None => {
-            let attribute_path = prim
-                .path()
-                .append_property(name)
-                .map_err(|e| format!("invalid attribute path {}.{}: {}", path, name, e))?;
-            // One builder edit: the spec AND its value commit as a single
-            // transaction, so one undo reverts the whole creation — a
-            // separate create_attribute call would make the creation two
-            // undo steps.
-            stage
-                .attribute_builder(attribute_path, payload_type_name(payload)?)
-                .set_at(value, time)
-                .build()
-                .map_err(|e| format!("failed to create {} on {}: {}", name, path, e))?;
-        }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 struct GroupedWrite {
@@ -241,37 +297,39 @@ pub(crate) fn author_attribute_values(
     // once every builder planned: a failure after the loop is the commit's
     // own and names no single attribute.
     let mut failed: Option<String> = None;
-    // All or nothing: the crate drops the queued edits when the closure
-    // fails, so a refused batch authors nothing.
-    stage
-        .edit(|edit| -> Result<(), StageAuthoringError> {
-            for (name, property_path, type_name) in clears {
-                failed = Some(name);
-                edit.attribute_builder(property_path, type_name)
-                    .clear()
-                    .build()?;
-            }
-            for GroupedWrite {
-                name,
-                property_path,
-                type_name,
-                values,
-            } in groups
-            {
-                failed = Some(name);
-                let mut builder = edit.attribute_builder(property_path, type_name);
-                for (value, time) in values {
-                    builder = builder.set_at(value, time);
+    with_mapped_edit_target(stage, &prim, path, || {
+        // All or nothing: the crate drops the queued edits when the closure
+        // fails, so a refused batch authors nothing.
+        stage
+            .edit(|edit| -> Result<(), StageAuthoringError> {
+                for (name, property_path, type_name) in clears {
+                    failed = Some(name);
+                    edit.attribute_builder(property_path, type_name)
+                        .clear()
+                        .build()?;
                 }
-                builder.build()?;
-            }
-            failed = None;
-            Ok(())
-        })
-        .map_err(|e| match failed {
-            Some(name) => format!("failed to set {} on {}: {}", name, path, e),
-            None => format!("failed to author {}: {}", path, e),
-        })
+                for GroupedWrite {
+                    name,
+                    property_path,
+                    type_name,
+                    values,
+                } in groups
+                {
+                    failed = Some(name);
+                    let mut builder = edit.attribute_builder(property_path, type_name);
+                    for (value, time) in values {
+                        builder = builder.set_at(value, time);
+                    }
+                    builder.build()?;
+                }
+                failed = None;
+                Ok(())
+            })
+            .map_err(|e| match failed {
+                Some(name) => format!("failed to set {} on {}: {}", name, path, e),
+                None => format!("failed to author {}: {}", path, e),
+            })
+    })
 }
 
 /// Author a prim metadata field on the current edit target. Only the keys

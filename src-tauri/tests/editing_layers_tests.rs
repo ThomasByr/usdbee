@@ -811,3 +811,127 @@ fn crate_dirty_flag_against_the_ledger_states() {
         "export is not a save: the crate cannot clean a session layer"
     );
 }
+
+struct RestoreWritable(std::path::PathBuf);
+
+impl Drop for RestoreWritable {
+    fn drop(&mut self) {
+        if let Ok(meta) = std::fs::metadata(&self.0) {
+            let mut perms = meta.permissions();
+            perms.set_readonly(false);
+            let _ = std::fs::set_permissions(&self.0, perms);
+        }
+    }
+}
+
+#[test]
+fn read_only_layer_save_batch_writes_nothing() {
+    use usdbee_lib::stage::request_list_stage_layers;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root_path = dir.path().join("sublayer_root.usda");
+    let sub_path = dir.path().join("sublayer_sub.usda");
+    std::fs::copy(fixture("sublayer_root.usda"), &root_path).expect("copy root fixture");
+    std::fs::copy(fixture("sublayer_sub.usda"), &sub_path).expect("copy sub fixture");
+    let (state, _events) = owner_with_events();
+    let info = open_path_via_owner(&state, &root_path);
+
+    let layers = request_list_stage_layers(&state.sender()).expect("stage layers");
+    let sub_id = layers
+        .iter()
+        .find(|layer| !layer.is_session && layer.identifier.contains("sublayer_sub.usda"))
+        .expect("sublayer entry")
+        .identifier
+        .clone();
+
+    request_set_edit_target(&state.sender(), Some(&info.root_layer)).expect("switch to root");
+    request_set_value(
+        &state,
+        "/Scene",
+        "radius",
+        payload("double", serde_json::json!(1.25)),
+        None,
+    )
+    .expect("root edit should succeed");
+    request_set_edit_target(&state.sender(), Some(&sub_id)).expect("switch to sublayer");
+    request_set_value(
+        &state,
+        "/Scene/Sub",
+        "radius",
+        payload("double", serde_json::json!(2.5)),
+        None,
+    )
+    .expect("sublayer edit should succeed");
+
+    let dirty_before = request_list_dirty_layers(&state.sender()).expect("dirty layers");
+    let dirty_ids = |layers: &[usdbee_lib::stage::LayerInfo]| {
+        layers
+            .iter()
+            .map(|layer| layer.identifier.clone())
+            .collect::<Vec<_>>()
+    };
+    let before_ids = dirty_ids(&dirty_before);
+    assert!(
+        before_ids.contains(&info.root_layer),
+        "root layer is dirty: {:?}",
+        before_ids
+    );
+    assert!(
+        before_ids.contains(&sub_id),
+        "sublayer is dirty: {:?}",
+        before_ids
+    );
+
+    let before_root = std::fs::read(&root_path).expect("root bytes");
+    let before_sub = std::fs::read(&sub_path).expect("sub bytes");
+    let mut perms = std::fs::metadata(&sub_path)
+        .expect("sub metadata")
+        .permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&sub_path, perms).expect("mark sub read-only");
+    let _restore = RestoreWritable(sub_path.clone());
+
+    let error = request_save_layers(
+        &state.sender(),
+        &[
+            LayerSaveRequest {
+                identifier: info.root_layer.clone(),
+                path: root_path.to_string_lossy().to_string(),
+            },
+            LayerSaveRequest {
+                identifier: sub_id.clone(),
+                path: sub_path.to_string_lossy().to_string(),
+            },
+        ],
+    )
+    .expect_err("a batch touching a read-only layer must refuse");
+    assert!(error.to_lowercase().contains("read-only"), "got: {error}");
+    assert!(
+        error.contains("cannot save read-only layer file"),
+        "got: {error}"
+    );
+
+    assert_eq!(
+        std::fs::read(&root_path).expect("root re-read"),
+        before_root,
+        "the first file must stay byte-identical"
+    );
+    assert_eq!(
+        std::fs::read(&sub_path).expect("sub re-read"),
+        before_sub,
+        "the read-only file stays byte-identical"
+    );
+    let dirty_after = request_list_dirty_layers(&state.sender()).expect("dirty layers");
+    assert_eq!(
+        dirty_ids(&dirty_after),
+        before_ids,
+        "both layers stay dirty"
+    );
+    assert_eq!(
+        attribute(&details_via_owner(&state, "/Scene/Sub", None), "radius")
+            .value
+            .data,
+        serde_json::json!(2.5),
+        "in-memory stage value unchanged"
+    );
+}

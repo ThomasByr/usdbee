@@ -260,3 +260,257 @@ fn clear_session_only_op_returns_identity() {
     let restored = local_transform(&state, "/Plain", None);
     assert_eq!((restored[0], restored[5], restored[10]), (2.0, 2.0, 2.0));
 }
+
+const ARC_SUB_USDA: &str = r#"#usda 1.0
+(
+    defaultPrim = "SubRoot"
+)
+
+def Xform "SubRoot"
+{
+    def Xform "Child"
+    {
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
+"#;
+
+const ARC_MAIN_USDA: &str = r#"#usda 1.0
+(
+    defaultPrim = "RootRef"
+)
+
+def Xform "Root"
+{
+}
+
+def Xform "RootRef" (
+    prepend references = @./sub.usda@
+)
+{
+}
+
+def Xform "Plain"
+{
+    double3 xformOp:translate = (1, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+"#;
+
+fn open_arc_scene(dir: &tempfile::TempDir) -> common::TestOwner {
+    std::fs::write(dir.path().join("sub.usda"), ARC_SUB_USDA).expect("write sub.usda");
+    let main = dir.path().join("main.usda");
+    std::fs::write(&main, ARC_MAIN_USDA).expect("write main.usda");
+    let state = spawn_stage_owner();
+    state.open(&main);
+    state
+}
+
+fn sub_layer_identifier(state: &common::TestOwner) -> String {
+    usdbee_lib::stage::request_list_stage_layers(&state.sender())
+        .expect("stage layers")
+        .into_iter()
+        .find(|layer| layer.identifier.contains("sub.usda"))
+        .expect("sub.usda layer present")
+        .identifier
+}
+
+#[test]
+fn external_edit_target_maps_write_into_source_arc_path_and_restores_target() {
+    use usdbee_lib::stage::{
+        request_export_layer_text, request_list_dirty_layers, request_set_attribute_value,
+        request_set_edit_target, request_undo_state,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = open_arc_scene(&dir);
+    assert_eq!(
+        local_translation(&state, "/RootRef/Child", None),
+        [0.0, 0.0, 0.0]
+    );
+    assert_eq!(local_translation(&state, "/Plain", None), [1.0, 0.0, 0.0]);
+    assert!(
+        request_edit_target(&state.sender())
+            .expect("edit target")
+            .is_session,
+        "fresh stage targets the session layer"
+    );
+    let sub_id = sub_layer_identifier(&state);
+    request_set_edit_target(&state.sender(), Some(&sub_id))
+        .expect("switch to the referenced layer");
+    assert_eq!(
+        request_edit_target(&state.sender())
+            .expect("edit target")
+            .layer_identifier,
+        sub_id
+    );
+    let before_text = request_export_layer_text(&state.sender(), &sub_id).expect("sub text");
+
+    request_set_attribute_values(
+        &state.sender(),
+        "/RootRef/Child",
+        &[write("xformOp:translate", double3(7.0, 8.0, 9.0), None)],
+        &[],
+    )
+    .expect("arc write maps into sub.usda");
+
+    assert_eq!(
+        local_translation(&state, "/RootRef/Child", None),
+        [7.0, 8.0, 9.0]
+    );
+    let after_text = request_export_layer_text(&state.sender(), &sub_id).expect("sub text");
+    assert_ne!(after_text, before_text, "sub.usda gained the authored spec");
+    assert!(
+        !after_text.contains("RootRef"),
+        "no /RootRef orphan spec lands in sub.usda:\n{}",
+        after_text
+    );
+    assert!(after_text.contains("SubRoot"), "spec at SubRoot path");
+    assert_eq!(
+        request_edit_target(&state.sender())
+            .expect("edit target")
+            .layer_identifier,
+        sub_id,
+        "edit target restored after the mapped write"
+    );
+    let dirty = request_list_dirty_layers(&state.sender()).expect("dirty layers");
+    assert_eq!(dirty.len(), 1, "only sub.usda is dirty: {:?}", dirty);
+    assert_eq!(dirty[0].identifier, sub_id);
+
+    request_set_attribute_value(
+        &state.sender(),
+        "/RootRef/Child",
+        "xformOp:translate",
+        &double3(1.0, 2.0, 3.0),
+        Some(12.0),
+    )
+    .expect("sampled write maps into sub.usda");
+    assert_eq!(
+        local_translation(&state, "/RootRef/Child", Some(12.0)),
+        [1.0, 2.0, 3.0]
+    );
+    let sampled_text = request_export_layer_text(&state.sender(), &sub_id).expect("sub text");
+    assert!(
+        !sampled_text.contains("RootRef"),
+        "still no orphan spec in sub.usda:\n{}",
+        sampled_text
+    );
+    assert_eq!(
+        request_edit_target(&state.sender())
+            .expect("edit target")
+            .layer_identifier,
+        sub_id,
+        "edit target restored after the sampled write"
+    );
+    assert!(
+        request_undo_state(&state.sender())
+            .expect("undo state")
+            .can_undo
+    );
+
+    assert!(request_undo(&state).expect("undo the sample write"));
+    assert_eq!(
+        local_translation(&state, "/RootRef/Child", Some(12.0)),
+        [7.0, 8.0, 9.0],
+        "one undo reverts the sample so it falls back to the default"
+    );
+    assert!(request_undo(&state).expect("undo the default write"));
+    assert_eq!(
+        local_translation(&state, "/RootRef/Child", None),
+        [0.0, 0.0, 0.0]
+    );
+    assert_eq!(
+        local_translation(&state, "/RootRef/Child", Some(12.0)),
+        [0.0, 0.0, 0.0]
+    );
+    assert!(
+        !request_undo(&state).expect("undo stack empty"),
+        "only the two mapped writes booked undo entries"
+    );
+}
+
+#[test]
+fn external_edit_target_without_arc_refuses_without_dirtying() {
+    use usdbee_lib::stage::{
+        request_export_layer_text, request_list_dirty_layers, request_set_attribute_value,
+        request_set_edit_target, request_undo_state,
+    };
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = open_arc_scene(&dir);
+    let sub_id = sub_layer_identifier(&state);
+    request_set_edit_target(&state.sender(), Some(&sub_id))
+        .expect("switch to the referenced layer");
+    let layers =
+        usdbee_lib::stage::request_list_stage_layers(&state.sender()).expect("stage layers");
+    let root_id = layers
+        .iter()
+        .find(|layer| !layer.is_session && !layer.identifier.contains("sub.usda"))
+        .expect("root layer")
+        .identifier
+        .clone();
+    let before_sub = request_export_layer_text(&state.sender(), &sub_id).expect("sub text");
+    let before_root = request_export_layer_text(&state.sender(), &root_id).expect("root text");
+    assert!(
+        request_list_dirty_layers(&state.sender())
+            .expect("dirty layers")
+            .is_empty(),
+        "fresh stage has no dirty layers"
+    );
+    let before_undo = request_undo_state(&state.sender()).expect("undo state");
+    assert!(!before_undo.can_undo && !before_undo.can_redo);
+
+    let err = request_set_attribute_values(
+        &state.sender(),
+        "/Plain",
+        &[write("xformOp:translate", double3(5.0, 0.0, 0.0), None)],
+        &[],
+    )
+    .expect_err("a target layer that does not source the prim must refuse");
+    assert!(err.contains("does not source prim"), "got: {err}");
+    assert!(err.contains("/Plain"), "got: {err}");
+
+    let err = request_set_attribute_value(
+        &state.sender(),
+        "/Plain",
+        "xformOp:translate",
+        &double3(6.0, 0.0, 0.0),
+        None,
+    )
+    .expect_err("single writes refuse the same way");
+    assert!(err.contains("does not source prim"), "got: {err}");
+    assert!(err.contains("/Plain"), "got: {err}");
+
+    assert_eq!(
+        request_export_layer_text(&state.sender(), &sub_id).expect("sub text"),
+        before_sub,
+        "refused write leaves sub.usda untouched"
+    );
+    assert_eq!(
+        request_export_layer_text(&state.sender(), &root_id).expect("root text"),
+        before_root,
+        "refused write leaves the root layer untouched"
+    );
+    assert_eq!(
+        request_list_dirty_layers(&state.sender())
+            .expect("dirty layers")
+            .len(),
+        0,
+        "no layer became dirty"
+    );
+    let after_undo = request_undo_state(&state.sender()).expect("undo state");
+    assert!(!after_undo.can_undo && !after_undo.can_redo);
+    assert!(
+        !request_undo(&state).expect("undo"),
+        "no undo entry was booked"
+    );
+    assert_eq!(local_translation(&state, "/Plain", None), [1.0, 0.0, 0.0]);
+    assert_eq!(
+        request_edit_target(&state.sender())
+            .expect("edit target")
+            .layer_identifier,
+        sub_id,
+        "edit target unchanged after refusal"
+    );
+}

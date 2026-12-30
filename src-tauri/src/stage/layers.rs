@@ -409,6 +409,16 @@ pub(crate) fn save_requested_layers(
                 )
             });
         }
+        let dest = Path::new(&request.path);
+        if std::fs::metadata(dest)
+            .map(|m| m.permissions().readonly())
+            .unwrap_or(false)
+        {
+            return Err(format!(
+                "cannot save read-only layer file: {}",
+                dest.display()
+            ));
+        }
         validated.push((layer, request));
     }
     for (layer, request) in validated {
