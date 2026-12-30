@@ -185,12 +185,14 @@ export function syncGizmoAnchor(viewer: RendererKit, gizmoMode: GizmoMode) {
   if (kit.controls.dragging) return;
   kit.controls.setMode(gizmoMode);
   if (isMultiSelection()) {
-    const nodes = resolvedMultiNodes(viewer);
-    if (nodes.length >= 2) {
+    const nodes = latchableMultiNodes(viewer);
+    if (nodes) {
       const world = gizmoWorldMatrix(viewer) ?? nodes[0].matrixWorld;
       kit.attach(world, multiPivotAnchor(viewer, nodes));
-      return;
+    } else {
+      kit.detach();
     }
+    return;
   }
   if (!getGizmoGate().attachable) {
     kit.detach();
@@ -248,11 +250,13 @@ export function frameSyncGizmo(viewer: RendererKit) {
   const kit = gizmoPolicy.kit;
   if (!kit || kit.controls.dragging) return;
   if (isMultiSelection()) {
-    const nodes = resolvedMultiNodes(viewer);
-    if (nodes.length >= 2) {
+    const nodes = latchableMultiNodes(viewer);
+    if (nodes) {
       kit.attach(gizmoWorldMatrix(viewer) ?? nodes[0].matrixWorld, multiPivotAnchor(viewer, nodes));
-      return;
+    } else {
+      kit.detach();
     }
+    return;
   }
   const node = activeGizmoNode(viewer);
   if (!node || !getGizmoGate().attachable) {
@@ -319,6 +323,8 @@ const latchedPrototypeStartWorld = new THREE.Matrix4();
 const latchedPrototypeNodeStartWorld = new THREE.Matrix4();
 const latchedPrototypeParentWorld = new THREE.Matrix4();
 let latchedPrototypePreview = false;
+let latchedDragStageId: number | null = null;
+let latchedDragPrimPath: string | null = null;
 let latchedNode: THREE.Object3D | null = null;
 let previewActive = false;
 
@@ -335,16 +341,22 @@ function isMultiSelection(): boolean {
 }
 
 function multiTargetNodes(viewer: RendererKit): (THREE.Object3D | null)[] {
-  return collectMultiTargetNodes(
+  const base = collectMultiTargetNodes(
     stageState.selectedPaths,
     viewer.loadedGroup,
     stageState.selectedPath,
     viewer.selectedNode,
   );
+  if (!isPrototypeContextActive()) return base;
+  return base.map((node, i) => (stageState.selectedPaths[i] === stageState.selectedPath ? null : node));
 }
 
-function resolvedMultiNodes(viewer: RendererKit): THREE.Object3D[] {
-  return multiTargetNodes(viewer).filter((node): node is THREE.Object3D => node !== null);
+function latchableMultiNodes(viewer: RendererKit): THREE.Object3D[] | null {
+  if (!isMultiSelection()) return null;
+  const paths = stageState.selectedPaths;
+  const nodes = multiTargetNodes(viewer);
+  if (paths.length < 2 || nodes.length !== paths.length || nodes.some((n) => n === null)) return null;
+  return nodes as THREE.Object3D[];
 }
 
 // The multi-selection pivot in scene space: the configured pivot mode over
@@ -363,11 +375,9 @@ function multiPivotAnchor(viewer: RendererKit, nodes: THREE.Object3D[]): THREE.V
 }
 
 function tryLatchMulti(viewer: RendererKit): boolean {
-  if (!isMultiSelection()) return false;
+  const resolved = latchableMultiNodes(viewer);
+  if (!resolved) return false;
   const paths = [...stageState.selectedPaths];
-  const nodes = multiTargetNodes(viewer);
-  if (paths.length < 2 || nodes.some((node) => node === null)) return false;
-  const resolved = nodes as THREE.Object3D[];
   viewer.loadedGroup?.updateMatrixWorld();
   latchedMultiPaths = paths;
   latchedMultiNodes = resolved;
@@ -438,10 +448,10 @@ function reattach(gizmo: TransformGizmo, viewer: RendererKit, fallback: THREE.Ma
   gizmo.attach(world, pivotAnchor(world, gizmoAnchorCenter({ selectedNode: activeGizmoNode(viewer) })));
 }
 
-function reattachMulti(gizmo: TransformGizmo, viewer: RendererKit, fallback: THREE.Matrix4) {
-  const nodes = resolvedMultiNodes(viewer);
-  if (nodes.length < 2) {
-    reattach(gizmo, viewer, fallback);
+function reattachMulti(gizmo: TransformGizmo, viewer: RendererKit, _fallback: THREE.Matrix4) {
+  const nodes = latchableMultiNodes(viewer);
+  if (!nodes) {
+    gizmo.detach();
     return;
   }
   const world = gizmoWorldMatrix(viewer) ?? nodes[0].matrixWorld;
@@ -460,6 +470,8 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   // clean, same as the commit lock above.
   previewActive = false;
   latchedPrototypePreview = false;
+  latchedDragStageId = null;
+  latchedDragPrimPath = null;
   latchedNode = null;
   clearMultiLatches();
   gizmoPolicy.kit = new TransformGizmo(
@@ -474,6 +486,10 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
       return handleMultiGizmoCommit(commit);
     }
     if (isMultiSelection()) {
+      if (previewActive) {
+        releasePreviewNode(viewer, false);
+        if (gizmoPolicy.kit) reattach(gizmoPolicy.kit, viewer, commit.endWorld);
+      }
       gizmoPolicy.error = "multi drag skipped — one or more selected prims are not rendered";
       return;
     }
@@ -490,6 +506,8 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
     if (isMultiSelection()) {
       previewActive = false;
       latchedNode = null;
+      latchedDragStageId = null;
+      latchedDragPrimPath = null;
       if (!tryLatchMulti(viewer)) {
         return;
       }
@@ -522,6 +540,8 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
       latchedNodeMatrix.copy(node.matrix);
       previewActive = true;
       latchedPrototypePreview = false;
+      latchedDragStageId = stageState.activeStageId;
+      latchedDragPrimPath = stageState.selectedPath;
       if (isPrototypeContextActive() && node.parent) {
         const world = gizmoWorldMatrix(viewer) ?? node.matrixWorld;
         latchedPrototypeStartWorld.copy(world);
@@ -531,6 +551,8 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
       }
     } else {
       latchedPrototypePreview = false;
+      latchedDragStageId = null;
+      latchedDragPrimPath = null;
     }
   };
   gizmoPolicy.kit.onPreview = (endWorld: THREE.Matrix4) => {
@@ -565,6 +587,8 @@ export function disposeGizmo() {
   gizmoPolicy.kit?.dispose();
   gizmoPolicy.kit = null;
   clearMultiLatches();
+  latchedDragStageId = null;
+  latchedDragPrimPath = null;
   if (gizmoViewer) gizmoViewer.onFrameGizmoSync = null;
 }
 
@@ -736,6 +760,15 @@ async function handleGizmoCommit(commit: GizmoCommit) {
       if (gizmo) reattach(gizmo, viewer, commit.endWorld);
       return;
     }
+    if (
+      latchedDragStageId !== null &&
+      latchedDragPrimPath !== null &&
+      (stageState.activeStageId !== latchedDragStageId || commitPrimPath !== latchedDragPrimPath)
+    ) {
+      gizmoPolicy.error = "selection changed during the drag; edit not applied";
+      if (gizmo) reattach(gizmo, viewer, commit.endWorld);
+      return;
+    }
     // Defense in depth against a stale details payload: the commit math
     // must run on the same stack the drag started from, or the op writes
     // could delete ops from xformOpOrder (the rotate-revert bug). The
@@ -744,19 +777,36 @@ async function handleGizmoCommit(commit: GizmoCommit) {
     // legitimately changes the loaded group's matrixWorld
     // (sceneIntegration), so the group matrix latched at drag start is
     // cancelled out of the drag pose instead of the live one.
-    const startUSD = latchedGroupMatrix.clone().invert().multiply(commit.startWorld);
     const freshUSD = new THREE.Matrix4().fromArray(details.world_transform);
-    if (!matricesClose(freshUSD.toArray() as number[], startUSD.toArray() as number[])) {
-      gizmoPolicy.error = "selection changed during the drag; edit not applied";
-      if (gizmo) reattach(gizmo, viewer, commit.endWorld);
-      return;
-    }
     const local = new THREE.Matrix4().fromArray(details.local_transform);
-    const target = local
-      .clone()
-      .multiply(commit.startWorld.clone().invert())
-      .multiply(commit.endWorld)
-      .toArray() as number[];
+    let target: number[];
+    if (isPrototypeContextActive()) {
+      const group = viewer.loadedGroup;
+      if (group) group.updateMatrixWorld();
+      const gNow = group ? group.matrixWorld.clone() : latchedGroupMatrix.clone();
+      // Apply the scene drag delta to the fresh world so release matches preview under playback drift.
+      const delta = commit.endWorld.clone().multiply(commit.startWorld.clone().invert());
+      const freshSceneWorld = gNow.clone().multiply(freshUSD);
+      target = local
+        .clone()
+        .multiply(freshUSD.clone().invert())
+        .multiply(gNow.clone().invert())
+        .multiply(delta)
+        .multiply(freshSceneWorld)
+        .toArray() as number[];
+    } else {
+      const startUSD = latchedGroupMatrix.clone().invert().multiply(commit.startWorld);
+      if (!matricesClose(freshUSD.toArray() as number[], startUSD.toArray() as number[])) {
+        gizmoPolicy.error = "selection changed during the drag; edit not applied";
+        if (gizmo) reattach(gizmo, viewer, commit.endWorld);
+        return;
+      }
+      target = local
+        .clone()
+        .multiply(commit.startWorld.clone().invert())
+        .multiply(commit.endWorld)
+        .toArray() as number[];
+    }
     if (matricesClose(target, details.local_transform)) {
       if (gizmo) reattach(gizmo, viewer, commit.endWorld);
       return;

@@ -1301,3 +1301,440 @@ describe("toggleGizmoSnap", () => {
     });
   });
 });
+
+describe("gizmo prototype and mid-drag commit edge cases", () => {
+  const PROTOTYPE_PATH = "/Inst/Pawn";
+  const prototypeCtx = {
+    instancerPath: "/Inst",
+    prototypePath: PROTOTYPE_PATH,
+    prototypeTreePath: PROTOTYPE_PATH,
+    protoIndex: 0,
+    instanceCount: 8,
+  };
+
+  afterEach(() => {
+    setGizmoPrototypeContext(null, null);
+    vi.restoreAllMocks();
+    stage.selectedPaths = [];
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = null;
+    stage.refreshSelectedDetails.mockReset();
+    stage.refreshSelectedDetails.mockResolvedValue(undefined);
+    stage.setAttributeValues.mockReset();
+    stage.setAttributeValues.mockResolvedValue(null);
+    stage.refreshAfterEdit.mockReset();
+    stage.refreshAfterEdit.mockResolvedValue(undefined);
+    gizmoPolicy.error = null;
+  });
+
+  function expectMatrixClose(actual: THREE.Matrix4, expected: THREE.Matrix4): void {
+    const a = actual.toArray();
+    const e = expected.toArray();
+    for (let i = 0; i < 16; i++) {
+      expect(a[i]).toBeCloseTo(e[i], 5);
+    }
+  }
+
+  function writtenTranslate(writes: { name: string; value: { data: number[] } }[]): THREE.Matrix4 {
+    const write = writes.find((w) => w.name === "xformOp:translate");
+    expect(write).toBeDefined();
+    const data = write!.value.data;
+    return new THREE.Matrix4().makeTranslation(data[0], data[1], data[2]);
+  }
+
+  // Mirrors real sceneBuilder layout: wrapper rep under instancer Group, rep local matrix identity,
+  // prototype local L folded into per-instance matrices (instMatrix_k = L * mOffset).
+  function setupLivePrototypeFixture() {
+    const group = new THREE.Group();
+    group.position.set(5, 1, -3);
+    const instancer = new THREE.Group();
+    instancer.name = "/Inst";
+    instancer.position.set(10, 2, 3);
+    instancer.rotation.z = Math.PI / 2;
+    instancer.updateMatrix();
+    const rep = new THREE.Group();
+    rep.name = "/Inst/__proto_0";
+    instancer.add(rep);
+    group.add(instancer);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(rep);
+    viewer.loadedGroup = group;
+
+    const local = new THREE.Matrix4().makeTranslation(0, 0, -2);
+    const mOffset = new THREE.Matrix4().makeTranslation(0.7, 0.3, -0.4);
+    const world0 = instancer.matrix.clone().multiply(local);
+    const details0 = detailsAt(0);
+    details0.path = PROTOTYPE_PATH;
+    details0.local_transform = local.toArray();
+    details0.world_transform = world0.toArray();
+    details0.attributes[1] = {
+      ...details0.attributes[1],
+      value: { type: "vec3d", data: [0, 0, -2] },
+    };
+    stage.selectedPath = PROTOTYPE_PATH;
+    stage.selectedPaths = [PROTOTYPE_PATH];
+    stage.details = details0;
+    setGizmoPrototypeContext(PROTOTYPE_PATH, prototypeCtx);
+    initGizmo(viewer, () => "translate");
+    return { viewer, group, instancer, rep, local, mOffset, details0 };
+  }
+
+  it("detaches instead of single-attaching when the primary prototype is in a multi selection", () => {
+    const group = new THREE.Group();
+    const rep = new THREE.Group();
+    rep.name = "/Inst/__proto_0";
+    const other = new THREE.Object3D();
+    other.name = "/Scene/Other";
+    group.add(rep, other);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(rep);
+    viewer.loadedGroup = group;
+    stage.selectedPath = PROTOTYPE_PATH;
+    stage.selectedPaths = [PROTOTYPE_PATH, "/Scene/Other"];
+    const d = detailsAt(0);
+    d.path = PROTOTYPE_PATH;
+    stage.details = d;
+    setGizmoPrototypeContext(PROTOTYPE_PATH, prototypeCtx);
+    initGizmo(viewer, () => "translate");
+    const kit = gizmoPolicy.kit!;
+    const attachSpy = vi.spyOn(kit, "attach");
+    const detachSpy = vi.spyOn(kit, "detach");
+
+    attachSpy.mockClear();
+    detachSpy.mockClear();
+    frameSyncGizmo(viewer);
+    expect(attachSpy).not.toHaveBeenCalled();
+    expect(detachSpy).toHaveBeenCalled();
+
+    attachSpy.mockClear();
+    detachSpy.mockClear();
+    syncGizmoAnchor(viewer, "translate");
+    expect(attachSpy).not.toHaveBeenCalled();
+    expect(detachSpy).toHaveBeenCalled();
+  });
+
+  it("detaches instead of single-attaching when a multi selection resolves fewer than two targets", () => {
+    const group = new THREE.Group();
+    const nodePrimary = new THREE.Object3D();
+    nodePrimary.name = "/Scene/Prim";
+    group.add(nodePrimary);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodePrimary);
+    viewer.loadedGroup = group;
+    stage.selectedPath = "/Scene/Prim";
+    stage.selectedPaths = ["/Scene/Prim", "/Inst/Black/PawnChild"];
+    stage.details = detailsAt(0);
+    initGizmo(viewer, () => "translate");
+    const kit = gizmoPolicy.kit!;
+    const attachSpy = vi.spyOn(kit, "attach");
+    const detachSpy = vi.spyOn(kit, "detach");
+
+    attachSpy.mockClear();
+    detachSpy.mockClear();
+    frameSyncGizmo(viewer);
+    expect(attachSpy).not.toHaveBeenCalled();
+    expect(detachSpy).toHaveBeenCalled();
+
+    attachSpy.mockClear();
+    detachSpy.mockClear();
+    syncGizmoAnchor(viewer, "translate");
+    expect(attachSpy).not.toHaveBeenCalled();
+    expect(detachSpy).toHaveBeenCalled();
+  });
+
+  it("commits a drifted prototype drag where it previewed on instances", async () => {
+    const { viewer, group, instancer, rep, local, mOffset, details0 } = setupLivePrototypeFixture();
+    // Simulate playback moving the instancer in the live Three scene while details stay suppressed at world0.
+    instancer.position.x += 0.4;
+    instancer.position.y += 1.2;
+    instancer.updateMatrix();
+    group.updateMatrixWorld(true);
+    const livePrototypeScene = group.matrixWorld.clone().multiply(instancer.matrix).multiply(local);
+    expect(
+      matricesClose(
+        gizmoWorldMatrix(viewer)!.toArray() as number[],
+        livePrototypeScene.toArray() as number[],
+      ),
+    ).toBe(false);
+
+    gizmoPolicy.kit!.onDragStart!();
+    const startWorld = gizmoWorldMatrix(viewer)!.clone();
+
+    const endWorld = new THREE.Matrix4().makeTranslation(1.5, 0.5, -0.25).multiply(startWorld);
+    gizmoPolicy.kit!.onPreview!(endWorld);
+    const previewedRepWorld = new THREE.Matrix4().multiplyMatrices(rep.parent!.matrixWorld, rep.matrix);
+    const previewedInstanceWorld = previewedRepWorld.multiply(local.clone().multiply(mOffset));
+
+    // Commit refresh loads fresh un-edited USD world at the paused playhead (local op L unchanged).
+    const freshWorldUSD = instancer.matrix.clone().multiply(local);
+    stage.details = { ...details0, world_transform: freshWorldUSD.toArray() };
+
+    await (gizmoPolicy.kit!.onCommit!({ startWorld, endWorld }) as unknown as Promise<void>);
+
+    expect(gizmoPolicy.error).toBeNull();
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+    const writes = stage.setAttributeValues.mock.calls[0][0] as {
+      name: string;
+      value: { data: number[] };
+    }[];
+    const localTarget = writtenTranslate(writes);
+    const localFresh = new THREE.Matrix4().fromArray(details0.local_transform!);
+    const parentSceneFresh = group.matrixWorld
+      .clone()
+      .multiply(freshWorldUSD)
+      .multiply(localFresh.clone().invert());
+    const committedInstanceWorld = parentSceneFresh.multiply(localTarget).multiply(mOffset);
+    expectMatrixClose(committedInstanceWorld, previewedInstanceWorld);
+  });
+
+  it("keeps the static prototype commit target identical to the standard local delta", async () => {
+    const group = new THREE.Group();
+    group.position.set(5, 1, -3);
+    const rep = new THREE.Group();
+    rep.name = "/Inst/__proto_0";
+    group.add(rep);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(rep);
+    viewer.loadedGroup = group;
+
+    const local = new THREE.Matrix4().makeTranslation(0, 0, -2);
+    const parent0 = new THREE.Matrix4().makeRotationZ(Math.PI / 2).setPosition(10, 2, 3);
+    const world0 = parent0.clone().multiply(local);
+    const details0 = detailsAt(0);
+    details0.path = PROTOTYPE_PATH;
+    details0.local_transform = local.toArray();
+    details0.world_transform = world0.toArray();
+    details0.attributes[1] = {
+      ...details0.attributes[1],
+      value: { type: "vec3d", data: [0, 0, -2] },
+    };
+    stage.selectedPath = PROTOTYPE_PATH;
+    stage.selectedPaths = [PROTOTYPE_PATH];
+    stage.details = details0;
+    setGizmoPrototypeContext(PROTOTYPE_PATH, prototypeCtx);
+    initGizmo(viewer, () => "translate");
+
+    gizmoPolicy.kit!.onDragStart!();
+    const startWorld = gizmoWorldMatrix(viewer)!.clone();
+    const endWorld = new THREE.Matrix4().makeTranslation(0.75, -0.5, 0.25).multiply(startWorld);
+    await (gizmoPolicy.kit!.onCommit!({ startWorld, endWorld }) as unknown as Promise<void>);
+
+    expect(gizmoPolicy.error).toBeNull();
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+    const writes = stage.setAttributeValues.mock.calls[0][0] as {
+      name: string;
+      value: { data: number[] };
+    }[];
+    const localTarget = writtenTranslate(writes);
+    const standardTarget = local.clone().multiply(startWorld.clone().invert()).multiply(endWorld);
+    expectMatrixClose(localTarget, standardTarget);
+  });
+
+  it("restores the previewed node matrix with zero writes when a single drag turns multi", async () => {
+    const group = new THREE.Group();
+    const node = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    node.name = "/Scene/Prim";
+    node.position.set(1, 2, 3);
+    node.updateMatrix();
+    group.add(node);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(node);
+    viewer.loadedGroup = group;
+    stage.selectedPath = "/Scene/Prim";
+    stage.selectedPaths = ["/Scene/Prim"];
+    stage.details = detailsAt(1);
+    initGizmo(viewer, () => "translate");
+
+    const initialMatrix = node.matrix.clone();
+    const initialWorld = node.matrixWorld.clone();
+    gizmoPolicy.kit!.onDragStart!();
+    gizmoPolicy.kit!.onPreview!(new THREE.Matrix4().makeTranslation(8, 0, 0));
+    expect(matricesClose(node.matrix.toArray() as number[], initialMatrix.toArray() as number[])).toBe(false);
+
+    stage.selectedPaths = ["/Scene/Prim", "/Scene/Other"];
+    await (gizmoPolicy.kit!.onCommit!({
+      startWorld: initialWorld,
+      endWorld: new THREE.Matrix4().makeTranslation(8, 0, 0),
+    }) as unknown as Promise<void>);
+
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+    expect(matricesClose(node.matrix.toArray() as number[], initialMatrix.toArray() as number[])).toBe(true);
+    expect(gizmoPolicy.error).toBe("multi drag skipped — one or more selected prims are not rendered");
+    expect(gizmoPolicy.kit!.controls.enabled).toBe(true);
+  });
+
+  it("authors no write on a zero-move prototype click after playback drift", async () => {
+    const { viewer, group, instancer, details0, local } = setupLivePrototypeFixture();
+    instancer.position.x += 0.6;
+    instancer.position.y -= 0.8;
+    instancer.updateMatrix();
+    group.updateMatrixWorld(true);
+
+    gizmoPolicy.kit!.onDragStart!();
+    const startWorld = gizmoWorldMatrix(viewer)!.clone();
+    const freshWorldUSD = instancer.matrix.clone().multiply(local);
+    stage.details = { ...details0, world_transform: freshWorldUSD.toArray() };
+    await (gizmoPolicy.kit!.onCommit!({
+      startWorld,
+      endWorld: startWorld.clone(),
+    }) as unknown as Promise<void>);
+
+    expect(gizmoPolicy.error).toBeNull();
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a mid-drag switch from one prototype to another with zero writes", async () => {
+    const PROTO_A = "/InstA/Pawn";
+    const PROTO_B = "/InstB/Pawn";
+    const ctxA = {
+      instancerPath: "/InstA",
+      prototypePath: PROTO_A,
+      prototypeTreePath: PROTO_A,
+      protoIndex: 0,
+      instanceCount: 8,
+    };
+    const ctxB = {
+      instancerPath: "/InstB",
+      prototypePath: PROTO_B,
+      prototypeTreePath: PROTO_B,
+      protoIndex: 0,
+      instanceCount: 8,
+    };
+    const group = new THREE.Group();
+    group.position.set(1, 2, 3);
+    const repA = new THREE.Group();
+    repA.name = "/InstA/__proto_0";
+    const repB = new THREE.Group();
+    repB.name = "/InstB/__proto_0";
+    group.add(repA, repB);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(repA);
+    viewer.loadedGroup = group;
+
+    const worldA = new THREE.Matrix4().makeTranslation(0, 0, -2);
+    const detailsA = detailsAt(0);
+    detailsA.path = PROTO_A;
+    detailsA.local_transform = worldA.toArray();
+    detailsA.world_transform = worldA.toArray();
+    detailsA.attributes[1] = {
+      ...detailsA.attributes[1],
+      value: { type: "vec3d", data: [0, 0, -2] },
+    };
+    const worldB = new THREE.Matrix4().makeTranslation(5, 3, -1);
+    const detailsB = detailsAt(0);
+    detailsB.path = PROTO_B;
+    detailsB.local_transform = worldB.toArray();
+    detailsB.world_transform = worldB.toArray();
+    detailsB.attributes[1] = {
+      ...detailsB.attributes[1],
+      value: { type: "vec3d", data: [5, 3, -1] },
+    };
+    stage.selectedPath = PROTO_A;
+    stage.selectedPaths = [PROTO_A];
+    stage.details = detailsA;
+    setGizmoPrototypeContext(PROTO_A, ctxA);
+    initGizmo(viewer, () => "translate");
+
+    gizmoPolicy.kit!.onDragStart!();
+    const startWorld = gizmoWorldMatrix(viewer)!.clone();
+
+    stage.selectedPath = PROTO_B;
+    stage.selectedPaths = [PROTO_B];
+    stage.details = detailsB;
+    setGizmoPrototypeContext(PROTO_B, ctxB);
+    const endWorld = new THREE.Matrix4().makeTranslation(2, 1, -1).multiply(startWorld);
+    await (gizmoPolicy.kit!.onCommit!({ startWorld, endWorld }) as unknown as Promise<void>);
+
+    expect(gizmoPolicy.error).toBe("selection changed during the drag; edit not applied");
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+  });
+
+  it("refuses a mid-drag switch from a regular prim to a prototype with zero writes", async () => {
+    const PROTO_B = "/InstB/Pawn";
+    const ctxB = {
+      instancerPath: "/InstB",
+      prototypePath: PROTO_B,
+      prototypeTreePath: PROTO_B,
+      protoIndex: 0,
+      instanceCount: 8,
+    };
+    const group = new THREE.Group();
+    group.position.set(1, 2, 3);
+    const nodeA = new THREE.Object3D();
+    nodeA.name = "/Scene/Prim";
+    const repB = new THREE.Group();
+    repB.name = "/InstB/__proto_0";
+    group.add(nodeA, repB);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodeA);
+    viewer.loadedGroup = group;
+
+    const worldB = new THREE.Matrix4().makeTranslation(5, 3, -1);
+    const detailsB = detailsAt(0);
+    detailsB.path = PROTO_B;
+    detailsB.local_transform = worldB.toArray();
+    detailsB.world_transform = worldB.toArray();
+    detailsB.attributes[1] = {
+      ...detailsB.attributes[1],
+      value: { type: "vec3d", data: [5, 3, -1] },
+    };
+    stage.selectedPath = "/Scene/Prim";
+    stage.selectedPaths = ["/Scene/Prim"];
+    stage.details = detailsAt(1);
+    setGizmoPrototypeContext(null, null);
+    initGizmo(viewer, () => "translate");
+
+    gizmoPolicy.kit!.onDragStart!();
+    const startWorld = nodeA.matrixWorld.clone();
+
+    stage.selectedPath = PROTO_B;
+    stage.selectedPaths = [PROTO_B];
+    stage.details = detailsB;
+    setGizmoPrototypeContext(PROTO_B, ctxB);
+    const endWorld = new THREE.Matrix4().makeTranslation(1, 0, 0).multiply(startWorld);
+    await (gizmoPolicy.kit!.onCommit!({ startWorld, endWorld }) as unknown as Promise<void>);
+
+    expect(gizmoPolicy.error).toBe("selection changed during the drag; edit not applied");
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+  });
+
+  it("detaches instead of drawing an unlatchable multi gizmo when prototype primary leaves three paths", () => {
+    const group = new THREE.Group();
+    const rep = new THREE.Group();
+    rep.name = "/Inst/__proto_0";
+    const a = new THREE.Object3D();
+    a.name = "/Scene/A";
+    const b = new THREE.Object3D();
+    b.name = "/Scene/B";
+    group.add(rep, a, b);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(rep);
+    viewer.loadedGroup = group;
+    stage.selectedPath = PROTOTYPE_PATH;
+    stage.selectedPaths = [PROTOTYPE_PATH, "/Scene/A", "/Scene/B"];
+    const d = detailsAt(0);
+    d.path = PROTOTYPE_PATH;
+    stage.details = d;
+    setGizmoPrototypeContext(PROTOTYPE_PATH, prototypeCtx);
+    initGizmo(viewer, () => "translate");
+    const kit = gizmoPolicy.kit!;
+    const attachSpy = vi.spyOn(kit, "attach");
+    const detachSpy = vi.spyOn(kit, "detach");
+
+    attachSpy.mockClear();
+    detachSpy.mockClear();
+    frameSyncGizmo(viewer);
+    expect(attachSpy).not.toHaveBeenCalled();
+    expect(detachSpy).toHaveBeenCalled();
+
+    attachSpy.mockClear();
+    detachSpy.mockClear();
+    syncGizmoAnchor(viewer, "translate");
+    expect(attachSpy).not.toHaveBeenCalled();
+    expect(detachSpy).toHaveBeenCalled();
+  });
+});
