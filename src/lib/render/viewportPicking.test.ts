@@ -7,6 +7,7 @@ import {
   instancerAncestorForRenderPath,
   isClickNotDrag,
   isPickClick,
+  isPickReleaseClick,
   isSelectionModifierHeld,
   pointerToNdc,
   resolveRenderPathFromObject,
@@ -258,5 +259,46 @@ describe("selection modifier helpers", () => {
     expect(shouldClearSelectionFromTreeClick(false, 200, 200)).toBe(false);
     expect(shouldClearSelectionFromTreeClick(false, 199, 200)).toBe(true);
     expect(shouldClearSelectionFromTreeClick(false, -5, 200)).toBe(true);
+  });
+});
+
+describe("isPickReleaseClick", () => {
+  interface ReleaseInput {
+    downX: number;
+    downY: number;
+    upX: number;
+    upY: number;
+    button: number;
+    overGizmoAtDown: boolean;
+    overGizmoAtUp: boolean;
+    modifierHeldAtDown: boolean;
+    modifierHeldAtUp: boolean;
+  }
+
+  const release = (overrides: Partial<ReleaseInput> = {}): ReleaseInput => ({
+    downX: 100,
+    downY: 100,
+    upX: 100,
+    upY: 100,
+    button: 0,
+    overGizmoAtDown: false,
+    overGizmoAtUp: false,
+    modifierHeldAtDown: true,
+    modifierHeldAtUp: true,
+    ...overrides,
+  });
+
+  it("accepts a plain modifier click on the background within the drag threshold", () => {
+    expect(isPickReleaseClick(release())).toBe(true);
+    expect(isPickReleaseClick(release({ upX: 104.9 }))).toBe(true);
+    expect(isPickReleaseClick(release({ upX: 103, upY: 104 }))).toBe(false);
+    expect(isPickReleaseClick(release({ modifierHeldAtUp: false }))).toBe(false);
+    expect(isPickReleaseClick(release({ modifierHeldAtDown: false }))).toBe(false);
+    expect(isPickReleaseClick(release({ button: 1 }))).toBe(false);
+  });
+
+  it("rejects a release that started on a gizmo even after the gizmo clears its axis", () => {
+    expect(isPickReleaseClick(release({ overGizmoAtDown: true, overGizmoAtUp: false }))).toBe(false);
+    expect(isPickReleaseClick(release({ overGizmoAtDown: false, overGizmoAtUp: true }))).toBe(false);
   });
 });

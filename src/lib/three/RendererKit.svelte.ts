@@ -414,7 +414,15 @@ export class RendererKit {
     }
     this.lastNavTime = performance.now();
 
-    if (this.orbitDragging && this.controls && this.camera && this.activeCameraIndex < 0) {
+    if (this.controls && !this.controls.enabled) {
+      this.orbitDragging = false;
+    } else if (
+      this.orbitDragging &&
+      this.controls &&
+      this.controls.enabled &&
+      this.camera &&
+      this.activeCameraIndex < 0
+    ) {
       const nodes = this.orbitNodesProvider
         ? this.orbitNodesProvider()
         : this.selectedNode

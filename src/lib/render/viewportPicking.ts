@@ -120,6 +120,30 @@ export function isPickClick(
   return isClickNotDrag(dx, dy, button, overGizmo) && modifierHeld;
 }
 
+export interface PickReleaseInput {
+  downX: number;
+  downY: number;
+  upX: number;
+  upY: number;
+  button: number;
+  overGizmoAtDown: boolean;
+  overGizmoAtUp: boolean;
+  modifierHeldAtDown: boolean;
+  modifierHeldAtUp: boolean;
+}
+
+// A gizmo release must stay a gizmo release even when TransformControls clears
+// its axis before the viewport pointerup listener runs.
+export function isPickReleaseClick(release: PickReleaseInput): boolean {
+  return isPickClick(
+    release.upX - release.downX,
+    release.upY - release.downY,
+    release.button,
+    release.overGizmoAtDown || release.overGizmoAtUp,
+    release.modifierHeldAtDown && release.modifierHeldAtUp,
+  );
+}
+
 export function shouldClearSelectionFromTreeClick(
   insideRow: boolean,
   offsetX: number,

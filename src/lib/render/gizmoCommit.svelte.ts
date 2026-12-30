@@ -84,6 +84,10 @@ function activeGizmoNode(viewer: RendererKit): THREE.Object3D | null {
   );
 }
 
+function isPrototypeContextActive(): boolean {
+  return prototypeCtx !== null && prototypeCtxForPath === stageState.selectedPath;
+}
+
 export function saveCurrentGizmoSettings(): void {
   saveGizmoSettings({
     space: gizmoPolicy.space,
@@ -211,10 +215,9 @@ function attachFromNode(viewer: RendererKit, node: THREE.Object3D) {
     : gizmoAnchorCenter({ selectedNode: node });
   // A synthetic prototype wrapper's matrixWorld lacks the prototype's own local
   // transform, so a prototype selection attaches at the details-based scene world.
-  const world =
-    prototypeCtx && prototypeCtxForPath === stageState.selectedPath
-      ? (gizmoWorldMatrix(viewer) ?? node.matrixWorld)
-      : node.matrixWorld;
+  const world = isPrototypeContextActive()
+    ? (gizmoWorldMatrix(viewer) ?? node.matrixWorld)
+    : node.matrixWorld;
   gizmoPolicy.kit?.attach(world, pivotAnchor(world, bbox));
 }
 
@@ -279,6 +282,13 @@ const latchedNodeMatrix = new THREE.Matrix4();
 // drag-start pose — a recentering rebuild between attach and commit
 // legitimately changes the live one.
 const latchedGroupMatrix = new THREE.Matrix4();
+// Prototype wrappers stay identity while the prototype's transform is folded
+// into the instance matrices: preview the wrapper from the latched drag-start
+// scene delta instead of the absolute endWorld.
+const latchedPrototypeStartWorld = new THREE.Matrix4();
+const latchedPrototypeNodeStartWorld = new THREE.Matrix4();
+const latchedPrototypeParentWorld = new THREE.Matrix4();
+let latchedPrototypePreview = false;
 let latchedNode: THREE.Object3D | null = null;
 let previewActive = false;
 
@@ -289,6 +299,7 @@ let previewActive = false;
 function releasePreviewNode(viewer: RendererKit, keepPose: boolean) {
   if (!previewActive) return;
   previewActive = false;
+  latchedPrototypePreview = false;
   const node = latchedNode;
   latchedNode = null;
   if (keepPose) return;
@@ -318,6 +329,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   // A remount mid-drag leaves a stale latch behind; a fresh mount starts
   // clean, same as the commit lock above.
   previewActive = false;
+  latchedPrototypePreview = false;
   latchedNode = null;
   gizmoPolicy.kit = new TransformGizmo(
     viewer.camera,
@@ -350,6 +362,16 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
       latchedNode = node;
       latchedNodeMatrix.copy(node.matrix);
       previewActive = true;
+      latchedPrototypePreview = false;
+      if (isPrototypeContextActive() && node.parent) {
+        const world = gizmoWorldMatrix(viewer) ?? node.matrixWorld;
+        latchedPrototypeStartWorld.copy(world);
+        latchedPrototypeNodeStartWorld.copy(node.matrixWorld);
+        latchedPrototypeParentWorld.copy(node.parent.matrixWorld);
+        latchedPrototypePreview = true;
+      }
+    } else {
+      latchedPrototypePreview = false;
     }
   };
   gizmoPolicy.kit.onPreview = (endWorld: THREE.Matrix4) => {
@@ -358,7 +380,13 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
     if (!node?.parent) return;
     node.parent.updateWorldMatrix(true, false);
     node.matrixAutoUpdate = false;
-    node.matrix.copy(previewLocalMatrix(node.parent.matrixWorld, endWorld));
+    if (latchedPrototypePreview && latchedNode === node) {
+      const delta = endWorld.clone().multiply(latchedPrototypeStartWorld.clone().invert());
+      const targetWorld = delta.multiply(latchedPrototypeNodeStartWorld);
+      node.matrix.copy(previewLocalMatrix(latchedPrototypeParentWorld, targetWorld));
+    } else {
+      node.matrix.copy(previewLocalMatrix(node.parent.matrixWorld, endWorld));
+    }
     node.matrixWorldNeedsUpdate = true;
     // The dragged prim is a caster moving under a paused playhead.
     requestShadowUpdate();

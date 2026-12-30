@@ -24,6 +24,7 @@ vi.mock("#lib/render/sceneIntegration.js", () => ({
 
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { renderState } from "#lib/render/renderState.svelte.js";
+import { matricesClose } from "#lib/render/xformOps.js";
 import { RendererKit } from "#lib/three/RendererKit.svelte.js";
 import type { PrimDetails } from "#lib/stage/types.js";
 import {
@@ -723,5 +724,79 @@ describe("prototype drag start world", () => {
       1,
       [],
     );
+  });
+});
+
+describe("prototype drag preview delta", () => {
+  const PROTOTYPE_PATH = "/Inst/Pawn";
+  const prototypeCtx = {
+    instancerPath: "/Inst",
+    prototypePath: PROTOTYPE_PATH,
+    prototypeTreePath: PROTOTYPE_PATH,
+    protoIndex: 0,
+    instanceCount: 8,
+  };
+
+  afterEach(() => {
+    setGizmoPrototypeContext(null, null);
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = null;
+    gizmoPolicy.error = null;
+  });
+
+  function setupPrototypeDrag() {
+    const group = new THREE.Group();
+    group.position.set(5, 1, -3);
+    const rep = new THREE.Group();
+    rep.name = "/Inst/__proto_0";
+    group.add(rep);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(rep);
+    viewer.loadedGroup = group;
+    stage.selectedPath = PROTOTYPE_PATH;
+    const local = new THREE.Matrix4().makeTranslation(0, 0, -2);
+    const details = detailsAt(0);
+    details.path = PROTOTYPE_PATH;
+    details.local_transform = local.toArray();
+    details.world_transform = local.toArray();
+    details.attributes[1] = {
+      ...details.attributes[1],
+      value: { type: "vec3d", data: [0, 0, -2] },
+    };
+    stage.details = details;
+    setGizmoPrototypeContext(PROTOTYPE_PATH, prototypeCtx);
+    initGizmo(viewer, () => "translate");
+    return { viewer, rep };
+  }
+
+  it("keeps the wrapper pose on the first preview frame despite a non-identity prototype transform", () => {
+    const { viewer, rep } = setupPrototypeDrag();
+    const preDragLocal = rep.matrix.clone();
+    const startWorld = gizmoWorldMatrix(viewer)!;
+
+    gizmoPolicy.kit!.onDragStart!();
+    gizmoPolicy.kit!.onPreview!(startWorld);
+
+    expect(matricesClose(rep.matrix.toArray() as number[], preDragLocal.toArray() as number[])).toBe(true);
+  });
+
+  it("applies a moved preview as one world delta instead of double-applying the prototype transform", () => {
+    const { viewer, rep } = setupPrototypeDrag();
+    const originalSelectedNode = viewer.selectedNode;
+    const startWorld = gizmoWorldMatrix(viewer)!;
+    const parentStartWorld = rep.parent!.matrixWorld.clone();
+    const nodeStartWorld = rep.matrixWorld.clone();
+
+    gizmoPolicy.kit!.onDragStart!();
+    const movedWorld = new THREE.Matrix4().makeTranslation(1, 0, 0).multiply(startWorld);
+    gizmoPolicy.kit!.onPreview!(movedWorld);
+
+    const expected = new THREE.Matrix4()
+      .copy(movedWorld)
+      .multiply(startWorld.clone().invert())
+      .multiply(nodeStartWorld)
+      .premultiply(parentStartWorld.clone().invert());
+    expect(matricesClose(rep.matrix.toArray() as number[], expected.toArray() as number[])).toBe(true);
+    expect(viewer.selectedNode).toBe(originalSelectedNode);
   });
 });

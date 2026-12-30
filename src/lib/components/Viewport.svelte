@@ -37,7 +37,7 @@
   import { createSurfaceTintApplier } from "#lib/render/hoverHighlight.js";
   import {
     firstPickableIntersection,
-    isPickClick,
+    isPickReleaseClick,
     isSelectionModifierHeld,
     pointerToNdc,
     targetForRenderPath,
@@ -276,6 +276,7 @@
     let downX = 0;
     let downY = 0;
     let downButton = -1;
+    let downOverGizmo = false;
     let downModifierHeld = false;
     let pickSeq = 0;
     let hoverRaf = 0;
@@ -359,6 +360,7 @@
     const onWindowBlur = () => {
       pointerInside = false;
       downButton = -1;
+      downOverGizmo = false;
       downModifierHeld = false;
       clearHoverNow();
     };
@@ -367,6 +369,7 @@
       downX = e.clientX;
       downY = e.clientY;
       downButton = e.button;
+      downOverGizmo = overGizmoOrDragging();
       downModifierHeld = isSelectionModifierHeld(e, controlsState.selectionModifier);
     };
 
@@ -395,10 +398,20 @@
     }
 
     const onPointerUp = (e: PointerEvent) => {
-      const dx = e.clientX - downX;
-      const dy = e.clientY - downY;
-      const upModifierHeld = isSelectionModifierHeld(e, controlsState.selectionModifier);
-      if (!isPickClick(dx, dy, downButton, overGizmoOrDragging(), downModifierHeld && upModifierHeld)) return;
+      const validClick = isPickReleaseClick({
+        downX,
+        downY,
+        upX: e.clientX,
+        upY: e.clientY,
+        button: downButton,
+        overGizmoAtDown: downOverGizmo,
+        overGizmoAtUp: overGizmoOrDragging(),
+        modifierHeldAtDown: downModifierHeld,
+        modifierHeldAtUp: isSelectionModifierHeld(e, controlsState.selectionModifier),
+      });
+      downButton = -1;
+      downOverGizmo = false;
+      if (!validClick) return;
       const seq = ++pickSeq;
       void runPick(e.clientX, e.clientY, seq);
     };

@@ -524,4 +524,39 @@ describe("orbit around selection", () => {
 
     expect(target.toArray()).toEqual([0, 0, 0]);
   });
+
+  describe("gizmo drag gating", () => {
+    it("holds the camera target while OrbitControls is disabled and clears the orbit latch", () => {
+      const { kit, target } = makeOrbitKit();
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+      mesh.position.set(10, 2, -5);
+      kit.scene.add(mesh);
+      kit.selectedNode = mesh;
+      target.set(7, 8, 9);
+      kit.controls.enabled = false;
+      kit.orbitDragging = true;
+
+      frame(kit);
+
+      expect(target.toArray()).toEqual([7, 8, 9]);
+      expect(kit.orbitDragging).toBe(false);
+    });
+
+    it("still tracks the selection pivot while OrbitControls is enabled", () => {
+      const { kit, target } = makeOrbitKit();
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+      mesh.position.set(10, 2, -5);
+      kit.scene.add(mesh);
+      kit.selectedNode = mesh;
+      target.set(7, 8, 9);
+      kit.orbitDragging = true;
+
+      frame(kit);
+
+      expect(target.x).toBeCloseTo(10, 6);
+      expect(target.y).toBeCloseTo(2, 6);
+      expect(target.z).toBeCloseTo(-5, 6);
+      expect(kit.orbitDragging).toBe(true);
+    });
+  });
 });
