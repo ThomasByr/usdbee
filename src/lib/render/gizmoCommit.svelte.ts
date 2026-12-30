@@ -20,7 +20,7 @@ import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 import {
   computePivotWorld,
-  loadGizmoSettings,
+  loadPinnedGizmoSettings,
   saveGizmoSettings,
   snapFieldValues,
   type GizmoSettings,
@@ -58,7 +58,7 @@ export function getGizmoGate() {
   return evaluateGizmoGate(stageState.selectedPath, stageState.details);
 }
 
-const initialGizmoSettings: GizmoSettings = loadGizmoSettings();
+const initialGizmoSettings: GizmoSettings = loadPinnedGizmoSettings();
 
 export const gizmoPolicy = $state({
   kit: null as TransformGizmo | null,
@@ -116,6 +116,12 @@ function applyGizmoSettingsToKit(): void {
 
 export function toggleGizmoSpace(): void {
   gizmoPolicy.space = gizmoPolicy.space === "world" ? "local" : "world";
+  saveCurrentGizmoSettings();
+  applyGizmoSettingsToKit();
+}
+
+export function toggleGizmoSnap(): void {
+  gizmoPolicy.snapEnabled = !gizmoPolicy.snapEnabled;
   saveCurrentGizmoSettings();
   applyGizmoSettingsToKit();
 }

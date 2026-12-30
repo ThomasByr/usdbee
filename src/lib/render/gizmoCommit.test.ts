@@ -66,6 +66,7 @@ import {
 import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
 import { setGizmoPrototypeContext } from "./gizmoCommit.svelte";
 import { gizmoWorldMatrix } from "./gizmoCommit.svelte";
+import * as gizmoCommitNs from "./gizmoCommit.svelte";
 import { getPrimDetails } from "#lib/platform/commands.js";
 
 const stage = stageState as unknown as {
@@ -1252,5 +1253,51 @@ describe("multi gizmo no-op commit guard", () => {
     }
     expect(gizmoPolicy.kit!.controls.enabled).toBe(true);
     expect(mockedGetPrimDetails).not.toHaveBeenCalled();
+  });
+});
+
+function toggleSnap(): void {
+  const fn = (gizmoCommitNs as unknown as { toggleGizmoSnap?: () => void }).toggleGizmoSnap;
+  if (typeof fn !== "function") throw new TypeError("toggleGizmoSnap is not a function");
+  fn();
+}
+
+describe("toggleGizmoSnap", () => {
+  let prevKit: typeof gizmoPolicy.kit = null;
+
+  beforeEach(() => {
+    prevKit = gizmoPolicy.kit;
+    gizmoPolicy.kit = null;
+    gizmoPolicy.snapEnabled = false;
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  });
+
+  afterEach(() => {
+    gizmoPolicy.kit = prevKit;
+    gizmoPolicy.snapEnabled = false;
+    vi.unstubAllGlobals();
+  });
+
+  it("flips snapEnabled on and off while keeping pinned snap increments", () => {
+    toggleSnap();
+    expect(gizmoPolicy.snapEnabled).toBe(true);
+    expect(gizmoPolicy.translateSnap).toBe(1);
+    expect(gizmoPolicy.rotateSnapDeg).toBe(15);
+    expect(gizmoPolicy.scaleSnap).toBe(0.1);
+    toggleSnap();
+    expect(gizmoPolicy.snapEnabled).toBe(false);
+  });
+
+  it("applies non-zero snap increments to the kit when enabled", () => {
+    const kit = { applySettings: vi.fn() } as unknown as NonNullable<typeof gizmoPolicy.kit>;
+    gizmoPolicy.kit = kit;
+    toggleSnap();
+    expect(kit.applySettings).toHaveBeenCalledTimes(1);
+    expect(kit.applySettings).toHaveBeenCalledWith({
+      space: gizmoPolicy.space,
+      translationSnap: 1,
+      rotationSnap: Math.PI / 12,
+      scaleSnap: 0.1,
+    });
   });
 });

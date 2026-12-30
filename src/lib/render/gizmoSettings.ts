@@ -96,6 +96,19 @@ export function loadGizmoSettings(storage?: Pick<Storage, "getItem">): GizmoSett
   }
 }
 
+export function loadPinnedGizmoSettings(storage?: Pick<Storage, "getItem">): GizmoSettings {
+  const base = loadGizmoSettings(storage);
+  return {
+    ...base,
+    translateSnap: DEFAULT_GIZMO_SETTINGS.translateSnap,
+    rotateSnapDeg: DEFAULT_GIZMO_SETTINGS.rotateSnapDeg,
+    scaleSnap: DEFAULT_GIZMO_SETTINGS.scaleSnap,
+    pivotMode: DEFAULT_GIZMO_SETTINGS.pivotMode,
+    customPivot: [...DEFAULT_GIZMO_SETTINGS.customPivot] as [number, number, number],
+    timing: DEFAULT_GIZMO_SETTINGS.timing,
+  };
+}
+
 function readableVec3(value: unknown): [number, number, number] | null {
   if (!Array.isArray(value) || value.length !== 3) return null;
   if (!value.every((v) => typeof v === "number" && Number.isFinite(v))) return null;

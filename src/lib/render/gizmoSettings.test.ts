@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as gizmoSettingsNs from "./gizmoSettings";
 
 import {
   DEFAULT_GIZMO_SETTINGS,
@@ -147,6 +148,57 @@ describe("gizmoSettings defaults and persistence", () => {
       (loaded as { space: string }).space === "world" || (loaded as { space: string }).space === "local",
     ).toBe(true);
     expect(typeof saved).toBe("boolean");
+  });
+});
+
+function loadPinned(storage?: Pick<Storage, "getItem">): Record<string, unknown> {
+  const ns = gizmoSettingsNs as unknown as {
+    loadPinnedGizmoSettings?: (s?: Pick<Storage, "getItem">) => Record<string, unknown>;
+  };
+  if (typeof ns.loadPinnedGizmoSettings !== "function") {
+    throw new TypeError("loadPinnedGizmoSettings is not a function");
+  }
+  return ns.loadPinnedGizmoSettings(storage);
+}
+
+describe("loadPinnedGizmoSettings", () => {
+  it("keeps visible space and snap settings but pins hidden pivot, timing, and snap steps", () => {
+    const storage = {
+      getItem: (_key: string) =>
+        JSON.stringify({
+          space: "local",
+          snapEnabled: true,
+          translateSnap: 99,
+          rotateSnapDeg: 3,
+          scaleSnap: 0.5,
+          pivotMode: "custom",
+          customPivot: [7, 8, 9],
+          timing: "playhead",
+        }),
+    };
+    expect(loadPinned(storage)).toEqual({
+      space: "local",
+      snapEnabled: true,
+      translateSnap: 1,
+      rotateSnapDeg: 15,
+      scaleSnap: 0.1,
+      pivotMode: "bboxCenter",
+      customPivot: [0, 0, 0],
+      timing: "auto",
+    });
+  });
+
+  it("defaults to world axes and snap off when storage is empty", () => {
+    expect(loadPinned({ getItem: () => null })).toEqual({
+      space: "world",
+      snapEnabled: false,
+      translateSnap: 1,
+      rotateSnapDeg: 15,
+      scaleSnap: 0.1,
+      pivotMode: "bboxCenter",
+      customPivot: [0, 0, 0],
+      timing: "auto",
+    });
   });
 });
 

@@ -3,20 +3,10 @@
   import { tabsState } from "#lib/state/tabsState.svelte.js";
   import { variantModalState } from "#lib/state/variantModalState.svelte.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
-  import type { GizmoMode, TransformWriteTiming } from "#lib/render/xformOps.js";
+  import type { GizmoMode } from "#lib/render/xformOps.js";
   import { formatCompactCount } from "#lib/compactCount.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
-  import {
-    clearGizmoError,
-    clearGizmoTransformOverride,
-    gizmoPolicy,
-    resetGizmoTransform,
-    saveCurrentGizmoSettings,
-    setGizmoCustomPivot,
-    setGizmoPivotMode,
-    toggleGizmoSpace,
-  } from "#lib/render/gizmoCommit.svelte.js";
-  import { parseFiniteNumber, parseSnapValue, type PivotMode } from "#lib/render/gizmoSettings.js";
+  import { clearGizmoError, gizmoPolicy } from "#lib/render/gizmoCommit.svelte.js";
   import { formatGizmoErrorChip } from "#lib/render/gizmoControlsModel.js";
   import {
     applyFov,
@@ -28,7 +18,6 @@
   } from "#lib/state/cameraPreferences.js";
   import Icon from "./icons/Icon.svelte";
   import type { IconName } from "./icons/icons";
-  import Dropdown from "./Dropdown.svelte";
   import VariantModal from "./VariantModal.svelte";
 
   // The toolbar toggles live on the shared RendererKit (the page keeps it
@@ -83,34 +72,6 @@
   );
 
   const errorChip = $derived(formatGizmoErrorChip(gizmoMessage));
-
-  const PIVOT_OPTIONS = [
-    { value: "bboxCenter", label: "Pivot: Box" },
-    { value: "primOrigin", label: "Pivot: Origin" },
-    { value: "custom", label: "Pivot: Custom" },
-  ];
-
-  const TIMING_OPTIONS = [
-    { value: "auto", label: "Time: Auto" },
-    { value: "default", label: "Time: Default" },
-    { value: "playhead", label: "Time: Key at frame" },
-  ];
-
-  function onCustomPivotChange(axis: 0 | 1 | 2, event: Event) {
-    const input = event.currentTarget as HTMLInputElement;
-    const next: [number, number, number] = [...gizmoPolicy.customPivot];
-    next[axis] = parseFiniteNumber(input.value, gizmoPolicy.customPivot[axis]);
-    setGizmoCustomPivot(next[0], next[1], next[2]);
-    if (input.value !== String(next[axis])) input.value = String(next[axis]);
-  }
-
-  function onSnapChange(event: Event, field: "translateSnap" | "rotateSnapDeg" | "scaleSnap") {
-    const input = event.currentTarget as HTMLInputElement;
-    const next = parseSnapValue(input.value, gizmoPolicy[field]);
-    gizmoPolicy[field] = next;
-    if (input.value !== String(next)) input.value = String(next);
-    saveCurrentGizmoSettings();
-  }
 
   function selectGizmo(mode: GizmoMode) {
     if (!attachable) return;
@@ -270,127 +231,6 @@
           <Icon name={item.icon} size={16} />
         </button>
       {/each}
-    </div>
-    <div class="gizmo-extras">
-      <button
-        type="button"
-        class="tool-btn gizmo-extra-btn"
-        data-testid="gizmo-space-toggle"
-        title="Toggle gizmo world/local axes (scale always uses local axes)"
-        onclick={() => toggleGizmoSpace()}>{gizmoPolicy.space === "world" ? "World" : "Local"}</button
-      >
-      <button
-        type="button"
-        class="tool-btn gizmo-extra-btn"
-        class:on={gizmoPolicy.snapEnabled}
-        data-testid="gizmo-snap-toggle"
-        aria-pressed={gizmoPolicy.snapEnabled}
-        title="Toggle transform snap increments"
-        onclick={() => {
-          gizmoPolicy.snapEnabled = !gizmoPolicy.snapEnabled;
-          saveCurrentGizmoSettings();
-        }}>Snap</button
-      >
-      {#if gizmoPolicy.snapEnabled}
-        <input
-          type="number"
-          class="gizmo-snap-input"
-          step="0.1"
-          min="0.0001"
-          aria-label="Translate snap"
-          value={gizmoPolicy.translateSnap}
-          onchange={(event) => onSnapChange(event, "translateSnap")}
-        />
-        <input
-          type="number"
-          class="gizmo-snap-input"
-          step="1"
-          min="0.0001"
-          aria-label="Rotate snap degrees"
-          value={gizmoPolicy.rotateSnapDeg}
-          onchange={(event) => onSnapChange(event, "rotateSnapDeg")}
-        />
-        <input
-          type="number"
-          class="gizmo-snap-input"
-          step="0.05"
-          min="0.0001"
-          aria-label="Scale snap"
-          value={gizmoPolicy.scaleSnap}
-          onchange={(event) => onSnapChange(event, "scaleSnap")}
-        />
-      {/if}
-    </div>
-    <div class="gizmo-extras">
-      <div class="gizmo-pivot-wrap" data-testid="gizmo-pivot-mode">
-        <Dropdown
-          value={gizmoPolicy.pivotMode}
-          options={PIVOT_OPTIONS}
-          ariaLabel="Gizmo pivot mode"
-          disabled={!attachable}
-          compact
-          onchange={(value) => setGizmoPivotMode(value as PivotMode)}
-        />
-      </div>
-      <div
-        class="gizmo-timing-wrap"
-        data-testid="gizmo-timing-mode"
-        title="Auto: default on static stages, current frame on animated stages. Default: always default. Key at frame: write a key at the current frame and keep the default value. Existing neighbor curve samples are left untouched; interpolation between keys follows USD curves."
-      >
-        <Dropdown
-          value={gizmoPolicy.timing}
-          options={TIMING_OPTIONS}
-          ariaLabel="Gizmo timing mode"
-          disabled={!attachable}
-          compact
-          onchange={(value) => {
-            gizmoPolicy.timing = value as TransformWriteTiming;
-            saveCurrentGizmoSettings();
-          }}
-        />
-      </div>
-      {#if gizmoPolicy.pivotMode === "custom"}
-        <input
-          type="number"
-          class="gizmo-snap-input"
-          step="0.1"
-          aria-label="Pivot X"
-          value={gizmoPolicy.customPivot[0]}
-          onchange={(event) => onCustomPivotChange(0, event)}
-        />
-        <input
-          type="number"
-          class="gizmo-snap-input"
-          step="0.1"
-          aria-label="Pivot Y"
-          value={gizmoPolicy.customPivot[1]}
-          onchange={(event) => onCustomPivotChange(1, event)}
-        />
-        <input
-          type="number"
-          class="gizmo-snap-input"
-          step="0.1"
-          aria-label="Pivot Z"
-          value={gizmoPolicy.customPivot[2]}
-          onchange={(event) => onCustomPivotChange(2, event)}
-        />
-      {/if}
-      <button
-        type="button"
-        class="tool-btn gizmo-extra-btn"
-        data-testid="gizmo-reset"
-        title="Reset translate/rotateXYZ/scale values in this stack to identity"
-        disabled={!attachable}
-        onclick={() => void resetGizmoTransform()}>Reset</button
-      >
-      <button
-        type="button"
-        class="tool-btn gizmo-extra-btn"
-        data-testid="gizmo-clear"
-        title="Clear local transform overrides on this edit target (undoable)"
-        disabled={!attachable}
-        onclick={() => void clearGizmoTransformOverride()}>Clear</button
-      >
     </div>
     {#if gizmoPolicy.prototypeWarning}
       <div
@@ -616,45 +456,6 @@
 
   .gizmo-segments[aria-disabled="true"] .gizmo-thumb {
     opacity: 0.4;
-  }
-
-  .gizmo-extras {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: 4px;
-  }
-
-  .top-toolbar .gizmo-extra-btn {
-    height: 24px;
-    padding: 0 6px;
-    font-size: 11px;
-    white-space: nowrap;
-  }
-
-  .top-toolbar .gizmo-extra-btn.on {
-    color: var(--accent);
-  }
-
-  .gizmo-pivot-wrap {
-    width: 112px;
-    flex-shrink: 0;
-  }
-
-  .gizmo-timing-wrap {
-    width: 132px;
-    flex-shrink: 0;
-  }
-
-  .gizmo-snap-input {
-    width: 52px;
-    height: 22px;
-    padding: 0 4px;
-    font-size: 11px;
-    background: var(--control-bg);
-    border: 1px solid var(--control-border);
-    border-radius: 4px;
-    color: var(--text);
   }
 
   .gizmo-error-chip {
