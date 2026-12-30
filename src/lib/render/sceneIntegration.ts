@@ -29,29 +29,97 @@ export { resetLoadedScene, integrateScene, loadRustScene, refreshSceneAfterEdit 
 // (sceneLoad), lights, graphics settings and audio modules, and wires the
 // selection box and playback driver locally.
 
-// The orange selection box, one helper per selection, replaced wholesale.
+// The orange selection boxes, one helper per selected object, replaced wholesale.
 // Shared by a hierarchy click and the dev bridge's select_node.
 type SelectionTarget = {
   scene: THREE.Scene;
   selectedNode: THREE.Object3D | null;
   selectionHelper: THREE.Box3Helper | null;
+  selectionNodes?: THREE.Object3D[];
+  selectionHelpers?: THREE.Box3Helper[];
 };
 
-export function bindSelectionBox(viewer: SelectionTarget, node: THREE.Object3D | null) {
+export function bindSelectionBoxes(
+  viewer: SelectionTarget,
+  nodes: THREE.Object3D[],
+  primary: THREE.Object3D | null = nodes[0] ?? null,
+) {
   requestShadowUpdate();
-  if (viewer.selectionHelper) {
-    viewer.scene.remove(viewer.selectionHelper);
-    viewer.selectionHelper.dispose();
-    viewer.selectionHelper = null;
+  const previous = new Set<THREE.Box3Helper>();
+  for (const h of viewer.selectionHelpers ?? []) previous.add(h);
+  if (viewer.selectionHelper) previous.add(viewer.selectionHelper);
+  for (const h of previous) {
+    viewer.scene.remove(h);
+    if (typeof h.dispose === "function") h.dispose();
   }
-  viewer.selectedNode = node;
-  if (!node) return;
-  // Precise: once per selection, not per frame, and the cached per-geometry
-  // box would under-cover a deformed or instanced subtree.
-  const box = new THREE.Box3().setFromObject(node, true);
-  viewer.selectionHelper = new THREE.Box3Helper(box, new THREE.Color(0xffaa00)); // Orange highlight
-  viewer.selectionHelper.visible = !box.isEmpty();
-  viewer.scene.add(viewer.selectionHelper);
+  viewer.selectionNodes = [];
+  viewer.selectionHelpers = [];
+  viewer.selectedNode = null;
+  viewer.selectionHelper = null;
+
+  const ordered = [...new Set(primary ? [primary, ...nodes] : nodes)];
+  if (ordered.length === 0) return;
+  const helpers = ordered.map((node) => {
+    // Precise: once per selection, not per frame, and the cached per-geometry
+    // box would under-cover a deformed or instanced subtree.
+    const box = new THREE.Box3().setFromObject(node, true);
+    const helper = new THREE.Box3Helper(box, new THREE.Color(0xffaa00)); // Orange highlight
+    helper.visible = !box.isEmpty();
+    viewer.scene.add(helper);
+    return helper;
+  });
+  const selected = primary ?? ordered[0] ?? null;
+  viewer.selectionNodes = ordered;
+  viewer.selectionHelpers = helpers;
+  viewer.selectedNode = selected;
+  viewer.selectionHelper = selected ? (helpers[ordered.indexOf(selected)] ?? null) : null;
+}
+
+export function bindSelectionBox(viewer: SelectionTarget, node: THREE.Object3D | null) {
+  bindSelectionBoxes(viewer, node ? [node] : [], node);
+}
+
+export function syncStageSelectionBoxes(
+  viewer: SelectionTarget & { loadedGroup: THREE.Object3D | null },
+  paths: string[],
+  primaryPath: string | null,
+  resolveNode?: (path: string) => THREE.Object3D | null,
+): void {
+  const resolved = new Map<string, THREE.Object3D | null>();
+  const resolve = (path: string): THREE.Object3D | null => {
+    if (!resolved.has(path)) {
+      resolved.set(
+        path,
+        resolveNode ? resolveNode(path) : (viewer.loadedGroup?.getObjectByName(path) ?? null),
+      );
+    }
+    return resolved.get(path) ?? null;
+  };
+  const baseNodes = [...new Set(paths.map(resolve).filter((n): n is THREE.Object3D => n !== null))];
+  const primaryNode = primaryPath ? resolve(primaryPath) : null;
+  const desiredNodes = [...new Set(primaryNode ? [primaryNode, ...baseNodes] : baseNodes)];
+  const expectedSelected = primaryNode ?? desiredNodes[0] ?? null;
+
+  const currentNodes =
+    viewer.selectionNodes && viewer.selectionNodes.length > 0
+      ? viewer.selectionNodes
+      : viewer.selectedNode
+        ? [viewer.selectedNode]
+        : [];
+  const currentHelpers = viewer.selectionHelpers ?? [];
+  const currentHelperCount =
+    currentHelpers.length > 0 ? currentHelpers.length : viewer.selectionHelper ? 1 : 0;
+  const nodesMatch =
+    desiredNodes.length === currentNodes.length && desiredNodes.every((n, i) => n === currentNodes[i]);
+  const helpersMatch =
+    currentHelperCount === desiredNodes.length &&
+    (desiredNodes.length === 0
+      ? viewer.selectionHelper === null
+      : viewer.selectionHelper !== null &&
+        (currentHelpers.length === 0 || currentHelpers.includes(viewer.selectionHelper)));
+  if (nodesMatch && viewer.selectedNode === expectedSelected && helpersMatch) return;
+
+  bindSelectionBoxes(viewer, desiredNodes, primaryNode);
 }
 
 export function syncStageSelectionBox(
@@ -59,13 +127,7 @@ export function syncStageSelectionBox(
   selectedPath: string | null,
   resolveNode?: (path: string) => THREE.Object3D | null,
 ): void {
-  const node = selectedPath
-    ? resolveNode
-      ? resolveNode(selectedPath)
-      : (viewer.loadedGroup?.getObjectByName(selectedPath) ?? null)
-    : null;
-  if (viewer.selectedNode === node && (node === null || viewer.selectionHelper !== null)) return;
-  bindSelectionBox(viewer, node);
+  syncStageSelectionBoxes(viewer, selectedPath ? [selectedPath] : [], selectedPath, resolveNode);
 }
 
 export function installPlaybackDriver(viewer: RendererKit) {

@@ -41,7 +41,9 @@ export class RendererKit {
   sceneBox = $state.raw<THREE.Box3>(new THREE.Box3());
   boxHelper = $state.raw<THREE.Box3Helper | null>(null);
   selectionHelper = $state.raw<THREE.Box3Helper | null>(null);
+  selectionHelpers = $state.raw<THREE.Box3Helper[]>([]);
   selectedNode = $state.raw<any | null>(null);
+  selectionNodes = $state.raw<THREE.Object3D[]>([]);
   orbitDragging = false;
   orbitPivotCenter = new THREE.Vector3();
   orbitBlockedProvider: (() => boolean) | null = null;
@@ -463,13 +465,19 @@ export class RendererKit {
     if (this.showBoundingBox && this.loadedGroup) {
       this.sceneBox.setFromObject(this.loadedGroup, true);
     }
-    if (this.selectedNode && this.selectionHelper) {
-      // The selected prim keeps animating, so the box follows it every frame.
+    const pairs = this.selectionPairs();
+    if (pairs.length > 0) {
+      // The selected prims keep animating, so the boxes follow them every frame.
       this.refreshSelectionBox();
-    } else if (this.selectionHelper) {
-      // A cleared selection must take the last-drawn box with it.
-      if (this.selectionHelper.visible) requestShadowUpdate();
-      this.selectionHelper.visible = false;
+    } else {
+      // A cleared selection must take the last-drawn boxes with it.
+      const helpers = new Set<THREE.Box3Helper>();
+      if (this.selectionHelper) helpers.add(this.selectionHelper);
+      for (const h of this.selectionHelpers ?? []) helpers.add(h);
+      let anyVisible = false;
+      for (const h of helpers) if (h.visible) anyVisible = true;
+      if (anyVisible) requestShadowUpdate();
+      for (const h of helpers) h.visible = false;
     }
     // After the selection box: the gizmo anchor reuses its center.
     this.onFrameGizmoSync?.();
@@ -514,17 +522,37 @@ export class RendererKit {
     }
   };
 
+  // Production bind sets both arrays; tests and post-reset states may set only the primary fields.
+  private selectionPairs(): { node: THREE.Object3D; helper: THREE.Box3Helper }[] {
+    const helpers = this.selectionHelpers ?? [];
+    const nodes = this.selectionNodes ?? [];
+    if (helpers.length > 0) {
+      const pairs: { node: THREE.Object3D; helper: THREE.Box3Helper }[] = [];
+      for (let i = 0; i < helpers.length; i++) {
+        const node = nodes[i];
+        if (node) pairs.push({ node, helper: helpers[i] });
+      }
+      return pairs;
+    }
+    return this.selectedNode && this.selectionHelper
+      ? [{ node: this.selectedNode, helper: this.selectionHelper }]
+      : [];
+  }
+
   // One selection-box rescan from the current selection, over the selection's
   // subtree only. setFromObject reuses each geometry's cached bounding box, so
   // only geometry a pose invalidated (playback nulls the animated geometry's
   // box, so this is at most one vertex walk per pose) pays for its vertices.
   public refreshSelectionBox() {
-    if (!this.selectedNode || !this.selectionHelper) return;
-    this.selectionHelper.box.setFromObject(this.selectedNode, false);
-    const visible = !this.selectionHelper.box.isEmpty();
-    if (this.selectionHelper.visible !== visible) {
-      this.selectionHelper.visible = visible;
-      requestShadowUpdate();
+    const pairs = this.selectionPairs();
+    if (pairs.length === 0) return;
+    for (const { node, helper } of pairs) {
+      helper.box.setFromObject(node, false);
+      const visible = !helper.box.isEmpty();
+      if (helper.visible !== visible) {
+        helper.visible = visible;
+        requestShadowUpdate();
+      }
     }
   }
 

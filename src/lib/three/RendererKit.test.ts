@@ -622,3 +622,116 @@ describe("fixed center orbit", () => {
     expect(kit.orbitDragging).toBe(false);
   });
 });
+
+describe("multi selection box frame updates", () => {
+  type SelectionArrays = {
+    selectionHelpers: THREE.Box3Helper[];
+    selectionNodes: THREE.Object3D[];
+  };
+
+  function assignSelectionArrays(
+    kit: RendererKit,
+    helpers: THREE.Box3Helper[],
+    nodes: THREE.Object3D[],
+  ): void {
+    const target = kit as unknown as Partial<SelectionArrays>;
+    target.selectionHelpers = helpers;
+    target.selectionNodes = nodes;
+  }
+
+  function multiKit() {
+    const { kit } = makeKit(true);
+    const n1 = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    const n2 = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    n2.position.set(10, 0, 0);
+    const h1 = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(0xffaa00));
+    const h2 = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(0xffaa00));
+    kit.scene.add(h1);
+    kit.scene.add(h2);
+    kit.selectedNode = n1;
+    kit.selectionHelper = h1;
+    assignSelectionArrays(kit, [h1, h2], [n1, n2]);
+    return { kit, n1, n2, h1, h2 };
+  }
+
+  function centerX(helper: THREE.Box3Helper): number {
+    const center = new THREE.Vector3();
+    helper.box.getCenter(center);
+    return center.x;
+  }
+
+  it("refreshes every selection pair to its own node", () => {
+    const { kit, n1, n2, h1, h2 } = multiKit();
+    n1.position.set(3, 0, 0);
+    n2.position.set(20, 0, 0);
+    n1.updateMatrixWorld(true);
+    n2.updateMatrixWorld(true);
+
+    kit.refreshSelectionBox();
+
+    expect(centerX(h1)).toBeCloseTo(3, 6);
+    expect(centerX(h2)).toBeCloseTo(20, 6);
+    expect(h1.visible).toBe(true);
+    expect(h2.visible).toBe(true);
+  });
+
+  it("toggles visibility per helper and requests a shadow update only on change", () => {
+    const { kit, n1, h1, h2 } = multiKit();
+    const empty = new THREE.Group();
+    assignSelectionArrays(kit, [h1, h2], [n1, empty]);
+    consumeShadowUpdate();
+
+    kit.refreshSelectionBox();
+
+    expect(h1.visible).toBe(true);
+    expect(h2.visible).toBe(false);
+    expect(consumeShadowUpdate()).toBe(true);
+
+    kit.refreshSelectionBox();
+    expect(h2.visible).toBe(false);
+    expect(consumeShadowUpdate()).toBe(false);
+  });
+
+  it("updates all multi boxes from the frame loop", () => {
+    const { kit, n1, n2, h1, h2 } = multiKit();
+    n1.position.set(3, 0, 0);
+    n2.position.set(20, 0, 0);
+    n1.updateMatrixWorld(true);
+    n2.updateMatrixWorld(true);
+
+    frame(kit);
+
+    expect(centerX(h1)).toBeCloseTo(3, 6);
+    expect(centerX(h2)).toBeCloseTo(20, 6);
+  });
+
+  it("hides every helper when the selection clears", () => {
+    const { kit, h1, h2 } = multiKit();
+    frame(kit);
+    expect(h1.visible).toBe(true);
+    expect(h2.visible).toBe(true);
+
+    kit.selectedNode = null;
+    assignSelectionArrays(kit, [h1, h2], []);
+    frame(kit);
+
+    expect(h1.visible).toBe(false);
+    expect(h2.visible).toBe(false);
+  });
+
+  it("(control) legacy single-field selection still refreshes", () => {
+    const { kit } = makeKit(false);
+    const node = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    node.position.set(4, 0, 0);
+    node.updateMatrixWorld(true);
+    const helper = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(0xffaa00));
+    assignSelectionArrays(kit, [], []);
+    kit.selectedNode = node;
+    kit.selectionHelper = helper;
+
+    kit.refreshSelectionBox();
+
+    expect(centerX(helper)).toBeCloseTo(4, 6);
+    expect(helper.visible).toBe(true);
+  });
+});

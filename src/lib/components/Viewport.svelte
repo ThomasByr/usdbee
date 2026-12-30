@@ -20,7 +20,7 @@
     syncGraphicsSettings,
     syncLightRig,
     syncSceneLights,
-    syncStageSelectionBox,
+    syncStageSelectionBoxes,
   } from "#lib/render/sceneIntegration.js";
   import {
     disposeGizmo,
@@ -251,10 +251,12 @@
 
   $effect(() => {
     const selectedPath = stageState.selectedPath;
+    const selectedPaths = [...stageState.selectedPaths];
     void stageState.activeStageId;
     void stageState.tree;
     void viewer.loadedGroup;
-    syncStageSelectionBox(viewer, selectedPath, (path) => {
+    const paths = selectedPaths.length > 0 ? selectedPaths : selectedPath ? [selectedPath] : [];
+    syncStageSelectionBoxes(viewer, paths, selectedPath, (path) => {
       const m = getCachedManifest();
       const ctx = m ? findPrototypeContext(path, m) : null;
       const renderPath = ctx ? representativeRenderPath(path, ctx) : path;

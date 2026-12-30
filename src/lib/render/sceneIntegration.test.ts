@@ -31,6 +31,8 @@ import {
   type SceneLightSettings,
 } from "./sceneIntegration";
 import { syncStageSelectionBox } from "./sceneIntegration.js";
+import { bindSelectionBox } from "./sceneIntegration.js";
+import * as sceneIntegrationNs from "./sceneIntegration.js";
 import * as sceneLoadNs from "./sceneLoad.js";
 import type { AudioSourceInfo, CameraInfo, LightInfo, PreviewSurface } from "../stage/types";
 import { clearUdimAtlases, convertMaterial, type MaterialTextureLoader } from "./materialConverter";
@@ -2920,5 +2922,226 @@ describe("applyCameraView", () => {
       refreshSpy.mockRestore();
       loadSpy.mockRestore();
     }
+  });
+});
+
+describe("multi selection boxes", () => {
+  type MultiSelectionViewer = {
+    scene: THREE.Scene;
+    loadedGroup: THREE.Group;
+    selectedNode: THREE.Object3D | null;
+    selectionHelper: THREE.Box3Helper | null;
+    selectionNodes?: THREE.Object3D[];
+    selectionHelpers?: THREE.Box3Helper[];
+  };
+
+  function callBindSelectionBoxes(
+    viewer: MultiSelectionViewer,
+    nodes: THREE.Object3D[],
+    primary?: THREE.Object3D | null,
+  ): void {
+    const fn = (
+      sceneIntegrationNs as unknown as {
+        bindSelectionBoxes?: (
+          v: MultiSelectionViewer,
+          n: THREE.Object3D[],
+          p?: THREE.Object3D | null,
+        ) => void;
+      }
+    ).bindSelectionBoxes;
+    if (typeof fn !== "function") throw new Error("bindSelectionBoxes export missing");
+    fn(viewer, nodes, primary);
+  }
+
+  function callSyncStageSelectionBoxes(
+    viewer: MultiSelectionViewer,
+    paths: string[],
+    primaryPath: string | null,
+    resolveNode?: (path: string) => THREE.Object3D | null,
+  ): void {
+    const fn = (
+      sceneIntegrationNs as unknown as {
+        syncStageSelectionBoxes?: (
+          v: MultiSelectionViewer,
+          p: string[],
+          primary: string | null,
+          resolve?: (path: string) => THREE.Object3D | null,
+        ) => void;
+      }
+    ).syncStageSelectionBoxes;
+    if (typeof fn !== "function") throw new Error("syncStageSelectionBoxes export missing");
+    fn(viewer, paths, primaryPath, resolveNode);
+  }
+
+  function multiViewer() {
+    const scene = new THREE.Scene();
+    const loadedGroup = new THREE.Group();
+    const nodeA = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    nodeA.name = "/World/A";
+    loadedGroup.add(nodeA);
+    const nodeB = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    nodeB.name = "/World/B";
+    nodeB.position.set(8, 0, 0);
+    loadedGroup.add(nodeB);
+    const viewer: MultiSelectionViewer = {
+      scene,
+      loadedGroup,
+      selectedNode: null,
+      selectionHelper: null,
+    };
+    const resolve = (path: string) => viewer.loadedGroup.getObjectByName(path) ?? null;
+    return { viewer, scene, loadedGroup, nodeA, nodeB, resolve };
+  }
+
+  it("draws one box per selected object instead of one union box", () => {
+    const { viewer, scene, nodeA, nodeB } = multiViewer();
+
+    callSyncStageSelectionBoxes(viewer, ["/World/A", "/World/B"], "/World/A");
+
+    const helpers = viewer.selectionHelpers ?? [];
+    expect(helpers).toHaveLength(2);
+    for (const h of helpers) expect(scene.children).toContain(h);
+    expect(viewer.selectedNode).toBe(nodeA);
+    expect(viewer.selectionHelper).toBe(helpers[0]);
+    expect(helpers[0].box.min.x).toBeCloseTo(-1, 6);
+    expect(helpers[0].box.max.x).toBeCloseTo(1, 6);
+    expect(helpers[1].box.min.x).toBeCloseTo(7.5, 6);
+    expect(helpers[1].box.max.x).toBeCloseTo(8.5, 6);
+    expect(nodeA).not.toBe(nodeB);
+  });
+
+  it("orders the primary node first when its path is not first in the list", () => {
+    const { viewer, nodeB } = multiViewer();
+
+    callSyncStageSelectionBoxes(viewer, ["/World/A", "/World/B"], "/World/B");
+
+    expect(viewer.selectedNode).toBe(nodeB);
+    expect(viewer.selectionHelpers ?? []).toHaveLength(2);
+    expect(viewer.selectionHelper?.box.min.x).toBeCloseTo(7.5, 6);
+    expect(viewer.selectionHelper?.box.max.x).toBeCloseTo(8.5, 6);
+  });
+
+  it("keeps the same helper references on an identical re-sync", () => {
+    const { viewer, scene, resolve } = multiViewer();
+    const resolver = vi.fn(resolve);
+
+    callSyncStageSelectionBoxes(viewer, ["/World/A", "/World/B"], "/World/A", resolver);
+    const firstHelpers = [...(viewer.selectionHelpers ?? [])];
+    const sceneChildren = scene.children.length;
+    expect(resolver).toHaveBeenCalledTimes(2);
+
+    callSyncStageSelectionBoxes(viewer, ["/World/A", "/World/B"], "/World/A", resolver);
+
+    expect(viewer.selectionHelpers?.[0]).toBe(firstHelpers[0]);
+    expect(viewer.selectionHelpers?.[1]).toBe(firstHelpers[1]);
+    expect(scene.children.length).toBe(sceneChildren);
+    expect(resolver).toHaveBeenCalledTimes(4);
+  });
+
+  it("rebinds and removes stale helpers when the selection set changes", () => {
+    const { viewer, scene } = multiViewer();
+
+    callSyncStageSelectionBoxes(viewer, ["/World/A", "/World/B"], "/World/A");
+    const oldHelpers = [...(viewer.selectionHelpers ?? [])];
+
+    callSyncStageSelectionBoxes(viewer, ["/World/A"], "/World/A");
+
+    expect(viewer.selectionHelpers ?? []).toHaveLength(1);
+    expect(viewer.selectionNodes ?? []).toHaveLength(1);
+    for (const h of oldHelpers) {
+      expect(scene.children).not.toContain(h);
+      expect(h.parent).toBeNull();
+    }
+    expect(scene.children).toContain(viewer.selectionHelpers![0]);
+  });
+
+  it("clears every helper and selection field on deselect", () => {
+    const { viewer, scene } = multiViewer();
+
+    callSyncStageSelectionBoxes(viewer, ["/World/A", "/World/B"], "/World/A");
+    callSyncStageSelectionBoxes(viewer, [], null);
+
+    expect(viewer.selectionHelpers).toEqual([]);
+    expect(viewer.selectionNodes).toEqual([]);
+    expect(viewer.selectionHelper).toBeNull();
+    expect(viewer.selectedNode).toBeNull();
+    expect(scene.children).toHaveLength(0);
+  });
+
+  it("skips an unresolved path and boxes only the resolved node", () => {
+    const { viewer, nodeA } = multiViewer();
+    const resolve = vi.fn((path: string) => (path === "/World/B" ? null : nodeA));
+
+    callSyncStageSelectionBoxes(viewer, ["/World/A", "/World/B"], "/World/A", resolve);
+
+    expect(viewer.selectionHelpers ?? []).toHaveLength(1);
+    expect(viewer.selectionNodes ?? []).toEqual([nodeA]);
+    expect(viewer.selectionHelper?.box.min.x).toBeCloseTo(-1, 6);
+    expect(viewer.selectionHelper?.box.max.x).toBeCloseTo(1, 6);
+  });
+
+  it("bindSelectionBoxes defaults the primary to the first node", () => {
+    const { viewer, nodeA } = multiViewer();
+
+    callBindSelectionBoxes(viewer, [nodeA, viewer.loadedGroup.getObjectByName("/World/B")!]);
+
+    expect(viewer.selectedNode).toBe(nodeA);
+    expect(viewer.selectionHelpers ?? []).toHaveLength(2);
+    expect(viewer.selectionHelper).toBe(viewer.selectionHelpers![0]);
+  });
+
+  it("bindSelectionBox sets one helper and clears all helpers on null", () => {
+    const { viewer, nodeA } = multiViewer();
+
+    bindSelectionBox(viewer, nodeA);
+    expect(viewer.selectedNode).toBe(nodeA);
+    expect(viewer.selectionHelpers ?? []).toHaveLength(1);
+
+    bindSelectionBox(viewer, null);
+    expect(viewer.selectedNode).toBeNull();
+    expect(viewer.selectionHelpers ?? []).toHaveLength(0);
+    expect(viewer.selectionHelper).toBeNull();
+  });
+
+  it("(control) legacy bindSelectionBox still binds and clears the primary helper", () => {
+    const { viewer, scene, nodeA } = multiViewer();
+
+    bindSelectionBox(viewer, nodeA);
+    expect(viewer.selectedNode).toBe(nodeA);
+    expect(viewer.selectionHelper).not.toBeNull();
+    expect(scene.children).toContain(viewer.selectionHelper);
+
+    bindSelectionBox(viewer, null);
+    expect(viewer.selectedNode).toBeNull();
+    expect(viewer.selectionHelper).toBeNull();
+    expect(scene.children).toHaveLength(0);
+  });
+
+  it("resetLoadedScene hides every selection helper and clears the selection nodes", () => {
+    const group = new THREE.Group();
+    const scene = new THREE.Scene();
+    scene.add(group);
+    const nodeA = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    const nodeB = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    const h1 = new THREE.Box3Helper(new THREE.Box3().setFromObject(nodeA), new THREE.Color(0xffaa00));
+    const h2 = new THREE.Box3Helper(new THREE.Box3().setFromObject(nodeB), new THREE.Color(0xffaa00));
+    scene.add(h1);
+    scene.add(h2);
+    const kit = {
+      loadedGroup: group,
+      scene,
+      selectedNode: nodeA,
+      selectionHelper: h1,
+      selectionNodes: [nodeA, nodeB],
+      selectionHelpers: [h1, h2],
+    } as unknown as RendererKit;
+
+    resetLoadedScene(kit);
+
+    expect(kit.selectedNode).toBeNull();
+    expect(h1.visible).toBe(false);
+    expect(h2.visible).toBe(false);
+    expect(kit.selectionNodes ?? []).toHaveLength(0);
+    expect(kit.selectionHelper).toBe(h1);
   });
 });

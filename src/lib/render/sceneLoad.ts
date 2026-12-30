@@ -32,6 +32,8 @@ export function resetLoadedScene(viewer: RendererKit, options: { keepCaches?: bo
   // subtree was disposed. A rebuild re-binds both in integrateScene.
   viewer.selectedNode = null;
   if (viewer.selectionHelper) viewer.selectionHelper.visible = false;
+  if (viewer.selectionHelpers) for (const h of viewer.selectionHelpers) h.visible = false;
+  viewer.selectionNodes = [];
   // The only images, atlases and MaterialX documents the caches hold belong
   // to the stage just dropped: a stage closed with no reload after it would
   // keep them for the session. A same-stage structural rebuild passes
