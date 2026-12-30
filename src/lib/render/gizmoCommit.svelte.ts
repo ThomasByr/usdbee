@@ -1,9 +1,11 @@
 import * as THREE from "three";
 import { TransformGizmo, previewLocalMatrix, type GizmoCommit } from "#lib/render/transformGizmo.js";
 import {
+  clearTransformWrites,
   composeOpUpdate,
   evaluateGizmoGate,
   matricesClose,
+  resetTransformWrites,
   type GizmoMode,
   type OpWrite,
 } from "#lib/render/xformOps.js";
@@ -14,10 +16,12 @@ import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
 import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 import {
+  computePivotWorld,
   loadGizmoSettings,
   saveGizmoSettings,
   snapFieldValues,
   type GizmoSettings,
+  type PivotMode,
 } from "#lib/render/gizmoSettings.js";
 
 // Transform gizmo editing policy (Phase 3 Task 4), moved out of the
@@ -77,6 +81,16 @@ export function toggleGizmoSpace(): void {
   applyGizmoSettingsToKit();
 }
 
+export function setGizmoPivotMode(mode: PivotMode): void {
+  gizmoPolicy.pivotMode = mode;
+  saveCurrentGizmoSettings();
+}
+
+export function setGizmoCustomPivot(x: number, y: number, z: number): void {
+  gizmoPolicy.customPivot = [x, y, z];
+  saveCurrentGizmoSettings();
+}
+
 export function getGizmoError() {
   return gizmoPolicy.error;
 }
@@ -130,7 +144,23 @@ export function syncGizmoAnchor(viewer: RendererKit, gizmoMode: GizmoMode) {
     return;
   }
   const world = gizmoWorldMatrix(viewer);
-  if (world) kit.attach(world, gizmoAnchorCenter(viewer));
+  if (world) kit.attach(world, pivotAnchor(world, gizmoAnchorCenter(viewer)));
+}
+
+// The anchor for the active pivot mode: the bbox center unchanged for the
+// default, else the computed pivot in scene space.
+function pivotAnchor(
+  worldMatrix: THREE.Matrix4 | null,
+  bboxCenter: THREE.Vector3 | null,
+): THREE.Vector3 | null {
+  if (gizmoPolicy.pivotMode === "bboxCenter") return bboxCenter;
+  const arr = computePivotWorld(
+    gizmoPolicy.pivotMode,
+    worldMatrix ? [worldMatrix.toArray() as number[]] : [],
+    [...gizmoPolicy.customPivot] as [number, number, number],
+    bboxCenter ? (bboxCenter.toArray() as number[]) : null,
+  );
+  return new THREE.Vector3(arr[0], arr[1], arr[2]);
 }
 
 // Per-frame pose sync (called from the kit's render loop): the selected
@@ -146,8 +176,8 @@ const frameAnchor = new THREE.Vector3();
 // ago, so reusing it saves a second subtree traversal.
 function attachFromNode(viewer: RendererKit, node: THREE.Object3D) {
   const box = viewer.selectionHelper?.box;
-  const anchor = box ? (box.isEmpty() ? null : box.getCenter(frameAnchor)) : gizmoAnchorCenter(viewer);
-  gizmoPolicy.kit?.attach(node.matrixWorld, anchor);
+  const bbox = box ? (box.isEmpty() ? null : box.getCenter(frameAnchor)) : gizmoAnchorCenter(viewer);
+  gizmoPolicy.kit?.attach(node.matrixWorld, pivotAnchor(node.matrixWorld, bbox));
 }
 
 export function frameSyncGizmo(viewer: RendererKit) {
@@ -235,7 +265,8 @@ function releasePreviewNode(viewer: RendererKit, keepPose: boolean) {
 // Re-anchor after a drag: stage truth wins, the commit's true end matrix
 // is the fallback when details are gone.
 function reattach(gizmo: TransformGizmo, viewer: RendererKit, fallback: THREE.Matrix4) {
-  gizmo.attach(gizmoWorldMatrix(viewer) ?? fallback, gizmoAnchorCenter(viewer));
+  const world = gizmoWorldMatrix(viewer) ?? fallback;
+  gizmo.attach(world, pivotAnchor(world, gizmoAnchorCenter(viewer)));
 }
 
 export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
@@ -330,6 +361,7 @@ async function writeOpUpdate(
   opTime: number | null,
   primPath: string,
   stageId: number,
+  clearNames: string[] = [],
 ): Promise<string | null> {
   return stageState.setAttributeValues(
     writes.map((write) => ({
@@ -341,7 +373,65 @@ async function writeOpUpdate(
     })),
     primPath,
     stageId,
+    clearNames,
   );
+}
+
+// Reset the stack's TRS ops to identity as one undoable write.
+export async function resetGizmoTransform(): Promise<void> {
+  const details = stageState.details;
+  const path = stageState.selectedPath;
+  if (!details || !path) {
+    gizmoPolicy.error = "no prim selected";
+    return;
+  }
+  const writes = resetTransformWrites(details.attributes);
+  if (writes.length === 0) {
+    gizmoPolicy.error = "No translate/rotateXYZ/scale ops in this stack — use Clear override instead";
+    return;
+  }
+  const stageId = stageState.activeStageId;
+  const opTime: number | null = renderState.hasAnimated ? renderState.time : null;
+  gizmoPolicy.error = null;
+  const error = await writeOpUpdate(writes, opTime, path, stageId);
+  if (error !== null) {
+    gizmoPolicy.error = error;
+    return;
+  }
+  try {
+    await stageState.refreshAfterEdit();
+  } catch (e) {
+    gizmoPolicy.error = typeof e === "string" ? e : String(e);
+  }
+}
+
+// Clear every local transform override on this edit target as one
+// undoable clear batch.
+export async function clearGizmoTransformOverride(): Promise<void> {
+  const details = stageState.details;
+  const path = stageState.selectedPath;
+  if (!details || !path) {
+    gizmoPolicy.error = "no prim selected";
+    return;
+  }
+  const { clearNames } = clearTransformWrites(details.attributes);
+  if (clearNames.length === 0) {
+    gizmoPolicy.error = "No local transform ops to clear";
+    return;
+  }
+  const stageId = stageState.activeStageId;
+  const opTime: number | null = renderState.hasAnimated ? renderState.time : null;
+  gizmoPolicy.error = null;
+  const error = await writeOpUpdate([], opTime, path, stageId, clearNames);
+  if (error !== null) {
+    gizmoPolicy.error = error;
+    return;
+  }
+  try {
+    await stageState.refreshAfterEdit();
+  } catch (e) {
+    gizmoPolicy.error = typeof e === "string" ? e : String(e);
+  }
 }
 
 // Absolute local-transform authoring for a prim that no drag owns (the dev

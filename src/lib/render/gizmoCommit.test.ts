@@ -303,6 +303,7 @@ describe("stale stack guard", () => {
       [{ name: "xformOp:translate", value: { type: "double3", data: [8, 0, 0] }, time: null }],
       "/Scene/Prim",
       1,
+      [],
     );
   });
 });
@@ -349,6 +350,7 @@ describe("hybrid authoring time", () => {
       [{ name: "xformOp:translate", value: { type: "double3", data: [8, 0, 0] }, time: null }],
       "/Scene/Prim",
       1,
+      [],
     );
   });
 
@@ -365,6 +367,7 @@ describe("hybrid authoring time", () => {
       [{ name: "xformOp:translate", value: { type: "double3", data: [8, 0, 0] }, time: 5 }],
       "/Scene/Prim",
       1,
+      [],
     );
   });
 });
@@ -445,6 +448,7 @@ describe("pause on gizmo drag start", () => {
       [{ name: "xformOp:translate", value: { type: "double3", data: [8, 0, 0] }, time: null }],
       "/Scene/Prim",
       1,
+      [],
     );
   });
 
@@ -478,6 +482,7 @@ describe("pause on gizmo drag start", () => {
       [{ name: "xformOp:translate", value: { type: "double3", data: [8, 0, 0] }, time: null }],
       "/Scene/Prim",
       1,
+      [],
     );
 
     // Unconditional per commit, not a latch: a later commit refreshes again.

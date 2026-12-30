@@ -140,6 +140,7 @@ pub enum StageRequest {
     SetValues {
         path: String,
         writes: Vec<AttributeWrite>,
+        clear_names: Vec<String>,
         reply: mpsc::Sender<Result<(), String>>,
     },
     SetMetadata {

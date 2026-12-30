@@ -859,11 +859,12 @@ fn spawn_stage_owner_for(
                     StageRequest::SetValues {
                         path,
                         writes,
+                        clear_names,
                         reply,
                     } => {
                         let response = match current_stage {
                             Some(ref stage) => catch_unwind(AssertUnwindSafe(|| {
-                                author_attribute_values(stage, &path, &writes)
+                                author_attribute_values(stage, &path, &writes, &clear_names)
                             }))
                             .unwrap_or_else(panic_reply),
                             None => Err("no stage open".to_string()),
@@ -876,11 +877,12 @@ fn spawn_stage_owner_for(
                                 // The same keep the single write earns, decided over
                                 // the whole batch: one sampled or non-xform write
                                 // takes the coarse clear.
-                                let warm_xform = writes.iter().all(|write| {
-                                    write.time.is_none()
-                                        && (write.name == "xformOpOrder"
-                                            || write.name.starts_with("xformOp:"))
-                                });
+                                let warm_xform = clear_names.is_empty()
+                                    && writes.iter().all(|write| {
+                                        write.time.is_none()
+                                            && (write.name == "xformOpOrder"
+                                                || write.name.starts_with("xformOp:"))
+                                    });
                                 record_user_mutation(
                                     replay,
                                     &mut undo_journal,

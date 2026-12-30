@@ -83,6 +83,45 @@ export function readXformOpOrder(attrs: AttributeInfo[]): string[] {
   return [];
 }
 
+const RESETTABLE_OPS: Record<string, number[]> = {
+  "xformOp:translate": [0, 0, 0],
+  "xformOp:rotateXYZ": [0, 0, 0],
+  "xformOp:scale": [1, 1, 1],
+};
+const RESETTABLE_TYPES = ["double3", "float3", "half3"];
+
+// Identity writes for the TRS ops present in xformOpOrder, in order.
+export function resetTransformWrites(attrs: AttributeInfo[]): OpWrite[] {
+  const writes: OpWrite[] = [];
+  const seen = new Set<string>();
+  for (const entry of readXformOpOrder(attrs)) {
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    const data = RESETTABLE_OPS[entry];
+    if (!data) continue;
+    const attr = attrs.find((a) => a.name === entry);
+    if (!attr || !RESETTABLE_TYPES.includes(attr.type_name)) continue;
+    writes.push({ name: entry, type: attr.type_name, data: [...data] });
+  }
+  return writes;
+}
+
+// The local xform attributes to clear: every unique xformOp entry in order,
+// plus xformOpOrder when authored.
+export function clearTransformWrites(attrs: AttributeInfo[]): { writes: OpWrite[]; clearNames: string[] } {
+  const clearNames: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of readXformOpOrder(attrs)) {
+    if (!entry.startsWith("xformOp:") || seen.has(entry)) continue;
+    seen.add(entry);
+    clearNames.push(entry);
+  }
+  if (!seen.has("xformOpOrder") && attrs.some((a) => a.name === "xformOpOrder")) {
+    clearNames.push("xformOpOrder");
+  }
+  return { writes: [], clearNames };
+}
+
 function fail(error: string): { ok: false; error: string } {
   return { ok: false, error };
 }

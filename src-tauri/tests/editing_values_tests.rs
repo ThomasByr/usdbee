@@ -591,6 +591,7 @@ fn author_new_transform_matrix4d_and_orient_quatf_attributes() {
                 time: None,
             },
         ],
+        &[],
     )
     .expect("creating a matrix4d transform op should succeed");
 
@@ -625,6 +626,7 @@ fn author_new_transform_matrix4d_and_orient_quatf_attributes() {
                 time: None,
             },
         ],
+        &[],
     )
     .expect("creating a quatf orient op should succeed");
 
@@ -659,6 +661,7 @@ fn author_new_transform_matrix4d_and_orient_quatf_attributes() {
                 time: None,
             },
         ],
+        &[],
     )
     .expect("creating a quatd orient op should succeed");
 

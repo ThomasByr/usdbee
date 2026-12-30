@@ -443,11 +443,12 @@ export const stageState = $state({
     writes: AttributeWritePayload[],
     path: string | null = null,
     stageId: number | null = null,
+    clearNames: string[] = [],
   ): Promise<string | null> {
     const target = path ?? this.selectedPath;
     if (!target) return "no prim selected";
     try {
-      await setAttributeValuesCommand(stageId ?? this.activeStageId, target, writes);
+      await setAttributeValuesCommand(stageId ?? this.activeStageId, target, writes, clearNames);
       return null;
     } catch (e) {
       return typeof e === "string" ? e : String(e);

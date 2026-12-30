@@ -221,3 +221,31 @@ describe("assets", () => {
     expect(mockedConvert.mock.calls[0]).toEqual(["/x.png"]);
   });
 });
+
+describe("setAttributeValues", () => {
+  it("defaults clearNames to an empty array", async () => {
+    const writes = [{ name: "xformOp:translate", value: { type: "vec3d", data: [1, 2, 3] }, time: null }];
+
+    await commands.setAttributeValues(3, "/p", writes);
+
+    expect(mockedInvoke).toHaveBeenLastCalledWith("set_attribute_values", {
+      stageId: 3,
+      path: "/p",
+      writes,
+      clearNames: [],
+    });
+  });
+
+  it("forwards explicit clearNames as a top-level camelCase key", async () => {
+    const writes = [{ name: "xformOpOrder", value: { type: "token_array", data: [] }, time: null }];
+
+    await commands.setAttributeValues(3, "/p", writes, ["xformOp:translate"]);
+
+    expect(mockedInvoke).toHaveBeenLastCalledWith("set_attribute_values", {
+      stageId: 3,
+      path: "/p",
+      writes,
+      clearNames: ["xformOp:translate"],
+    });
+  });
+});

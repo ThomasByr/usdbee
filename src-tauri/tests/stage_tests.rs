@@ -889,6 +889,7 @@ fn instance_root_accepts_xform_transforms_and_proxy_and_other_attrs_refuse() {
                 time: None,
             },
         ],
+        &[],
     )
     .expect("xform batch write on an instance root should succeed");
 
@@ -931,6 +932,7 @@ fn instance_root_accepts_xform_transforms_and_proxy_and_other_attrs_refuse() {
                 time: None,
             },
         ],
+        &[],
     )
     .expect_err("mixed batch on an instance root must refuse");
     assert!(

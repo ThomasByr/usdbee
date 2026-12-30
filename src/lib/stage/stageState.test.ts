@@ -394,6 +394,7 @@ describe("stageState", () => {
       stageId: 7,
       path: "/A",
       writes,
+      clearNames: [],
     });
 
     stageState.deselectPrim();
@@ -1074,5 +1075,43 @@ describe("stageState", () => {
     } finally {
       stageState.activeStageId = 7;
     }
+  });
+});
+
+describe("stageState setAttributeValues", () => {
+  const writes = [{ name: "xformOp:translate", value: { type: "vec3d", data: [1, 2, 3] }, time: null }];
+
+  it("forwards explicit clearNames and returns null on success", async () => {
+    mockedInvoke.mockResolvedValueOnce(undefined);
+
+    const error = await stageState.setAttributeValues(writes, "/p", 4, ["xformOp:scale"]);
+
+    expect(error).toBeNull();
+    expect(mockedInvoke).toHaveBeenLastCalledWith("set_attribute_values", {
+      stageId: 4,
+      path: "/p",
+      writes,
+      clearNames: ["xformOp:scale"],
+    });
+  });
+
+  it("defaults clearNames to an empty array", async () => {
+    mockedInvoke.mockResolvedValueOnce(undefined);
+
+    const error = await stageState.setAttributeValues(writes, "/p", 4);
+
+    expect(error).toBeNull();
+    expect(mockedInvoke).toHaveBeenLastCalledWith("set_attribute_values", {
+      stageId: 4,
+      path: "/p",
+      writes,
+      clearNames: [],
+    });
+  });
+
+  it("returns the backend error string on rejection", async () => {
+    mockedInvoke.mockRejectedValueOnce("clear failed");
+
+    expect(await stageState.setAttributeValues(writes, "/p", 4, ["xformOp:scale"])).toBe("clear failed");
   });
 });

@@ -11,14 +11,17 @@ import type { AttributeInfo, PrimDetails } from "../stage/types";
 import {
   baseXformOpKind,
   canComposeOrder,
+  clearTransformWrites,
   composeOpUpdate,
   evaluateGizmoGate,
   matricesClose,
   readXformOpOrder,
+  resetTransformWrites,
   transformWriteTime,
   type OpWrite,
   type TransformWriteTiming,
 } from "./xformOps";
+import { computePivotWorld } from "./gizmoSettings";
 
 function attr(name: string, declared: string, vecType: string, data: unknown): AttributeInfo {
   return {
@@ -1071,4 +1074,131 @@ describe("transformWriteTime", () => {
       expect(transformWriteTime(hasAnimated, playheadTime, timing)).toBe(expected);
     },
   );
+});
+
+describe("resetTransformWrites", () => {
+  it("resets translate, rotateXYZ and scale in xformOpOrder order", () => {
+    const attrs = [
+      attr("xformOpOrder", "token[]", "token_array", [
+        "xformOp:scale",
+        "xformOp:rotateXYZ",
+        "xformOp:translate",
+      ]),
+      attr("xformOp:translate", "double3", "vec3d", [5, 6, 7]),
+      attr("xformOp:rotateXYZ", "float3", "vec3f", [10, 20, 30]),
+      attr("xformOp:scale", "float3", "vec3f", [2, 2, 2]),
+    ];
+
+    expect(resetTransformWrites(attrs)).toEqual([
+      { name: "xformOp:scale", type: "float3", data: [1, 1, 1] },
+      { name: "xformOp:rotateXYZ", type: "float3", data: [0, 0, 0] },
+      { name: "xformOp:translate", type: "double3", data: [0, 0, 0] },
+    ]);
+  });
+
+  it("emits only ops present in the order with a supported vec3 type", () => {
+    const attrs = [
+      attr("xformOpOrder", "token[]", "token_array", ["xformOp:scale", "xformOp:translate"]),
+      attr("xformOp:translate", "double3", "vec3d", [5, 6, 7]),
+      attr("xformOp:rotateXYZ", "float3", "vec3f", [10, 20, 30]),
+      attr("xformOp:scale", "float3", "vec3f", [2, 2, 2]),
+    ];
+
+    expect(resetTransformWrites(attrs)).toEqual([
+      { name: "xformOp:scale", type: "float3", data: [1, 1, 1] },
+      { name: "xformOp:translate", type: "double3", data: [0, 0, 0] },
+    ]);
+
+    const unsupported = [
+      attr("xformOpOrder", "token[]", "token_array", ["xformOp:translate", "xformOp:scale"]),
+      attr("xformOp:translate", "matrix4d", "matrix4d", IDENTITY),
+      attr("xformOp:scale", "half3", "vec3h", [2, 2, 2]),
+    ];
+    expect(resetTransformWrites(unsupported)).toEqual([
+      { name: "xformOp:scale", type: "half3", data: [1, 1, 1] },
+    ]);
+  });
+
+  it("returns no writes for a pure transform stack or an empty order", () => {
+    const transformStack = [
+      attr("xformOpOrder", "token[]", "token_array", ["xformOp:transform"]),
+      attr("xformOp:transform", "matrix4d", "matrix4d", IDENTITY),
+    ];
+    expect(resetTransformWrites(transformStack)).toEqual([]);
+    expect(resetTransformWrites([])).toEqual([]);
+  });
+});
+
+describe("clearTransformWrites", () => {
+  it("dedupes xformOp entries in order and appends xformOpOrder", () => {
+    const attrs = [
+      attr("xformOpOrder", "token[]", "token_array", [
+        "!resetXformStack!",
+        "xformOp:translate",
+        "xformOp:translate",
+        "xformOp:scale",
+      ]),
+      attr("xformOp:translate", "double3", "vec3d", [5, 6, 7]),
+      attr("xformOp:scale", "float3", "vec3f", [2, 2, 2]),
+    ];
+
+    expect(clearTransformWrites(attrs)).toEqual({
+      writes: [],
+      clearNames: ["xformOp:translate", "xformOp:scale", "xformOpOrder"],
+    });
+  });
+
+  it("returns empty clearNames without an xformOpOrder attribute", () => {
+    expect(clearTransformWrites([])).toEqual({ writes: [], clearNames: [] });
+  });
+});
+
+describe("pivot invariance", () => {
+  it("recomposes a 90 degree rotation about a custom pivot", () => {
+    const pivot = computePivotWorld("custom", [], [10, 0, 0], null);
+    const local = translation(5, 0, 0);
+    const targetWorld = translation(pivot[0], pivot[1], pivot[2])
+      .multiply(rotZ(90))
+      .multiply(translation(-pivot[0], -pivot[1], -pivot[2]))
+      .multiply(local);
+    const result = composeOpUpdate({
+      mode: "rotate",
+      order: ["xformOp:translate"],
+      attrs: [attr("xformOp:translate", "double3", "vec3d", [5, 0, 0])],
+      localMatrix: local.toArray() as number[],
+      targetLocalMatrix: targetWorld.toArray() as number[],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const got = recomposed(result);
+    expect(matricesClose(got, targetWorld.toArray() as number[])).toBe(true);
+    expect(got[12]).toBeCloseTo(10, 6);
+    expect(got[13]).toBeCloseTo(-5, 6);
+    expect(got[14]).toBeCloseTo(0, 6);
+  });
+
+  it("recomposes a 2x scale about a custom pivot", () => {
+    const pivot = computePivotWorld("custom", [], [10, 0, 0], null);
+    const local = translation(5, 0, 0);
+    const targetWorld = translation(pivot[0], pivot[1], pivot[2])
+      .multiply(scaleOf(2, 2, 2))
+      .multiply(translation(-pivot[0], -pivot[1], -pivot[2]))
+      .multiply(local);
+    const result = composeOpUpdate({
+      mode: "scale",
+      order: ["xformOp:translate"],
+      attrs: [attr("xformOp:translate", "double3", "vec3d", [5, 0, 0])],
+      localMatrix: local.toArray() as number[],
+      targetLocalMatrix: targetWorld.toArray() as number[],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const got = recomposed(result);
+    expect(matricesClose(got, targetWorld.toArray() as number[])).toBe(true);
+    expect(got[12]).toBeCloseTo(0, 6);
+    expect(got[13]).toBeCloseTo(0, 6);
+    expect(got[14]).toBeCloseTo(0, 6);
+  });
 });

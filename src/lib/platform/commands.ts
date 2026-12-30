@@ -73,8 +73,12 @@ export const setAttributeValue = (
   value: ValuePayload,
   time: number | null,
 ) => invoke<void>("set_attribute_value", { stageId, path, name, value, time });
-export const setAttributeValues = (stageId: number, path: string, writes: AttributeWritePayload[]) =>
-  invoke<void>("set_attribute_values", { stageId, path, writes });
+export const setAttributeValues = (
+  stageId: number,
+  path: string,
+  writes: AttributeWritePayload[],
+  clearNames: string[] = [],
+) => invoke<void>("set_attribute_values", { stageId, path, writes, clearNames });
 export const setPrimMetadata = (stageId: number, path: string, key: string, value: ValuePayload) =>
   invoke<void>("set_prim_metadata", { stageId, path, key, value });
 export const setVariantSelection = (

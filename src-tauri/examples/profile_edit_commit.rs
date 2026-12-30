@@ -342,6 +342,7 @@ fn main() {
                 time: None,
             },
         ],
+        &[],
     )
     .expect("batched rotate write");
     lock_c += step("lock: write the whole batch", start, "");

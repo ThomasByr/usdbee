@@ -467,6 +467,7 @@ fn one_batched_commit_costs_one_undo_and_one_redo() {
         &state.sender(),
         "/World/Ball",
         &commit_writes(None),
+        &[],
     )
     .expect("the whole commit authors");
 
@@ -519,6 +520,7 @@ fn one_batched_commit_on_an_animated_stage_costs_one_undo() {
         &state.sender(),
         "/Scene/Pulse",
         &commit_writes(time),
+        &[],
     )
     .expect("the whole commit authors");
 
@@ -559,6 +561,7 @@ fn a_refused_batch_authors_nothing() {
                 time: None,
             },
         ],
+        &[],
     )
     .expect_err("the second write is refused");
     assert!(
@@ -594,7 +597,7 @@ fn an_empty_batch_is_refused() {
     open_via_owner(&state, "basic.usda");
 
     let error =
-        usdbee_lib::stage::request_set_attribute_values(&state.sender(), "/World/Ball", &[])
+        usdbee_lib::stage::request_set_attribute_values(&state.sender(), "/World/Ball", &[], &[])
             .expect_err("an empty batch authors nothing to allow");
     assert!(error.contains("no attribute writes"), "got: {}", error);
     assert!(!undo_state(&state).can_undo);

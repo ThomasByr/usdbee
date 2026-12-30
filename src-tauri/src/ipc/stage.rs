@@ -177,9 +177,11 @@ pub async fn set_attribute_values(
     stage_id: u64,
     path: String,
     writes: Vec<AttributeWrite>,
+    clear_names: Option<Vec<String>>,
     state: tauri::State<'_, StageState>,
 ) -> Result<(), String> {
-    request_set_attribute_values(&state.sender(stage_id)?, &path, &writes)
+    let clear_names = clear_names.unwrap_or_default();
+    request_set_attribute_values(&state.sender(stage_id)?, &path, &writes, &clear_names)
 }
 
 #[tauri::command]

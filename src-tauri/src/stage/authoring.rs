@@ -9,7 +9,7 @@ use openusd::usd::{
 use openusd::vt;
 use openusd_schemas::shade::nodes::{PreviewSurface, UVTexture};
 use openusd_schemas::shade::{Connectable, Material, MaterialBindingAPI};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) fn is_transform_attribute_name(name: &str) -> bool {
     name == "xformOpOrder" || name.starts_with("xformOp:")
@@ -148,57 +148,122 @@ pub(crate) fn author_attribute_value(
     Ok(())
 }
 
-/// Author a batch of attribute writes on one prim as ONE layer transaction,
-/// so the crate seals one undo entry for the whole commit. The authoring rules
-/// are `author_attribute_value`'s (set a composed value, create what nothing
-/// declares), queued into one `Stage::edit`.
+struct GroupedWrite {
+    name: String,
+    property_path: sdf::Path,
+    type_name: ValueTypeName,
+    values: Vec<(vt::Value, Option<TimeCode>)>,
+}
+
+/// Author a batch of attribute writes and clears on one prim as ONE layer
+/// transaction, so the crate seals one undo entry for the whole commit. The
+/// authoring rules are `author_attribute_value`'s (set a composed value,
+/// create what nothing declares), queued into one `Stage::edit`; repeated
+/// writes to one attribute collapse onto one builder so several times coexist.
 pub(crate) fn author_attribute_values(
     stage: &Stage,
     path: &str,
     writes: &[AttributeWrite],
+    clear_names: &[String],
 ) -> Result<(), String> {
     // An empty batch would still record a journal entry and emit a change,
     // leaving an undo step that can revert nothing: refuse it instead.
-    if writes.is_empty() {
-        return Err(format!("no attribute writes given for {}", path));
+    if writes.is_empty() && clear_names.is_empty() {
+        return Err(format!("no attribute writes or clears given for {}", path));
     }
-    let allow_root = !writes.is_empty()
-        && writes
+    let mut seen_clears = HashSet::with_capacity(clear_names.len());
+    for name in clear_names {
+        if name.is_empty() {
+            return Err(format!("empty attribute name in clear batch for {}", path));
+        }
+        if !seen_clears.insert(name.as_str()) {
+            return Err(format!(
+                "duplicate attribute {} in clear batch for {}",
+                name, path
+            ));
+        }
+        if writes.iter().any(|write| write.name.as_str() == name) {
+            return Err(format!(
+                "attribute {}.{} cannot be both set and cleared in one batch",
+                path, name
+            ));
+        }
+    }
+    let allow_root = writes
+        .iter()
+        .all(|write| is_transform_attribute_name(&write.name))
+        && clear_names
             .iter()
-            .all(|write| is_transform_attribute_name(&write.name));
+            .all(|name| is_transform_attribute_name(name));
     let prim = editable_prim_with_options(stage, path, false, allow_root)?;
-    let mut prepared = Vec::with_capacity(writes.len());
+    let prim_attributes = prim.attributes().map_err(stage_err)?;
+    let fallback_clear_type = ValueTypeName::find("double3")
+        .ok_or_else(|| format!("double3 value type unavailable for clear on {}", path))?;
+    let mut clears = Vec::with_capacity(clear_names.len());
+    for name in clear_names {
+        let property_path = prim
+            .path()
+            .append_property(name)
+            .map_err(|e| format!("invalid attribute path {}.{}: {}", path, name, e))?;
+        // `plan_property_spec` takes the composed declaration first, so the
+        // fallback only matters for an attribute nothing declares.
+        let type_name = prim_attributes
+            .iter()
+            .find(|attribute| attribute.name() == name.as_str())
+            .and_then(|attribute| attribute.type_name().ok().flatten())
+            .unwrap_or_else(|| fallback_clear_type.clone());
+        clears.push((name.clone(), property_path, type_name));
+    }
+    let mut groups: Vec<GroupedWrite> = Vec::new();
     for write in writes {
         let value = value_payload_to_sdf(&write.value)?;
         // The type is the creation fallback only: `plan_property_spec` takes
         // the composed declaration first (target spec, schema, strongest
         // opinion), so an existing attribute keeps the type it has.
         let type_name = payload_type_name(&write.value)?;
-        let property_path = prim
-            .path()
-            .append_property(&write.name)
-            .map_err(|e| format!("invalid attribute path {}.{}: {}", path, write.name, e))?;
-        prepared.push((
-            write.name.clone(),
-            property_path,
-            value,
-            write.time.map(TimeCode::new),
-            type_name,
-        ));
+        let time = write.time.map(TimeCode::new);
+        match groups.iter_mut().find(|group| group.name == write.name) {
+            Some(group) => group.values.push((value, time)),
+            None => {
+                let property_path = prim.path().append_property(&write.name).map_err(|e| {
+                    format!("invalid attribute path {}.{}: {}", path, write.name, e)
+                })?;
+                groups.push(GroupedWrite {
+                    name: write.name.clone(),
+                    property_path,
+                    type_name,
+                    values: vec![(value, time)],
+                });
+            }
+        }
     }
-    // The write whose `build` failed, so the refusal names the attribute.
-    // Cleared once every write planned: a failure after the loop is the
-    // commit's own and names no single attribute.
+    // The attribute whose `build` failed, so the refusal names it. Cleared
+    // once every builder planned: a failure after the loop is the commit's
+    // own and names no single attribute.
     let mut failed: Option<String> = None;
-    // All or nothing: the crate drops the queued writes when the closure
+    // All or nothing: the crate drops the queued edits when the closure
     // fails, so a refused batch authors nothing.
     stage
         .edit(|edit| -> Result<(), StageAuthoringError> {
-            for (name, property_path, value, time, type_name) in prepared {
+            for (name, property_path, type_name) in clears {
                 failed = Some(name);
                 edit.attribute_builder(property_path, type_name)
-                    .set_at(value, time)
+                    .clear()
                     .build()?;
+            }
+            for GroupedWrite {
+                name,
+                property_path,
+                type_name,
+                values,
+            } in groups
+            {
+                failed = Some(name);
+                let mut builder = edit.attribute_builder(property_path, type_name);
+                for (value, time) in values {
+                    builder = builder.set_at(value, time);
+                }
+                builder.build()?;
             }
             failed = None;
             Ok(())

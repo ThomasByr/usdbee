@@ -8,11 +8,15 @@
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import {
     clearGizmoError,
+    clearGizmoTransformOverride,
     gizmoPolicy,
+    resetGizmoTransform,
     saveCurrentGizmoSettings,
+    setGizmoCustomPivot,
+    setGizmoPivotMode,
     toggleGizmoSpace,
   } from "#lib/render/gizmoCommit.svelte.js";
-  import { parseSnapValue } from "#lib/render/gizmoSettings.js";
+  import { parseFiniteNumber, parseSnapValue, type PivotMode } from "#lib/render/gizmoSettings.js";
   import { formatGizmoErrorChip } from "#lib/render/gizmoControlsModel.js";
   import {
     applyFov,
@@ -24,6 +28,7 @@
   } from "#lib/state/cameraPreferences.js";
   import Icon from "./icons/Icon.svelte";
   import type { IconName } from "./icons/icons";
+  import Dropdown from "./Dropdown.svelte";
   import VariantModal from "./VariantModal.svelte";
 
   // The toolbar toggles live on the shared RendererKit (the page keeps it
@@ -78,6 +83,20 @@
   );
 
   const errorChip = $derived(formatGizmoErrorChip(gizmoMessage));
+
+  const PIVOT_OPTIONS = [
+    { value: "bboxCenter", label: "Pivot: Box" },
+    { value: "primOrigin", label: "Pivot: Origin" },
+    { value: "custom", label: "Pivot: Custom" },
+  ];
+
+  function onCustomPivotChange(axis: 0 | 1 | 2, event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const next: [number, number, number] = [...gizmoPolicy.customPivot];
+    next[axis] = parseFiniteNumber(input.value, gizmoPolicy.customPivot[axis]);
+    setGizmoCustomPivot(next[0], next[1], next[2]);
+    if (input.value !== String(next[axis])) input.value = String(next[axis]);
+  }
 
   function onSnapChange(event: Event, field: "translateSnap" | "rotateSnapDeg" | "scaleSnap") {
     const input = event.currentTarget as HTMLInputElement;
@@ -295,6 +314,60 @@
           onchange={(event) => onSnapChange(event, "scaleSnap")}
         />
       {/if}
+    </div>
+    <div class="gizmo-extras">
+      <div class="gizmo-pivot-wrap" data-testid="gizmo-pivot-mode">
+        <Dropdown
+          value={gizmoPolicy.pivotMode}
+          options={PIVOT_OPTIONS}
+          ariaLabel="Gizmo pivot mode"
+          disabled={!attachable}
+          compact
+          onchange={(value) => setGizmoPivotMode(value as PivotMode)}
+        />
+      </div>
+      {#if gizmoPolicy.pivotMode === "custom"}
+        <input
+          type="number"
+          class="gizmo-snap-input"
+          step="0.1"
+          aria-label="Pivot X"
+          value={gizmoPolicy.customPivot[0]}
+          onchange={(event) => onCustomPivotChange(0, event)}
+        />
+        <input
+          type="number"
+          class="gizmo-snap-input"
+          step="0.1"
+          aria-label="Pivot Y"
+          value={gizmoPolicy.customPivot[1]}
+          onchange={(event) => onCustomPivotChange(1, event)}
+        />
+        <input
+          type="number"
+          class="gizmo-snap-input"
+          step="0.1"
+          aria-label="Pivot Z"
+          value={gizmoPolicy.customPivot[2]}
+          onchange={(event) => onCustomPivotChange(2, event)}
+        />
+      {/if}
+      <button
+        type="button"
+        class="tool-btn gizmo-extra-btn"
+        data-testid="gizmo-reset"
+        title="Reset translate/rotateXYZ/scale values in this stack to identity"
+        disabled={!attachable}
+        onclick={() => void resetGizmoTransform()}>Reset</button
+      >
+      <button
+        type="button"
+        class="tool-btn gizmo-extra-btn"
+        data-testid="gizmo-clear"
+        title="Clear local transform overrides on this edit target (undoable)"
+        disabled={!attachable}
+        onclick={() => void clearGizmoTransformOverride()}>Clear</button
+      >
     </div>
   </div>
   {#if errorChip}
@@ -529,6 +602,11 @@
 
   .top-toolbar .gizmo-extra-btn.on {
     color: var(--accent);
+  }
+
+  .gizmo-pivot-wrap {
+    width: 112px;
+    flex-shrink: 0;
   }
 
   .gizmo-snap-input {

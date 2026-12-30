@@ -259,12 +259,14 @@ pub fn request_set_attribute_values(
     sender: &mpsc::Sender<StageRequest>,
     path: &str,
     writes: &[AttributeWrite],
+    clear_names: &[String],
 ) -> Result<(), String> {
     let (reply, response) = mpsc::channel();
     sender
         .send(StageRequest::SetValues {
             path: path.to_string(),
             writes: writes.to_vec(),
+            clear_names: clear_names.to_vec(),
             reply,
         })
         .map_err(|_| "stage service unavailable".to_string())?;
