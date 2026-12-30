@@ -371,6 +371,8 @@ export interface PrimDetails {
   kind: string;
   is_active: boolean;
   is_instance: boolean;
+  // Rust always serializes; optional only for hand-built test literals
+  is_instance_proxy?: boolean;
   is_abstract: boolean;
   instance_of: string | null;
   attributes: AttributeInfo[];

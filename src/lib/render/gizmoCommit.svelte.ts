@@ -353,6 +353,8 @@ export async function authorLocalTransform(
   targetLocalMatrix: number[],
 ): Promise<string | null> {
   if (!details.local_transform) return "transform stack is not editable";
+  const gate = evaluateGizmoGate(details.path, details);
+  if (!gate.attachable) return gate.message ?? "transform stack is not editable";
   const result = composeFor(details, gizmoMode, targetLocalMatrix);
   if (!result.ok) return result.error;
   // Hybrid authoring time, same as the commit: a static stage authors at

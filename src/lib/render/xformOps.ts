@@ -260,12 +260,13 @@ export function canComposeOrder(order: string[], attrs: AttributeInfo[]): string
 }
 
 // The gizmo gate (pure so Vitest can pin it): a gizmo needs a world
-// matrix to anchor to and a local stack it can author into. Instances and
-// stacks the Rust evaluator refuses (None transforms: unsupported ops, an
-// unevaluable ancestor somewhere in the chain) disable it with a
-// readable status — no data beats wrong data. A prim with no authored
-// xformOpOrder reports identity transforms and stays EDITABLE: the
-// create-op path authors both the op and the order from scratch.
+// matrix to anchor to and a local stack it can author into. Instance
+// proxies and stacks the Rust evaluator refuses (None transforms:
+// unsupported ops, an unevaluable ancestor somewhere in the chain)
+// disable it with a readable status — no data beats wrong data. Native
+// instance roots stay editable. A prim with no authored xformOpOrder
+// reports identity transforms and stays EDITABLE: the create-op path
+// authors both the op and the order from scratch.
 export function evaluateGizmoGate(
   selectedPath: string | null,
   details: PrimDetails | null,
@@ -281,10 +282,10 @@ export function evaluateGizmoGate(
       message: "prim is inactive; reactivate it before editing",
     };
   }
-  if (details.is_instance) {
+  if (details.is_instance_proxy === true) {
     return {
       attachable: false,
-      message: `instance — edit the prototype at ${details.instance_of ?? "?"}`,
+      message: "inside a shared instance — transform the instance root or edit its prototype",
     };
   }
   if (!details.local_transform || !details.world_transform) {

@@ -27,6 +27,7 @@ import { renderState } from "#lib/render/renderState.svelte.js";
 import { RendererKit } from "#lib/three/RendererKit.svelte.js";
 import type { PrimDetails } from "#lib/stage/types.js";
 import {
+  authorLocalTransform,
   disposeGizmo,
   frameSyncGizmo,
   gateCommitStageRefresh,
@@ -523,5 +524,26 @@ describe("commit selection pin", () => {
     } finally {
       stage.activeStageId = 1;
     }
+  });
+});
+
+describe("authorLocalTransform", () => {
+  it("refuses instance proxy details without writing", async () => {
+    const details = { ...detailsAt(0), is_instance_proxy: true };
+    await expect(authorLocalTransform(details, "translate", translateArray(3))).resolves.toBe(
+      "inside a shared instance — transform the instance root or edit its prototype",
+    );
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+  });
+
+  it("authors a transform on an instance root", async () => {
+    const details = {
+      ...detailsAt(0),
+      is_instance: true,
+      is_instance_proxy: false,
+      instance_of: "/__Prototype_1",
+    };
+    await expect(authorLocalTransform(details, "translate", translateArray(3))).resolves.toBeNull();
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
   });
 });

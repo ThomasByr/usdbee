@@ -3,11 +3,12 @@ use std::path::PathBuf;
 
 mod common;
 
-use common::spawn_stage_owner;
+use common::{payload, spawn_stage_owner};
 use usdbee_lib::parser::{resolve_remote_dependencies, scan_dependencies};
 use usdbee_lib::stage::{
-    open_stage, request_set_variant_selection, request_stage_details, request_stage_tree,
-    serialize_tree, PrimNode, StageRequest,
+    open_stage, request_set_attribute_value, request_set_attribute_values,
+    request_set_variant_selection, request_stage_details, request_stage_tree, serialize_tree,
+    AttributeWrite, PrimNode, StageRequest,
 };
 use usdbee_lib::values::PrimDetails;
 
@@ -845,6 +846,158 @@ fn details_for_missing_prim_is_a_readable_error() {
     // The owner survives the failed lookup.
     let details = details_via_owner(&state, "/World/Ball", None);
     assert_eq!(details.type_name, "Mesh");
+}
+
+#[test]
+fn instance_root_accepts_xform_transforms_and_proxy_and_other_attrs_refuse() {
+    let state = spawn_stage_owner();
+    open_via_owner(&state, "instanced.usda");
+
+    let root = details_via_owner(&state, "/Scene/WheelA", None);
+    assert!(root.is_instance);
+    let sibling_before = details_via_owner(&state, "/Scene/WheelB", None)
+        .local_transform
+        .expect("sibling instance has identity local transform");
+    assert_eq!(
+        (sibling_before[12], sibling_before[13], sibling_before[14]),
+        (0.0, 0.0, 0.0)
+    );
+
+    // Single value write exercises author_attribute_value's allow_root path.
+    request_set_attribute_value(
+        &state.sender(),
+        "/Scene/WheelA",
+        "xformOp:translate",
+        &payload("double3", serde_json::json!([5.0, 6.0, 7.0])),
+        None,
+    )
+    .expect("xform attribute write on an instance root should succeed");
+
+    // Batch write exercises author_attribute_values' all-transform allow_root.
+    request_set_attribute_values(
+        &state.sender(),
+        "/Scene/WheelA",
+        &[
+            AttributeWrite {
+                name: "xformOp:translate".into(),
+                value: payload("double3", serde_json::json!([5.0, 6.0, 7.0])),
+                time: None,
+            },
+            AttributeWrite {
+                name: "xformOpOrder".into(),
+                value: payload("token_array", serde_json::json!(["xformOp:translate"])),
+                time: None,
+            },
+        ],
+    )
+    .expect("xform batch write on an instance root should succeed");
+
+    let moved = details_via_owner(&state, "/Scene/WheelA", None)
+        .local_transform
+        .expect("instance root transform composes");
+    assert_eq!((moved[12], moved[13], moved[14]), (5.0, 6.0, 7.0));
+    let sibling_after = details_via_owner(&state, "/Scene/WheelB", None)
+        .local_transform
+        .expect("sibling instance keeps its local transform");
+    assert_matrix_close(&sibling_before, &sibling_after);
+
+    let err = request_set_attribute_value(
+        &state.sender(),
+        "/Scene/WheelA",
+        "visibility",
+        &payload("token", serde_json::json!("invisible")),
+        None,
+    )
+    .expect_err("non-transform write on an instance root must refuse");
+    assert!(
+        err.contains("edits on instances affect all instances"),
+        "got: {}",
+        err
+    );
+
+    // Mixed batch is not transform-only, so it must refuse as a whole.
+    let err = request_set_attribute_values(
+        &state.sender(),
+        "/Scene/WheelA",
+        &[
+            AttributeWrite {
+                name: "xformOp:translate".into(),
+                value: payload("double3", serde_json::json!([1.0, 1.0, 1.0])),
+                time: None,
+            },
+            AttributeWrite {
+                name: "visibility".into(),
+                value: payload("token", serde_json::json!("inherited")),
+                time: None,
+            },
+        ],
+    )
+    .expect_err("mixed batch on an instance root must refuse");
+    assert!(
+        err.contains("edits on instances affect all instances"),
+        "got: {}",
+        err
+    );
+    let still = details_via_owner(&state, "/Scene/WheelA", None)
+        .local_transform
+        .expect("instance root transform survives the refused batch");
+    assert_eq!((still[12], still[13], still[14]), (5.0, 6.0, 7.0));
+
+    let err = request_set_attribute_value(
+        &state.sender(),
+        "/Scene/WheelA/Wheel",
+        "xformOp:translate",
+        &payload("double3", serde_json::json!([1.0, 2.0, 3.0])),
+        None,
+    )
+    .expect_err("write inside an instance proxy must refuse");
+    assert!(
+        err.contains("edits inside an instance affect all instances"),
+        "got: {}",
+        err
+    );
+}
+
+#[test]
+fn details_instance_proxy_flag_distinguishes_root_from_child() {
+    let state = spawn_stage_owner();
+    open_via_owner(&state, "instanced.usda");
+
+    let root = details_via_owner(&state, "/Scene/WheelA", None);
+    assert!(!root.is_instance_proxy);
+    assert_eq!(
+        serde_json::to_value(&root).expect("root details to JSON")["is_instance_proxy"],
+        serde_json::json!(false)
+    );
+
+    let proxy = details_via_owner(&state, "/Scene/WheelA/Wheel", None);
+    assert!(proxy.is_instance_proxy);
+    assert!(!proxy.is_instance);
+    assert_eq!(
+        serde_json::to_value(&proxy).expect("proxy details to JSON")["is_instance_proxy"],
+        serde_json::json!(true)
+    );
+}
+
+#[test]
+fn vec3h_payload_types_created_attribute_as_half3() {
+    let state = spawn_stage_owner();
+    open_via_owner(&state, "basic.usda");
+
+    request_set_attribute_value(
+        &state.sender(),
+        "/World/Ball",
+        "testHalfVec",
+        &payload("vec3h", serde_json::json!([0.5, 1.0, 1.5])),
+        None,
+    )
+    .expect("vec3h payload should alias to half3 when creating an attribute");
+
+    let details = details_via_owner(&state, "/World/Ball", None);
+    let half_vec = attribute(&details, "testHalfVec");
+    assert_eq!(half_vec.type_name, "half3");
+    assert_eq!(half_vec.value.r#type, "vec3h");
+    assert_eq!(half_vec.value.data, serde_json::json!([0.5, 1.0, 1.5]));
 }
 
 fn count_nodes(nodes: &[PrimNode]) -> usize {

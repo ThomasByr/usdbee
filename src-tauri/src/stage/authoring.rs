@@ -11,15 +11,22 @@ use openusd_schemas::shade::nodes::{PreviewSurface, UVTexture};
 use openusd_schemas::shade::{Connectable, Material, MaterialBindingAPI};
 use std::collections::HashMap;
 
+pub(crate) fn is_transform_attribute_name(name: &str) -> bool {
+    name == "xformOpOrder" || name.starts_with("xformOp:")
+}
+
 /// The guards every mutation shares: the prim must exist, must not be an
 /// instance (or live inside one), must be active, and the stage must have
 /// its session edit layer. Failures are readable and carry the prim path.
 /// `allow_inactive` opens the single sanctioned exception: metadata
 /// `active = true` may target an inactive prim (it is the only way back).
-fn editable_prim(
+/// `allow_instance_root` opens the transform-only exception: xform ops may
+/// be authored on an instance root; instance proxies stay refused.
+pub(crate) fn editable_prim_with_options(
     stage: &Stage,
     path: &str,
     allow_inactive: bool,
+    allow_instance_root: bool,
 ) -> Result<openusd::usd::Prim, String> {
     let prim_path =
         sdf::try_into_path(path).map_err(|e| format!("invalid prim path '{}': {}", path, e))?;
@@ -29,7 +36,7 @@ fn editable_prim(
     if !prim.is_valid().map_err(stage_err)? {
         return Err(format!("prim not found: {}", path));
     }
-    if prim.is_instance().map_err(stage_err)? {
+    if prim.is_instance().map_err(stage_err)? && !allow_instance_root {
         let prototype = prim
             .prototype()
             .map_err(stage_err)?
@@ -63,6 +70,14 @@ fn editable_prim(
     Ok(prim)
 }
 
+fn editable_prim(
+    stage: &Stage,
+    path: &str,
+    allow_inactive: bool,
+) -> Result<openusd::usd::Prim, String> {
+    editable_prim_with_options(stage, path, allow_inactive, false)
+}
+
 /// The ValueTypeName spelling for a payload type: identical to the payload
 /// family except the value-type registry calls asset paths "asset".
 fn payload_type_name(payload: &ValuePayload) -> Result<ValueTypeName, String> {
@@ -76,6 +91,7 @@ fn payload_type_name(payload: &ValuePayload) -> Result<ValueTypeName, String> {
         "assetpath" => "asset",
         "vec3f" => "float3",
         "vec3d" => "double3",
+        "vec3h" => "half3",
         "token_array" => "token[]",
         "color3f_array" => "color3f[]",
         "float3_array" | "vec3f_array" => "float3[]",
@@ -96,7 +112,8 @@ pub(crate) fn author_attribute_value(
     payload: &ValuePayload,
     time: Option<f64>,
 ) -> Result<(), String> {
-    let prim = editable_prim(stage, path, false)?;
+    let allow_root = is_transform_attribute_name(name);
+    let prim = editable_prim_with_options(stage, path, false, allow_root)?;
     let value = value_payload_to_sdf(payload)?;
     let time = time.map(TimeCode::new);
     let authored = prim
@@ -145,7 +162,11 @@ pub(crate) fn author_attribute_values(
     if writes.is_empty() {
         return Err(format!("no attribute writes given for {}", path));
     }
-    let prim = editable_prim(stage, path, false)?;
+    let allow_root = !writes.is_empty()
+        && writes
+            .iter()
+            .all(|write| is_transform_attribute_name(&write.name));
+    let prim = editable_prim_with_options(stage, path, false, allow_root)?;
     let mut prepared = Vec::with_capacity(writes.len());
     for write in writes {
         let value = value_payload_to_sdf(&write.value)?;

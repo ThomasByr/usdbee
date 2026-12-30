@@ -459,7 +459,7 @@ describe("evaluateGizmoGate", () => {
     expect(evaluateGizmoGate("/World/Ball", null)).toEqual({ attachable: false, message: null });
   });
 
-  it("disables only genuinely unsupported stacks, instances and inactive prims", () => {
+  it("disables only genuinely unsupported stacks, instance proxies and inactive prims", () => {
     expect(evaluateGizmoGate("/A", details({ local_transform: null }))).toMatchObject({
       attachable: false,
     });
@@ -472,11 +472,31 @@ describe("evaluateGizmoGate", () => {
     expect(evaluateGizmoGate("/A", details({ is_active: false, local_transform: null })).message).toContain(
       "inactive",
     );
-    const instance = evaluateGizmoGate(
-      "/A",
-      details({ is_instance: true, instance_of: "/Proto", local_transform: null }),
-    );
-    expect(instance.message).toContain("/Proto");
+    const proxy = evaluateGizmoGate("/A", details({ is_instance_proxy: true }));
+    expect(proxy).toEqual({
+      attachable: false,
+      message: "inside a shared instance — transform the instance root or edit its prototype",
+    });
+  });
+
+  it("enables native instance roots while refusing instance proxy children", () => {
+    expect(
+      evaluateGizmoGate(
+        "/A",
+        details({
+          is_instance: true,
+          is_instance_proxy: false,
+          instance_of: "/Proto",
+          local_transform: IDENTITY,
+          world_transform: IDENTITY,
+        }),
+      ),
+    ).toEqual({ attachable: true, message: null });
+    // A payload without the flag still treats an instance root as editable.
+    expect(evaluateGizmoGate("/A", details({ is_instance: true, instance_of: "/Proto" }))).toEqual({
+      attachable: true,
+      message: null,
+    });
   });
 
   it("detaches while the shown details belong to another prim", () => {
