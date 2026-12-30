@@ -3,6 +3,7 @@ import { TransformGizmo, previewLocalMatrix, type GizmoCommit } from "#lib/rende
 import {
   clearTransformWrites,
   composeOpUpdate,
+  defaultPreservingWrites,
   evaluateGizmoGate,
   matricesClose,
   resetTransformWrites,
@@ -10,6 +11,7 @@ import {
   type GizmoMode,
   type OpWrite,
 } from "#lib/render/xformOps.js";
+import { getPrimDetails } from "#lib/platform/commands.js";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import type { PrimDetails } from "#lib/stage/types.js";
 import { renderState } from "#lib/render/renderState.svelte.js";
@@ -591,12 +593,16 @@ async function writeOpUpdate(
       value: { type: write.type, data: write.data },
       // xformOpOrder is uniform: it authors its default, never a time
       // sample.
-      time: write.name === "xformOpOrder" ? null : opTime,
+      time: write.time !== undefined ? write.time : write.name === "xformOpOrder" ? null : opTime,
     })),
     primPath,
     stageId,
     clearNames,
   );
+}
+
+async function fetchDefaultDetails(stageId: number, path: string): Promise<PrimDetails> {
+  return getPrimDetails(stageId, path, null);
 }
 
 // Reset the stack's TRS ops to identity as one undoable write.
@@ -677,13 +683,24 @@ export async function authorLocalTransform(
   if (!gate.attachable) return gate.message ?? "transform stack is not editable";
   const result = composeFor(details, gizmoMode, targetLocalMatrix);
   if (!result.ok) return result.error;
+  const stageId = stageState.activeStageId;
   // Same unified write-time policy as the drag commit.
   const opTime: number | null = transformWriteTime(
     renderState.hasAnimated,
     renderState.time ?? 0,
     gizmoPolicy.timing,
   );
-  return writeOpUpdate(result.writes, opTime, details.path, stageState.activeStageId);
+  let finalWrites = result.writes;
+  if (opTime !== null) {
+    let defaultDetails: PrimDetails;
+    try {
+      defaultDetails = await fetchDefaultDetails(stageId, details.path);
+    } catch {
+      return "could not read default transform values before authoring keyframe";
+    }
+    finalWrites = defaultPreservingWrites(result.writes, defaultDetails, opTime);
+  }
+  return writeOpUpdate(finalWrites, opTime, details.path, stageId);
 }
 
 // Drag end -> desired USD local matrix -> the op(s) to author. The
@@ -762,7 +779,19 @@ async function handleGizmoCommit(commit: GizmoCommit) {
       renderState.time ?? 0,
       gizmoPolicy.timing,
     );
-    const error = await writeOpUpdate(result.writes, opTime, primPath, stageId);
+    let finalWrites = result.writes;
+    if (opTime !== null) {
+      let defaultDetails: PrimDetails;
+      try {
+        defaultDetails = await fetchDefaultDetails(stageId, primPath);
+      } catch {
+        gizmoPolicy.error = "could not read default transform values before authoring keyframe";
+        if (gizmo) reattach(gizmo, viewer, commit.endWorld);
+        return;
+      }
+      finalWrites = defaultPreservingWrites(result.writes, defaultDetails, opTime);
+    }
+    const error = await writeOpUpdate(finalWrites, opTime, primPath, stageId);
     if (error !== null) {
       gizmoPolicy.error = error;
       if (gizmo) reattach(gizmo, viewer, commit.endWorld);
@@ -852,6 +881,18 @@ async function handleMultiGizmoCommit(commit: GizmoCommit) {
       renderState.time ?? 0,
       gizmoPolicy.timing,
     );
+    let defaultsMap: Map<string, PrimDetails> | undefined;
+    if (opTime !== null) {
+      let defaults: PrimDetails[];
+      try {
+        defaults = await Promise.all(paths.map((p) => fetchDefaultDetails(stageId, p)));
+      } catch {
+        gizmoPolicy.error = "could not read default transform values before authoring keyframe";
+        if (gizmo) reattachMulti(gizmo, viewer, commit.endWorld);
+        return;
+      }
+      defaultsMap = new Map(defaults.map((d, i) => [paths[i], d]));
+    }
     const plan = planMultiGizmoWrites(
       paths.map((path, i) => ({
         path,
@@ -860,6 +901,7 @@ async function handleMultiGizmoCommit(commit: GizmoCommit) {
       })),
       mode(),
       opTime,
+      defaultsMap,
     );
     if (!plan.ok) {
       gizmoPolicy.error = plan.error;

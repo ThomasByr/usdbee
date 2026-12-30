@@ -24,6 +24,7 @@ export interface OpWrite {
   name: string;
   type: string;
   data: number[] | string[];
+  time?: number | null;
 }
 
 export type ComposeResult = { ok: true; writes: OpWrite[] } | { ok: false; error: string };
@@ -39,6 +40,34 @@ export function transformWriteTime(
   if (timing === "default") return null;
   if (timing === "playhead") return playhead;
   return hasAnimated ? playhead : null;
+}
+
+// Author a sampled write without losing the op's default value: the
+// default lands at the default time and the new value at opTime.
+export function defaultPreservingWrites(
+  computedWrites: OpWrite[],
+  defaultDetails: PrimDetails | null,
+  opTime: number | null,
+): OpWrite[] {
+  if (opTime === null || defaultDetails === null) return computedWrites;
+  const out: OpWrite[] = [];
+  for (const w of computedWrites) {
+    if (w.name === "xformOpOrder") {
+      out.push({ ...w, time: null });
+      continue;
+    }
+    const da = defaultDetails.attributes.find((a) => a.name === w.name);
+    if (da && da.type_name === w.type && Array.isArray(da.value.data)) {
+      out.push({
+        name: w.name,
+        type: da.type_name,
+        data: da.value.data as number[] | string[],
+        time: null,
+      });
+    }
+    out.push({ ...w, time: opTime });
+  }
+  return out;
 }
 
 // The op each gizmo mode authors. Rotations always land in rotateXYZ (XYZ

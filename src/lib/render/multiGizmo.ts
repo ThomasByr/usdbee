@@ -2,7 +2,13 @@
 // all-or-nothing op planning. No runes or stores.
 import * as THREE from "three";
 import type { PrimAttributeWritesPayload, PrimDetails } from "../stage/types";
-import { composeOpUpdate, evaluateGizmoGate, readXformOpOrder, type GizmoMode } from "./xformOps.js";
+import {
+  composeOpUpdate,
+  defaultPreservingWrites,
+  evaluateGizmoGate,
+  readXformOpOrder,
+  type GizmoMode,
+} from "./xformOps.js";
 
 export function meanWorldPositions(matrices: number[][]): [number, number, number] {
   if (matrices.length === 0) return [0, 0, 0];
@@ -51,6 +57,7 @@ export function planMultiGizmoWrites(
   items: { path: string; details: PrimDetails; targetLocalMatrix: number[] }[],
   mode: GizmoMode,
   opTime: number | null,
+  defaultDetailsByPath?: Map<string, PrimDetails>,
 ): { ok: true; batch: PrimAttributeWritesPayload[] } | { ok: false; error: string } {
   const batch: PrimAttributeWritesPayload[] = [];
   for (const item of items) {
@@ -73,10 +80,18 @@ export function planMultiGizmoWrites(
       targetLocalMatrix: item.targetLocalMatrix,
     });
     if (!result.ok) return { ok: false, error: `${item.path}: ${result.error}` };
-    const writes = result.writes.map((write) => ({
+    let effectiveOps = result.writes;
+    if (opTime !== null && defaultDetailsByPath !== undefined) {
+      const def = defaultDetailsByPath.get(item.path);
+      if (!def) {
+        return { ok: false, error: `${item.path}: missing default details for keyframe authoring` };
+      }
+      effectiveOps = defaultPreservingWrites(result.writes, def, opTime);
+    }
+    const writes = effectiveOps.map((write) => ({
       name: write.name,
       value: { type: write.type, data: write.data },
-      time: write.name === "xformOpOrder" ? null : opTime,
+      time: write.time !== undefined ? write.time : write.name === "xformOpOrder" ? null : opTime,
     }));
     batch.push({ path: item.path, writes, clear_names: [] });
   }

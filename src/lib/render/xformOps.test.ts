@@ -1202,3 +1202,82 @@ describe("pivot invariance", () => {
     expect(got[14]).toBeCloseTo(0, 6);
   });
 });
+
+import { defaultPreservingWrites } from "./xformOps";
+
+describe("defaultPreservingWrites", () => {
+  const opWrite = (name: string, type: string, data: number[] | string[]): OpWrite => ({
+    name,
+    type,
+    data,
+  });
+
+  function defaultDetails(attrs: AttributeInfo[]): PrimDetails {
+    return {
+      path: "/Scene/Prim",
+      type_name: "Xform",
+      kind: "component",
+      is_active: true,
+      is_instance: false,
+      is_abstract: false,
+      instance_of: null,
+      attributes: attrs,
+      metadata: [],
+      variant_sets: [],
+      composition_arcs: [],
+      local_transform: IDENTITY,
+      world_transform: IDENTITY,
+    };
+  }
+
+  it("returns the computed writes unchanged when opTime or defaults are null", () => {
+    const computed = [opWrite("xformOp:translate", "double3", [4, 5, 6])];
+    expect(defaultPreservingWrites(computed, defaultDetails([]), null)).toEqual(computed);
+    expect(defaultPreservingWrites(computed, null, 12)).toEqual(computed);
+  });
+
+  it("prepends the default value at the default time before the sample", () => {
+    const computed = [
+      opWrite("xformOp:translate", "double3", [4, 5, 6]),
+      opWrite("xformOpOrder", "token_array", ["xformOp:translate"]),
+    ];
+    const defaults = defaultDetails([attr("xformOp:translate", "double3", "double3", [1, 2, 3])]);
+
+    expect(defaultPreservingWrites(computed, defaults, 12)).toEqual([
+      { name: "xformOp:translate", type: "double3", data: [1, 2, 3], time: null },
+      { name: "xformOp:translate", type: "double3", data: [4, 5, 6], time: 12 },
+      { name: "xformOpOrder", type: "token_array", data: ["xformOp:translate"], time: null },
+    ]);
+  });
+
+  it("emits only the sample when the op has no default value", () => {
+    const computed = [opWrite("xformOp:translate", "double3", [4, 5, 6])];
+    const defaults = defaultDetails([attr("xformOp:translate", "double3", "vec3d", null)]);
+    expect(defaultPreservingWrites(computed, defaults, 12)).toEqual([
+      { name: "xformOp:translate", type: "double3", data: [4, 5, 6], time: 12 },
+    ]);
+  });
+
+  it("emits only the sample when the default type differs from the write type", () => {
+    const computed = [opWrite("xformOp:translate", "double3", [4, 5, 6])];
+    const defaults = defaultDetails([attr("xformOp:translate", "float3", "float3", [1, 2, 3])]);
+    expect(defaultPreservingWrites(computed, defaults, 12)).toEqual([
+      { name: "xformOp:translate", type: "double3", data: [4, 5, 6], time: 12 },
+    ]);
+  });
+
+  it("does not mutate the input writes", () => {
+    const computed = [
+      opWrite("xformOp:translate", "double3", [4, 5, 6]),
+      opWrite("xformOpOrder", "token_array", ["xformOp:translate"]),
+    ];
+    const defaults = defaultDetails([attr("xformOp:translate", "double3", "double3", [1, 2, 3])]);
+
+    defaultPreservingWrites(computed, defaults, 12);
+
+    expect(computed).toEqual([
+      { name: "xformOp:translate", type: "double3", data: [4, 5, 6] },
+      { name: "xformOpOrder", type: "token_array", data: ["xformOp:translate"] },
+    ]);
+  });
+});

@@ -3,7 +3,7 @@
   import { tabsState } from "#lib/state/tabsState.svelte.js";
   import { variantModalState } from "#lib/state/variantModalState.svelte.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
-  import type { GizmoMode } from "#lib/render/xformOps.js";
+  import type { GizmoMode, TransformWriteTiming } from "#lib/render/xformOps.js";
   import { formatCompactCount } from "#lib/compactCount.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import {
@@ -88,6 +88,12 @@
     { value: "bboxCenter", label: "Pivot: Box" },
     { value: "primOrigin", label: "Pivot: Origin" },
     { value: "custom", label: "Pivot: Custom" },
+  ];
+
+  const TIMING_OPTIONS = [
+    { value: "auto", label: "Time: Auto" },
+    { value: "default", label: "Time: Default" },
+    { value: "playhead", label: "Time: Key at frame" },
   ];
 
   function onCustomPivotChange(axis: 0 | 1 | 2, event: Event) {
@@ -324,6 +330,23 @@
           disabled={!attachable}
           compact
           onchange={(value) => setGizmoPivotMode(value as PivotMode)}
+        />
+      </div>
+      <div
+        class="gizmo-timing-wrap"
+        data-testid="gizmo-timing-mode"
+        title="Auto: default on static stages, current frame on animated stages. Default: always default. Key at frame: write a key at the current frame and keep the default value. Existing neighbor curve samples are left untouched; interpolation between keys follows USD curves."
+      >
+        <Dropdown
+          value={gizmoPolicy.timing}
+          options={TIMING_OPTIONS}
+          ariaLabel="Gizmo timing mode"
+          disabled={!attachable}
+          compact
+          onchange={(value) => {
+            gizmoPolicy.timing = value as TransformWriteTiming;
+            saveCurrentGizmoSettings();
+          }}
         />
       </div>
       {#if gizmoPolicy.pivotMode === "custom"}
@@ -615,6 +638,11 @@
 
   .gizmo-pivot-wrap {
     width: 112px;
+    flex-shrink: 0;
+  }
+
+  .gizmo-timing-wrap {
+    width: 132px;
     flex-shrink: 0;
   }
 

@@ -229,3 +229,65 @@ describe("planMultiGizmoWrites", () => {
     expect(writes.find((w) => w.name === "xformOpOrder")?.time).toBeNull();
   });
 });
+
+describe("planMultiGizmoWrites default preservation", () => {
+  it("refuses when a prim is missing default details for keyframe authoring", () => {
+    const defaults = new Map([["/A", translateStack("/A", 1, 2, 3)]]);
+    const result = planMultiGizmoWrites(
+      [
+        { path: "/A", details: translateStack("/A", 0, 0, 0), targetLocalMatrix: translate(4, 5, 6) },
+        { path: "/B", details: translateStack("/B", 0, 0, 0), targetLocalMatrix: translate(7, 8, 9) },
+      ],
+      "translate",
+      10,
+      defaults,
+    );
+
+    expect(result).toEqual({ ok: false, error: "/B: missing default details for keyframe authoring" });
+    expect("batch" in result).toBe(false);
+  });
+
+  it("prepends the default value at the default time for every prim when defaults exist", () => {
+    const defaults = new Map([
+      ["/A", translateStack("/A", 1, 2, 3)],
+      ["/B", translateStack("/B", 7, 8, 9)],
+    ]);
+    const result = planMultiGizmoWrites(
+      [
+        { path: "/A", details: translateStack("/A", 0, 0, 0), targetLocalMatrix: translate(4, 5, 6) },
+        { path: "/B", details: translateStack("/B", 0, 0, 0), targetLocalMatrix: translate(7, 8, 9) },
+      ],
+      "translate",
+      10,
+      defaults,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.batch[0].writes).toEqual([
+      { name: "xformOp:translate", value: { type: "double3", data: [1, 2, 3] }, time: null },
+      { name: "xformOp:translate", value: { type: "double3", data: [4, 5, 6] }, time: 10 },
+    ]);
+    expect(result.batch[1].writes).toEqual([
+      { name: "xformOp:translate", value: { type: "double3", data: [7, 8, 9] }, time: null },
+      { name: "xformOp:translate", value: { type: "double3", data: [7, 8, 9] }, time: 10 },
+    ]);
+  });
+
+  it("keeps xformOpOrder at the default time when authoring samples with defaults", () => {
+    const emptyStack = det("/A", [], IDENTITY);
+    const defaults = new Map([["/A", translateStack("/A", 1, 2, 3)]]);
+    const result = planMultiGizmoWrites(
+      [{ path: "/A", details: emptyStack, targetLocalMatrix: translate(4, 5, 6) }],
+      "translate",
+      10,
+      defaults,
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const writes = result.batch[0].writes;
+    expect(writes.filter((w) => w.name === "xformOp:translate").map((w) => w.time)).toEqual([null, 10]);
+    expect(writes.find((w) => w.name === "xformOpOrder")?.time).toBeNull();
+  });
+});

@@ -25,6 +25,30 @@ vi.mock("#lib/render/sceneIntegration.js", () => ({
   refreshSceneAfterEdit: vi.fn(async () => {}),
 }));
 
+vi.mock("#lib/platform/commands.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("#lib/platform/commands.js")>();
+  return {
+    ...actual,
+    // Default resolves details with no matching default op so existing timing
+    // tests stay green; keyframe tests pin their own resolved/rejected values.
+    getPrimDetails: vi.fn(async (_stageId: number, path: string) => ({
+      path,
+      type_name: "Xform",
+      kind: "component",
+      is_active: true,
+      is_instance: false,
+      is_abstract: false,
+      instance_of: null,
+      attributes: [],
+      metadata: [],
+      variant_sets: [],
+      composition_arcs: [],
+      local_transform: null,
+      world_transform: null,
+    })),
+  };
+});
+
 import { stageState } from "#lib/stage/stageState.svelte.js";
 import { renderState } from "#lib/render/renderState.svelte.js";
 import { matricesClose } from "#lib/render/xformOps.js";
@@ -42,6 +66,7 @@ import {
 import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
 import { setGizmoPrototypeContext } from "./gizmoCommit.svelte";
 import { gizmoWorldMatrix } from "./gizmoCommit.svelte";
+import { getPrimDetails } from "#lib/platform/commands.js";
 
 const stage = stageState as unknown as {
   activeStageId: number;
@@ -958,5 +983,154 @@ describe("multi drag with unresolved targets", () => {
     expect(nodePrimary.matrix.elements[12]).toBeCloseTo(3, 6);
     expect(nodeOther.matrix.elements[12]).toBeCloseTo(13, 6);
     expect(stage.setAttributeValues).not.toHaveBeenCalled();
+  });
+});
+
+describe("keyframe default preservation", () => {
+  const mockedGetPrimDetails = vi.mocked(getPrimDetails);
+
+  beforeEach(() => {
+    mockedGetPrimDetails.mockClear();
+  });
+
+  afterEach(() => {
+    gizmoPolicy.timing = "auto";
+    renderState.hasAnimated = false;
+    renderState.time = null;
+    gizmoPolicy.error = null;
+    mockedGetPrimDetails.mockClear();
+  });
+
+  function defaultDetailsAt(path: string, x: number): PrimDetails {
+    return { ...detailsAt(x), path };
+  }
+
+  it("prepends the default transform value when keying at the frame", async () => {
+    renderState.hasAnimated = false;
+    renderState.time = 15;
+    gizmoPolicy.timing = "playhead";
+    mockedGetPrimDetails.mockResolvedValueOnce(defaultDetailsAt("/Scene/Prim", 1));
+
+    await expect(authorLocalTransform(detailsAt(0), "translate", translateArray(8))).resolves.toBeNull();
+
+    expect(mockedGetPrimDetails).toHaveBeenCalledTimes(1);
+    expect(mockedGetPrimDetails).toHaveBeenCalledWith(1, "/Scene/Prim", null);
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+    const writes = stage.setAttributeValues.mock.calls[0][0] as Array<{
+      name: string;
+      value: { type: string; data: unknown };
+      time: number | null;
+    }>;
+    expect(writes.filter((w) => w.name === "xformOp:translate")).toEqual([
+      { name: "xformOp:translate", value: { type: "double3", data: [1, 0, 0] }, time: null },
+      { name: "xformOp:translate", value: { type: "double3", data: [8, 0, 0] }, time: 15 },
+    ]);
+  });
+
+  it("keeps xformOpOrder at the default time when keying a new op", async () => {
+    renderState.hasAnimated = false;
+    renderState.time = 15;
+    gizmoPolicy.timing = "playhead";
+    mockedGetPrimDetails.mockResolvedValueOnce(defaultDetailsAt("/Scene/Prim", 1));
+    const details = {
+      ...detailsAt(0),
+      attributes: [],
+      local_transform: [...IDENTITY],
+      world_transform: [...IDENTITY],
+    };
+
+    await expect(authorLocalTransform(details, "translate", translateArray(8))).resolves.toBeNull();
+
+    const writes = stage.setAttributeValues.mock.calls[0][0] as Array<{
+      name: string;
+      time: number | null;
+    }>;
+    expect(writes.filter((w) => w.name === "xformOp:translate").map((w) => w.time)).toEqual([null, 15]);
+    expect(writes.find((w) => w.name === "xformOpOrder")?.time).toBeNull();
+  });
+
+  it("refuses to author when default details cannot be read", async () => {
+    renderState.hasAnimated = false;
+    renderState.time = 15;
+    gizmoPolicy.timing = "playhead";
+    mockedGetPrimDetails.mockRejectedValueOnce(new Error("network"));
+    stage.setAttributeValues.mockClear();
+
+    await expect(authorLocalTransform(detailsAt(0), "translate", translateArray(8))).resolves.toBe(
+      "could not read default transform values before authoring keyframe",
+    );
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+  });
+
+  it("skips the default fetch when authoring at the default time", async () => {
+    renderState.hasAnimated = true;
+    renderState.time = 15;
+    gizmoPolicy.timing = "default";
+    stage.setAttributeValues.mockClear();
+
+    await expect(authorLocalTransform(detailsAt(0), "translate", translateArray(8))).resolves.toBeNull();
+
+    expect(mockedGetPrimDetails).not.toHaveBeenCalled();
+    const writes = stage.setAttributeValues.mock.calls[0][0] as Array<{
+      name: string;
+      time: number | null;
+    }>;
+    expect(writes.find((w) => w.name === "xformOp:translate")?.time).toBeNull();
+  });
+
+  it("refuses a drag commit when default details cannot be read with zero writes", async () => {
+    renderState.hasAnimated = true;
+    renderState.time = 15;
+    gizmoPolicy.timing = "auto";
+    mockedGetPrimDetails.mockRejectedValueOnce(new Error("network"));
+    const viewer = makeViewer(new THREE.Object3D());
+    stage.details = detailsAt(5);
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.onDragStart!();
+    stage.setAttributeValues.mockClear();
+
+    await commit(5, 8);
+
+    expect(gizmoPolicy.error).toBe("could not read default transform values before authoring keyframe");
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(gizmoPolicy.kit!.controls.enabled).toBe(true);
+  });
+
+  it("refuses a multi drag commit when default details cannot be read", async () => {
+    renderState.hasAnimated = true;
+    renderState.time = 15;
+    gizmoPolicy.timing = "auto";
+    mockedGetPrimDetails.mockRejectedValueOnce(new Error("network"));
+    const group = new THREE.Group();
+    const nodeA = new THREE.Object3D();
+    nodeA.name = "/A";
+    nodeA.matrixAutoUpdate = false;
+    nodeA.matrix.makeTranslation(0, 0, 0);
+    nodeA.updateMatrixWorld(true);
+    const nodeB = new THREE.Object3D();
+    nodeB.name = "/B";
+    nodeB.matrixAutoUpdate = false;
+    nodeB.matrix.makeTranslation(10, 0, 0);
+    nodeB.updateMatrixWorld(true);
+    group.add(nodeA, nodeB);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodeA);
+    viewer.loadedGroup = group;
+    const detA = { ...detailsAt(0), path: "/A" };
+    const detB = { ...detailsAt(10), path: "/B" };
+    stage.selectedPath = "/A";
+    stage.selectedPaths = ["/A", "/B"];
+    stage.details = detA;
+    stage.fetchPrimDetails.mockImplementation(async (path: string) =>
+      path === "/A" ? detA : path === "/B" ? detB : null,
+    );
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.onDragStart!();
+    stage.setAttributeValuesBatch.mockClear();
+
+    await commit(0, 5);
+
+    expect(gizmoPolicy.error).toBe("could not read default transform values before authoring keyframe");
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
   });
 });
