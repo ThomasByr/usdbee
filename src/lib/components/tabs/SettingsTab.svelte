@@ -21,6 +21,8 @@
   import { DEV_RESTART_COMMAND, isDevRuntime, restartApp } from "#lib/utils/appRestart.js";
   import { gpuState, loadGpuStatus, setGpuMode, type GpuMode } from "#lib/state/gpuState.svelte.js";
   import type { SelectionModifier } from "#lib/render/viewportPicking.js";
+  import { gizmoPolicy, saveCurrentGizmoSettings } from "#lib/render/gizmoCommit.svelte.js";
+  import { DEFAULT_GIZMO_SETTINGS } from "#lib/render/gizmoSettings.js";
 
   // Display names for the binding keys; the keys themselves stay camelCase.
   const KEY_LABELS: Record<string, string> = {
@@ -207,6 +209,46 @@
     <label><input type="checkbox" bind:checked={showWireframe} /> Wireframe Mode</label>
     <label><input type="checkbox" bind:checked={showGrid} /> Show Ground Grid</label>
     <label><input type="checkbox" bind:checked={showBoundingBox} /> Show Bounding Box</label>
+  </div>
+
+  <div class="settings-group" data-testid="gizmo-snap-sliders">
+    <h3>Gizmo Snap</h3>
+    <SliderField
+      caption="Snap move"
+      bind:value={gizmoPolicy.translateSnap}
+      min={2}
+      max={100}
+      step={1}
+      defaultValue={DEFAULT_GIZMO_SETTINGS.translateSnap}
+      valueText={`${Math.round(gizmoPolicy.translateSnap)} px`}
+      oncommit={saveCurrentGizmoSettings}
+    />
+    <SliderField
+      caption="Snap rotate"
+      bind:value={gizmoPolicy.rotateSnapDeg}
+      min={1}
+      max={90}
+      step={1}
+      defaultValue={DEFAULT_GIZMO_SETTINGS.rotateSnapDeg}
+      valueText={`${Math.round(gizmoPolicy.rotateSnapDeg)}°`}
+      oncommit={saveCurrentGizmoSettings}
+    />
+    <SliderField
+      caption="Snap scale"
+      bind:value={gizmoPolicy.scaleSnap}
+      min={1}
+      max={50}
+      step={1}
+      defaultValue={DEFAULT_GIZMO_SETTINGS.scaleSnap}
+      encode={(v: number) => Math.round(v * 100)}
+      decode={(p: number) => Number((p / 100).toFixed(4))}
+      valueText={`${Math.round(gizmoPolicy.scaleSnap * 100)}%`}
+      oncommit={saveCurrentGizmoSettings}
+    />
+    <div class="theme-hint">
+      Used when Snap is on (Hierarchy top bar): move steps in screen pixels, rotate steps in degrees, scale
+      steps as percent of start scale.
+    </div>
   </div>
 
   <div class="settings-group">

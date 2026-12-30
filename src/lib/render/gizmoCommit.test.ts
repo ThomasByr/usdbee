@@ -1264,9 +1264,15 @@ function toggleSnap(): void {
 
 describe("toggleGizmoSnap", () => {
   let prevKit: typeof gizmoPolicy.kit = null;
+  let prevTranslate = 0;
+  let prevRotate = 0;
+  let prevScale = 0;
 
   beforeEach(() => {
     prevKit = gizmoPolicy.kit;
+    prevTranslate = gizmoPolicy.translateSnap;
+    prevRotate = gizmoPolicy.rotateSnapDeg;
+    prevScale = gizmoPolicy.scaleSnap;
     gizmoPolicy.kit = null;
     gizmoPolicy.snapEnabled = false;
     vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
@@ -1275,14 +1281,17 @@ describe("toggleGizmoSnap", () => {
   afterEach(() => {
     gizmoPolicy.kit = prevKit;
     gizmoPolicy.snapEnabled = false;
+    gizmoPolicy.translateSnap = prevTranslate;
+    gizmoPolicy.rotateSnapDeg = prevRotate;
+    gizmoPolicy.scaleSnap = prevScale;
     vi.unstubAllGlobals();
   });
 
   it("flips snapEnabled on and off while keeping pinned snap increments", () => {
     toggleSnap();
     expect(gizmoPolicy.snapEnabled).toBe(true);
-    expect(gizmoPolicy.translateSnap).toBe(1);
-    expect(gizmoPolicy.rotateSnapDeg).toBe(15);
+    expect(gizmoPolicy.translateSnap).toBe(10);
+    expect(gizmoPolicy.rotateSnapDeg).toBe(10);
     expect(gizmoPolicy.scaleSnap).toBe(0.1);
     toggleSnap();
     expect(gizmoPolicy.snapEnabled).toBe(false);
@@ -1295,8 +1304,8 @@ describe("toggleGizmoSnap", () => {
     expect(kit.applySettings).toHaveBeenCalledTimes(1);
     expect(kit.applySettings).toHaveBeenCalledWith({
       space: gizmoPolicy.space,
-      translationSnap: 1,
-      rotationSnap: Math.PI / 12,
+      translationSnap: 10,
+      rotationSnap: (10 * Math.PI) / 180,
       scaleSnap: 0.1,
     });
   });

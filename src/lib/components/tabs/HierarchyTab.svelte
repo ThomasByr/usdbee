@@ -57,7 +57,7 @@
       class:on={gizmoPolicy.snapEnabled}
       data-testid="gizmo-snap-toggle"
       aria-pressed={gizmoPolicy.snapEnabled}
-      title="Snap gizmo drags to fixed steps (move 1, rotate 15°, scale 0.1)"
+      title="Snap gizmo drags to adjustable steps (set step sizes in Settings → Gizmo Snap)"
       onclick={(event) => {
         blurAfterMouseActivation(event);
         toggleGizmoSnap();

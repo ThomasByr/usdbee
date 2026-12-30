@@ -6,8 +6,11 @@ export type PivotMode = "bboxCenter" | "primOrigin" | "custom";
 export interface GizmoSettings {
   space: GizmoSpace;
   snapEnabled: boolean;
+  // Screen pixels per move tick when snap is enabled.
   translateSnap: number;
+  // Degrees per rotation tick.
   rotateSnapDeg: number;
+  // Relative factor step ratio, e.g. 0.1 = 10% of the start factor.
   scaleSnap: number;
   pivotMode: PivotMode;
   customPivot: [number, number, number];
@@ -17,8 +20,8 @@ export interface GizmoSettings {
 export const DEFAULT_GIZMO_SETTINGS: GizmoSettings = {
   space: "world",
   snapEnabled: false,
-  translateSnap: 1,
-  rotateSnapDeg: 15,
+  translateSnap: 10,
+  rotateSnapDeg: 10,
   scaleSnap: 0.1,
   pivotMode: "bboxCenter",
   customPivot: [0, 0, 0],
@@ -98,11 +101,28 @@ export function loadGizmoSettings(storage?: Pick<Storage, "getItem">): GizmoSett
 
 export function loadPinnedGizmoSettings(storage?: Pick<Storage, "getItem">): GizmoSettings {
   const base = loadGizmoSettings(storage);
+  // Legacy blobs stored world-unit translateSnap (old pin default 1) and pinned rotateSnapDeg 15.
+  const legacySnap = base.translateSnap < 2;
+  const translateSnap =
+    Number.isFinite(base.translateSnap) && base.translateSnap >= 2
+      ? Math.min(100, base.translateSnap)
+      : DEFAULT_GIZMO_SETTINGS.translateSnap;
+  const rotateSnapDeg =
+    Number.isFinite(base.rotateSnapDeg) &&
+    base.rotateSnapDeg >= 1 &&
+    base.rotateSnapDeg <= 90 &&
+    !(legacySnap && base.rotateSnapDeg === 15)
+      ? base.rotateSnapDeg
+      : DEFAULT_GIZMO_SETTINGS.rotateSnapDeg;
+  const scaleSnap =
+    Number.isFinite(base.scaleSnap) && base.scaleSnap > 0 && base.scaleSnap < 1
+      ? base.scaleSnap
+      : DEFAULT_GIZMO_SETTINGS.scaleSnap;
   return {
     ...base,
-    translateSnap: DEFAULT_GIZMO_SETTINGS.translateSnap,
-    rotateSnapDeg: DEFAULT_GIZMO_SETTINGS.rotateSnapDeg,
-    scaleSnap: DEFAULT_GIZMO_SETTINGS.scaleSnap,
+    translateSnap,
+    rotateSnapDeg,
+    scaleSnap,
     pivotMode: DEFAULT_GIZMO_SETTINGS.pivotMode,
     customPivot: [...DEFAULT_GIZMO_SETTINGS.customPivot] as [number, number, number],
     timing: DEFAULT_GIZMO_SETTINGS.timing,

@@ -218,6 +218,18 @@ describe("snap translate and scale relative to drag start", () => {
     return len < 1e-9 ? { dx: 0, dy: 0 } : { dx: dx / len, dy: dy / len };
   }
 
+  function pxAlongScreen(
+    camera: THREE.Camera,
+    startPos: THREE.Vector3,
+    endPos: THREE.Vector3,
+    worldDir: THREE.Vector3,
+  ): number {
+    const s = screenDir(camera, startPos, worldDir);
+    const pA = projectPx(camera, startPos);
+    const pB = projectPx(camera, endPos);
+    return (pB.px - pA.px) * s.dx + (pB.py - pA.py) * s.dy;
+  }
+
   function axisDirFor(axis: string, quaternion: THREE.Quaternion, local: boolean): THREE.Vector3 {
     const a = new THREE.Vector3();
     if (axis.includes("X")) a.x = 1;
@@ -272,14 +284,25 @@ describe("snap translate and scale relative to drag start", () => {
     quaternion?: THREE.Quaternion;
     deltasPx: number[];
     view?: THREE.Vector3;
+    snapPx?: number;
+    frustumScale?: number;
   }
 
   function driveTranslate(opts: TranslateOpts) {
     const env = makeEnv(opts.view);
+    if (opts.frustumScale !== undefined) {
+      const cam = env.camera;
+      cam.left *= opts.frustumScale;
+      cam.right *= opts.frustumScale;
+      cam.top *= opts.frustumScale;
+      cam.bottom *= opts.frustumScale;
+      cam.updateProjectionMatrix();
+      cam.updateMatrixWorld(true);
+    }
     env.gizmo.applySettings({
       space: opts.space,
-      translationSnap: 1,
-      rotationSnap: 15 * DEG,
+      translationSnap: opts.snapPx ?? 10,
+      rotationSnap: 10 * DEG,
       scaleSnap: 0.1,
     });
     const quaternion = opts.quaternion ?? new THREE.Quaternion();
@@ -309,11 +332,17 @@ describe("snap translate and scale relative to drag start", () => {
     position?: [number, number, number];
     deltasPx: number[];
     view?: THREE.Vector3;
+    scaleStep?: number;
   }
 
   function driveScale(opts: ScaleOpts) {
     const env = makeEnv(opts.view);
-    env.gizmo.applySettings({ space: "world", translationSnap: 1, rotationSnap: 15 * DEG, scaleSnap: 0.1 });
+    env.gizmo.applySettings({
+      space: "world",
+      translationSnap: 10,
+      rotationSnap: 10 * DEG,
+      scaleSnap: opts.scaleStep ?? 0.1,
+    });
     const quaternion = opts.quaternion ?? new THREE.Quaternion();
     const position = opts.position ?? [0.137, 0.249, 0.017];
     const pos = new THREE.Vector3(position[0], position[1], position[2]);
@@ -350,198 +379,317 @@ describe("snap translate and scale relative to drag start", () => {
     expect(env.gizmo.controls.space).toBe("local");
   });
 
-  it("translate world X snaps delta from fractional start without initial teleport", () => {
-    const { rows } = driveTranslate({
+  it("screen-space translate world X moves on a ~10px cursor step from fractional start without teleporting", () => {
+    const start = new THREE.Vector3(0.137, 0.249, 0.017);
+    const deltasPx = [2, 4, 8, 12, 24];
+    const { env, rows } = driveTranslate({
       axis: "X",
       space: "world",
-      position: [0.137, 0.249, 0.017],
-      deltasPx: [0.5, 20, 36, 48, 100],
+      position: [start.x, start.y, start.z],
+      deltasPx,
     });
-    expectPos(rows[0].pos, 0.137, 0.249, 0.017);
-    expectPos(rows[1].pos, 0.137, 0.249, 0.017);
-    expectPos(rows[2].pos, 0.137, 0.249, 0.017);
-    expectPos(rows[3].pos, 1.137, 0.249, 0.017);
-    expectPos(rows[4].pos, 1.137, 0.249, 0.017);
-  });
-
-  it("translate world Y keeps x/z and snaps from start", () => {
-    const { rows } = driveTranslate({
-      axis: "Y",
-      space: "world",
-      position: [0.137, 0.249, 0.017],
-      deltasPx: [10, 30, 60],
-    });
-    expectPos(rows[0].pos, 0.137, 0.249, 0.017);
-    expectPos(rows[1].pos, 0.137, 0.249, 0.017);
-    expectPos(rows[2].pos, 0.137, 1.249, 0.017);
-  });
-
-  it("translate local X with rotZ90 snaps along local axis only", () => {
-    const { rows } = driveTranslate({
-      axis: "X",
-      space: "local",
-      position: [0.137, 0.249, 0.017],
-      quaternion: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 90 * DEG),
-      deltasPx: [10, 30, 45],
-    });
-    expectPos(rows[0].pos, 0.137, 0.249, 0.017);
-    expectPos(rows[1].pos, 0.137, 0.249, 0.017);
-    expectPos(rows[2].pos, 0.137, 1.249, 0.017);
-  });
-
-  it("translate local X with RookQ snaps along local axis only", () => {
-    const rookQ = new THREE.Quaternion().setFromRotationMatrix(
-      new THREE.Matrix4().makeBasis(
-        new THREE.Vector3(0, 0, 1),
-        new THREE.Vector3(1, 0, 0),
-        new THREE.Vector3(0, 1, 0),
-      ),
-    );
-    const { rows } = driveTranslate({
-      axis: "X",
-      space: "local",
-      position: [-0.2188, 0.0172, 0.2196],
-      quaternion: rookQ,
-      deltasPx: [10, 30, 45],
-    });
-    expectPos(rows[0].pos, -0.2188, 0.0172, 0.2196);
-    expectPos(rows[1].pos, -0.2188, 0.0172, 0.2196);
-    expectPos(rows[2].pos, -0.2188, 0.0172, 1.2196);
-  });
-
-  it("translate world XY snaps both dragged axes and leaves z", () => {
-    const { rows } = driveTranslate({
-      axis: "XY",
-      space: "world",
-      position: [0.137, 0.249, 0.017],
-      deltasPx: [20, 60],
-    });
-    expectPos(rows[0].pos, 0.137, 0.249, 0.017);
-    expectPos(rows[1].pos, 1.137, 1.249, 0.017);
-  });
-
-  it("scale X small start 0.05 does not double on first move and steps additively", () => {
-    const { rows } = driveScale({
-      axis: "X",
-      scale: [0.05, 0.05, 0.05],
-      deltasPx: [1, 5, 20, 60],
-    });
-    expectScale(rows[0].scale, 0.05, 0.05, 0.05);
-    expectScale(rows[1].scale, 0.05, 0.05, 0.05);
-    expectScale(rows[2].scale, 0.05, 0.05, 0.05);
-    expectScale(rows[3].scale, 0.15, 0.05, 0.05);
-  });
-
-  it("scale inward never reaches zero or flips sign", () => {
-    const { rows } = driveScale({
-      axis: "X",
-      scale: [0.05, 0.05, 0.05],
-      deltasPx: [-20, -60, -200],
-    });
-    expectScale(rows[0].scale, 0.05, 0.05, 0.05);
-    expectScale(rows[1].scale, 0.05, 0.05, 0.05);
-    for (const row of rows) {
-      expect(row.scale.x).toBeGreaterThan(0);
-      expect(row.scale.y).toBeGreaterThan(0);
-      expect(row.scale.z).toBeGreaterThan(0);
-    }
-    expect(rows[2].scale.x).toBeCloseTo(0.05, 4);
-  });
-
-  it("scale rotated XY snaps each dragged component and leaves z", () => {
-    const { rows } = driveScale({
-      axis: "XY",
-      scale: [0.137, 0.249, 0.53],
-      quaternion: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 30 * DEG),
-      deltasPx: [5, 10, 20],
-    });
-    expectScale(rows[0].scale, 0.137, 0.249, 0.53);
-    expectScale(rows[1].scale, 0.137, 0.349, 0.53);
-    expectScale(rows[2].scale, 0.237, 0.349, 0.53);
-  });
-
-  it("rotation keeps exact native 15 degree snap", () => {
-    const env = makeEnv();
-    env.gizmo.applySettings({ space: "world", translationSnap: 1, rotationSnap: 15 * DEG, scaleSnap: 0.1 });
-    const rookQ = new THREE.Quaternion().setFromRotationMatrix(
-      new THREE.Matrix4().makeBasis(
-        new THREE.Vector3(0, 0, 1),
-        new THREE.Vector3(1, 0, 0),
-        new THREE.Vector3(0, 1, 0),
-      ),
-    );
-    env.gizmo.attach(
-      new THREE.Matrix4().compose(new THREE.Vector3(0.137, 0.249, 0.017), rookQ, new THREE.Vector3(1, 1, 1)),
-      null,
-    );
-    env.gizmo.controls.mode = "rotate";
-    env.gizmo.controls.space = "world";
-    const origin = env.proxy.position.clone();
-    const sd = screenDir(env.camera, origin, new THREE.Vector3(1, 0, 0));
-    const rawDx = -sd.dy;
-    const rawDy = sd.dx;
-    const len = Math.hypot(rawDx, rawDy);
-    const dir = { dx: rawDx / len, dy: rawDy / len };
-    const p0 = projectPx(env.camera, origin);
-    begin(env, p0.px, p0.py, "X");
-    const q0 = env.proxy.quaternion.clone();
-    const deltasPx = [1, 10, 20, 30, 45, 60, 80, 100];
-    const expectedDeg = [0, 15, 30, 30, 60, 75, 105, 120];
-    const degs: number[] = [];
+    const along = rows.map((row) => pxAlongScreen(env.camera, start, row.pos, new THREE.Vector3(1, 0, 0)));
     for (let i = 0; i < deltasPx.length; i++) {
-      move(env, p0.px + dir.dx * deltasPx[i], p0.py + dir.dy * deltasPx[i]);
-      const rel = env.proxy.quaternion.clone().multiply(q0.clone().invert());
-      let w = rel.w;
-      const v = new THREE.Vector3(rel.x, rel.y, rel.z);
-      if (w < 0) {
-        w = -w;
-        v.negate();
-      }
-      const deg = (2 * Math.atan2(v.dot(new THREE.Vector3(1, 0, 0)), w)) / DEG;
-      expect(Math.abs(deg - expectedDeg[i])).toBeLessThan(0.01);
-      degs.push(deg);
+      expect(along[i]).toBeCloseTo(Math.round(deltasPx[i] / 10) * 10, 3);
     }
-    end(env, p0.px + dir.dx * 100, p0.py + dir.dy * 100);
-    expect(Math.max(...degs.map((d) => Math.abs(d)))).toBeGreaterThan(60);
-  });
+    const nonzeroDistinct = new Set(along.filter((v) => Math.abs(v) > 1).map((v) => Math.round(v)));
+    expect(nonzeroDistinct.size).toBeGreaterThanOrEqual(2);
+    for (const row of rows) {
+      expect(row.pos.y).toBeCloseTo(start.y, 4);
+      expect(row.pos.z).toBeCloseTo(start.z, 4);
+    }
 
-  it("anchored translate preview and commit match at snapped pose", () => {
-    const env = makeEnv();
-    env.gizmo.applySettings({ space: "world", translationSnap: 1, rotationSnap: 15 * DEG, scaleSnap: 0.1 });
+    const envA = makeEnv();
+    envA.gizmo.applySettings({ space: "world", translationSnap: 10, rotationSnap: 10 * DEG, scaleSnap: 0.1 });
     const world = new THREE.Matrix4().compose(
       new THREE.Vector3(0.137, 0.249, 0.017),
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 90 * DEG),
       new THREE.Vector3(1, 1, 1),
     );
-    const anchor = new THREE.Vector3(0.5, 0.6, 0.7);
-    env.gizmo.attach(world, anchor);
-    env.gizmo.controls.mode = "translate";
-    env.gizmo.controls.space = "world";
-    const origin = env.proxy.position.clone();
-    const sd = screenDir(env.camera, origin, new THREE.Vector3(1, 0, 0));
-    const p0 = projectPx(env.camera, origin);
+    envA.gizmo.attach(world, new THREE.Vector3(0.5, 0.6, 0.7));
+    envA.gizmo.controls.mode = "translate";
+    envA.gizmo.controls.space = "world";
+    const origin = envA.proxy.position.clone();
+    const sd = screenDir(envA.camera, origin, new THREE.Vector3(1, 0, 0));
+    const p0 = projectPx(envA.camera, origin);
     const onPreview = vi.fn();
     const onCommit = vi.fn();
-    env.gizmo.onPreview = onPreview;
-    env.gizmo.onCommit = onCommit;
-    begin(env, p0.px, p0.py, "X");
-
-    move(env, p0.px + sd.dx * 20, p0.py + sd.dy * 20);
+    envA.gizmo.onPreview = onPreview;
+    envA.gizmo.onCommit = onCommit;
+    begin(envA, p0.px, p0.py, "X");
+    move(envA, p0.px + sd.dx * 57, p0.py + sd.dy * 57);
     expect(onPreview.mock.calls.length).toBeGreaterThan(0);
-    const previewAt20 = onPreview.mock.calls[onPreview.mock.calls.length - 1][0] as THREE.Matrix4;
-    close(previewAt20, world, 4);
-    expectPos(env.proxy.position, 0.5, 0.6, 0.7);
-
-    move(env, p0.px + sd.dx * 60, p0.py + sd.dy * 60);
-    expectPos(env.proxy.position, 1.5, 0.6, 0.7);
-    const previewAt60 = onPreview.mock.calls[onPreview.mock.calls.length - 1][0] as THREE.Matrix4;
-    close(previewAt60, translation(1, 0, 0).multiply(world), 5);
-
-    end(env, p0.px + sd.dx * 60, p0.py + sd.dy * 60);
+    const preview = onPreview.mock.calls[onPreview.mock.calls.length - 1][0] as THREE.Matrix4;
+    end(envA, p0.px + sd.dx * 57, p0.py + sd.dy * 57);
     expect(onCommit).toHaveBeenCalledTimes(1);
     const commit = onCommit.mock.calls[0][0] as { startWorld: THREE.Matrix4; endWorld: THREE.Matrix4 };
+    close(preview, commit.endWorld, 5);
     expectPos(new THREE.Vector3().setFromMatrixPosition(commit.startWorld), 0.137, 0.249, 0.017);
-    expectPos(new THREE.Vector3().setFromMatrixPosition(commit.endWorld), 1.137, 0.249, 0.017);
-    close(previewAt60, commit.endWorld, 5);
+  });
+
+  it("screen-space translate steps are invariant to camera zoom", () => {
+    const start = new THREE.Vector3(0.137, 0.249, 0.017);
+    const deltasPx = [8, 16, 26];
+    const expected = deltasPx.map((d) => Math.round(d / 10) * 10);
+    for (const frustumScale of [1, 0.1]) {
+      const { env, rows } = driveTranslate({
+        axis: "X",
+        space: "world",
+        position: [start.x, start.y, start.z],
+        deltasPx,
+        frustumScale,
+      });
+      const along = rows.map((row) => pxAlongScreen(env.camera, start, row.pos, new THREE.Vector3(1, 0, 0)));
+      for (let i = 0; i < deltasPx.length; i++) {
+        expect(Math.abs(along[i] - expected[i])).toBeLessThan(1e-3);
+      }
+    }
+  });
+
+  it("screen-space translate steps are invariant to scene unit scale", () => {
+    const deltasPx = [6, 14, 26];
+    const expected = deltasPx.map((d) => Math.round(d / 10) * 10);
+    const starts = [new THREE.Vector3(0.05, 0.02, -0.03), new THREE.Vector3(5.0, 2.0, -3.0)];
+    const runs = starts.map((start) => {
+      const { env, rows } = driveTranslate({
+        axis: "X",
+        space: "world",
+        position: [start.x, start.y, start.z],
+        deltasPx,
+      });
+      return rows.map((row) => pxAlongScreen(env.camera, start, row.pos, new THREE.Vector3(1, 0, 0)));
+    });
+    for (let i = 0; i < deltasPx.length; i++) {
+      expect(runs[0][i]).toBeCloseTo(expected[i], 3);
+      expect(runs[1][i]).toBeCloseTo(expected[i], 3);
+      expect(runs[0][i]).toBeCloseTo(runs[1][i], 3);
+    }
+  });
+
+  it("screen-space translate world Y leaves x and z untouched", () => {
+    const start = new THREE.Vector3(0.137, 0.249, 0.017);
+    const deltasPx = [3, 12, 26];
+    const { env, rows } = driveTranslate({
+      axis: "Y",
+      space: "world",
+      position: [start.x, start.y, start.z],
+      deltasPx,
+    });
+    for (let i = 0; i < deltasPx.length; i++) {
+      const along = pxAlongScreen(env.camera, start, rows[i].pos, new THREE.Vector3(0, 1, 0));
+      expect(along).toBeCloseTo(Math.round(deltasPx[i] / 10) * 10, 3);
+      expect(rows[i].pos.x).toBeCloseTo(start.x, 4);
+      expect(rows[i].pos.z).toBeCloseTo(start.z, 4);
+    }
+  });
+
+  it("screen-space translate local X with rotZ90 moves along local axis only", () => {
+    const start = new THREE.Vector3(0.137, 0.249, 0.017);
+    const deltasPx = [4, 14, 28];
+    const { env, rows } = driveTranslate({
+      axis: "X",
+      space: "local",
+      position: [start.x, start.y, start.z],
+      quaternion: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 90 * DEG),
+      deltasPx,
+    });
+    for (let i = 0; i < deltasPx.length; i++) {
+      const along = pxAlongScreen(env.camera, start, rows[i].pos, new THREE.Vector3(0, 1, 0));
+      expect(along).toBeCloseTo(Math.round(deltasPx[i] / 10) * 10, 3);
+      expect(rows[i].pos.x).toBeCloseTo(start.x, 4);
+      expect(rows[i].pos.z).toBeCloseTo(start.z, 4);
+    }
+  });
+
+  it("screen-space translate world XY plane snaps dragged axes and leaves z", () => {
+    const start = new THREE.Vector3(0.137, 0.249, 0.017);
+    const deltasPx = [12, 28];
+    const { env, rows } = driveTranslate({
+      axis: "XY",
+      space: "world",
+      position: [start.x, start.y, start.z],
+      deltasPx,
+      snapPx: 13,
+    });
+    for (let i = 0; i < deltasPx.length; i++) {
+      const pos = rows[i].pos;
+      expect(pos.z).toBeCloseTo(start.z, 4);
+      const vx = pxAlongScreen(
+        env.camera,
+        start,
+        new THREE.Vector3(pos.x, start.y, start.z),
+        new THREE.Vector3(1, 0, 0),
+      );
+      const vy = pxAlongScreen(
+        env.camera,
+        start,
+        new THREE.Vector3(start.x, pos.y, start.z),
+        new THREE.Vector3(0, 1, 0),
+      );
+      expect(vx).toBeCloseTo(Math.round(vx / 13) * 13, 1);
+      expect(vy).toBeCloseTo(Math.round(vy / 13) * 13, 1);
+      if (i === deltasPx.length - 1) expect(Math.max(Math.abs(vx), Math.abs(vy))).toBeGreaterThan(0);
+    }
+  });
+
+  it("snap off translates in exact screen pixels without snapping", () => {
+    const start = new THREE.Vector3(0.137, 0.249, 0.017);
+    const deltasPx = [7, 15, 25];
+    const { env, rows } = driveTranslate({
+      axis: "X",
+      space: "world",
+      position: [start.x, start.y, start.z],
+      deltasPx,
+      snapPx: 0,
+    });
+    for (let i = 0; i < deltasPx.length; i++) {
+      const along = pxAlongScreen(env.camera, start, rows[i].pos, new THREE.Vector3(1, 0, 0));
+      expect(along).toBeCloseTo(deltasPx[i], 2);
+      expect(rows[i].pos.y).toBeCloseTo(start.y, 4);
+      expect(rows[i].pos.z).toBeCloseTo(start.z, 4);
+    }
+  });
+
+  it("scale on tiny start 0.05 shrinks through many steps inward and never reaches zero", () => {
+    const deltasPx = [0, -5, -10, -15, -20, -30, -50, -80, -120, -200];
+    const { rows } = driveScale({
+      axis: "X",
+      scale: [0.05, 0.05, 0.05],
+      deltasPx,
+    });
+    expectScale(rows[0].scale, 0.05, 0.05, 0.05);
+    for (let i = 0; i < rows.length; i++) {
+      expect(rows[i].scale.x).toBeGreaterThan(0);
+      expect(rows[i].scale.y).toBeCloseTo(0.05, 6);
+      expect(rows[i].scale.z).toBeCloseTo(0.05, 6);
+      if (i > 0) expect(rows[i].scale.x).toBeLessThanOrEqual(rows[i - 1].scale.x + 1e-9);
+    }
+    expect(rows[rows.length - 1].scale.x).toBeLessThan(0.05 * 0.5);
+  });
+
+  it("scale steps outward and inward from small start are 10% factor steps not +0.1 absolute", () => {
+    const start = 0.05;
+    const outward = driveScale({
+      axis: "X",
+      scale: [start, start, start],
+      deltasPx: [2, 4, 6, 8, 10, 14, 18, 24, 32, 45, 60],
+    });
+    const changed = outward.rows.filter((row) => row.scale.x - start > 1e-6);
+    expect(changed.length).toBeGreaterThan(0);
+    expect(changed[0].scale.x).toBeCloseTo(start * 1.1, 6);
+    for (const row of changed) {
+      const factor = row.scale.x / start;
+      expect(Math.abs(factor * 10 - Math.round(factor * 10))).toBeLessThan(1e-5);
+      expect(factor).toBeGreaterThanOrEqual(1);
+    }
+    const inward = driveScale({
+      axis: "X",
+      scale: [start, start, start],
+      deltasPx: [-5, -12, -20, -35, -60],
+    });
+    for (const row of inward.rows) {
+      expect(row.scale.x).toBeGreaterThan(0);
+      expect(row.scale.x).toBeLessThan(start);
+      const factor = row.scale.x / start;
+      expect(Math.abs(factor * 10 - Math.round(factor * 10))).toBeLessThan(1e-5);
+    }
+  });
+
+  it("scale step size honors scaleSnap setting (5% steps when scaleSnap = 0.05)", () => {
+    const start = 0.05;
+    const outward = driveScale({
+      axis: "X",
+      scale: [start, start, start],
+      deltasPx: [2, 4, 6, 8, 10, 15, 20, 30],
+      scaleStep: 0.05,
+    });
+    const changed = outward.rows.filter((row) => row.scale.x - start > 1e-6);
+    expect(changed.length).toBeGreaterThan(0);
+    expect(changed[0].scale.x).toBeCloseTo(start * 1.05, 5);
+    const inward = driveScale({
+      axis: "X",
+      scale: [start, start, start],
+      deltasPx: [-5, -12, -20, -35, -60, -100],
+      scaleStep: 0.05,
+    });
+    for (const row of inward.rows) expect(row.scale.x).toBeGreaterThan(0);
+    expect(inward.rows[1].scale.x).toBeLessThan(0.04);
+  });
+
+  it("scale inward from start 0.35 reaches clean 0.1 factor steps and clamps without zero or sign flip", () => {
+    const start = 0.35;
+    const { rows } = driveScale({
+      axis: "X",
+      scale: [start, start, start],
+      deltasPx: [0, -5, -12, -20, -35, -60, -100],
+    });
+    expect(rows[0].scale.x).toBeCloseTo(start, 6);
+    for (let i = 0; i < rows.length; i++) {
+      expect(rows[i].scale.x).toBeGreaterThan(0);
+      const factor = rows[i].scale.x / start;
+      expect(Math.abs(factor * 10 - Math.round(factor * 10))).toBeLessThan(1e-5);
+      if (i > 0) expect(rows[i].scale.x).toBeLessThanOrEqual(rows[i - 1].scale.x + 1e-9);
+    }
+    expect(rows[rows.length - 1].scale.x).toBeLessThanOrEqual(start * 0.2);
+  });
+
+  it("rotation snap honors configured degrees (10° default step and 30° custom step via native rotationSnap)", () => {
+    const rookQ = new THREE.Quaternion().setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(0, 0, 1),
+        new THREE.Vector3(1, 0, 0),
+        new THREE.Vector3(0, 1, 0),
+      ),
+    );
+    const sweep = (snapDeg: number): number[] => {
+      const env = makeEnv();
+      env.gizmo.applySettings({
+        space: "world",
+        translationSnap: 10,
+        rotationSnap: snapDeg * DEG,
+        scaleSnap: 0.1,
+      });
+      env.gizmo.attach(
+        new THREE.Matrix4().compose(
+          new THREE.Vector3(0.137, 0.249, 0.017),
+          rookQ,
+          new THREE.Vector3(1, 1, 1),
+        ),
+        null,
+      );
+      env.gizmo.controls.mode = "rotate";
+      env.gizmo.controls.space = "world";
+      const origin = env.proxy.position.clone();
+      const sd = screenDir(env.camera, origin, new THREE.Vector3(1, 0, 0));
+      const rawDx = -sd.dy;
+      const rawDy = sd.dx;
+      const len = Math.hypot(rawDx, rawDy);
+      const dir = { dx: rawDx / len, dy: rawDy / len };
+      const p0 = projectPx(env.camera, origin);
+      begin(env, p0.px, p0.py, "X");
+      const q0 = env.proxy.quaternion.clone();
+      const deltasPx = [1, 10, 20, 30, 45, 60, 80, 100];
+      const degs: number[] = [];
+      for (let i = 0; i < deltasPx.length; i++) {
+        move(env, p0.px + dir.dx * deltasPx[i], p0.py + dir.dy * deltasPx[i]);
+        const rel = env.proxy.quaternion.clone().multiply(q0.clone().invert());
+        let w = rel.w;
+        const v = new THREE.Vector3(rel.x, rel.y, rel.z);
+        if (w < 0) {
+          w = -w;
+          v.negate();
+        }
+        const deg = (2 * Math.atan2(v.dot(new THREE.Vector3(1, 0, 0)), w)) / DEG;
+        const steps = deg / snapDeg;
+        expect(Math.abs(steps - Math.round(steps))).toBeLessThan(0.01 / snapDeg);
+        degs.push(deg);
+      }
+      end(env, p0.px + dir.dx * 100, p0.py + dir.dy * 100);
+      return degs;
+    };
+    const tenDeg = sweep(10);
+    const thirtyDeg = sweep(30);
+    expect(Math.max(...tenDeg.map((d) => Math.abs(d)))).toBeGreaterThan(60);
+    expect(Math.max(...thirtyDeg.map((d) => Math.abs(d)))).toBeGreaterThan(60);
   });
 });

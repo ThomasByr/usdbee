@@ -38,6 +38,7 @@ export function previewLocalMatrix(parentWorld: THREE.Matrix4, endWorld: THREE.M
 
 export class TransformGizmo {
   readonly controls: TransformControls;
+  private readonly domElement: HTMLElement;
   private readonly proxy = new THREE.Object3D();
   private readonly anchor = new THREE.Matrix4();
   private readonly correction = new THREE.Matrix4();
@@ -66,6 +67,7 @@ export class TransformGizmo {
   ) {
     this.proxy.name = "usdbee-gizmo-proxy";
     scene.add(this.proxy);
+    this.domElement = domElement;
     this.controls = new TransformControls(camera, domElement);
     // Hover highlights, mode switches and attach/detach change the gizmo drawing.
     this.controls.addEventListener("change", () => requestShadowUpdate());
@@ -137,7 +139,7 @@ export class TransformGizmo {
     scaleSnap: number;
   }): void {
     this.controls.setSpace(opts.space);
-    // Native translate/scale snap rounds absolute poses; snap deltas ourselves instead.
+    // Native translate/scale snap rounds absolute poses; snap screen-space translate and relative scale deltas ourselves.
     this.controls.setTranslationSnap(0);
     this.controls.setScaleSnap(0);
     this.controls.setRotationSnap(opts.rotationSnap);
@@ -145,22 +147,50 @@ export class TransformGizmo {
     this.scaleSnap = opts.scaleSnap || 0;
   }
 
+  private projectToPx(v: THREE.Vector3): { x: number; y: number } {
+    const cam = this.controls.camera;
+    cam.updateMatrixWorld();
+    const rect = this.domElement.getBoundingClientRect?.();
+    const w = rect && rect.width > 0 ? rect.width : this.domElement.clientWidth || 1;
+    const h = rect && rect.height > 0 ? rect.height : this.domElement.clientHeight || 1;
+    const ndc = v.clone().project(cam);
+    return { x: ((ndc.x + 1) / 2) * w, y: ((1 - ndc.y) / 2) * h };
+  }
+
   private snapProxyPose(): void {
     if (!this.dragStartLatched) return;
     const axis = this.controls.axis;
     if (!axis) return;
     if (this.controls.mode === "translate" && this.translationSnap > 0) {
-      const snap = this.translationSnap;
+      // Screen-pixel steps along each dragged axis, measured from drag-start position.
+      // TransformControls overwrites proxy.position from its own _positionStart before
+      // dispatching objectChange, so this raw delta never feeds back snapped values.
+      const snapPx = this.translationSnap;
       const local = this.controls.space === "local" && axis !== "XYZ";
-      const delta = this.proxy.position.clone().sub(this.dragStartPosition);
-      if (local) delta.applyQuaternion(this.dragStartQuaternion.clone().invert());
-      if (axis.includes("X")) delta.x = Math.round(delta.x / snap) * snap;
-      if (axis.includes("Y")) delta.y = Math.round(delta.y / snap) * snap;
-      if (axis.includes("Z")) delta.z = Math.round(delta.z / snap) * snap;
-      if (local) delta.applyQuaternion(this.dragStartQuaternion);
-      this.proxy.position.copy(this.dragStartPosition).add(delta);
+      const rawDelta = this.proxy.position.clone().sub(this.dragStartPosition);
+      const p0 = this.projectToPx(this.dragStartPosition);
+      const snapped = new THREE.Vector3();
+      for (const [letter, basis] of [
+        ["X", new THREE.Vector3(1, 0, 0)],
+        ["Y", new THREE.Vector3(0, 1, 0)],
+        ["Z", new THREE.Vector3(0, 0, 1)],
+      ] as const) {
+        if (!axis.includes(letter)) continue;
+        const dir = basis.clone();
+        if (local) dir.applyQuaternion(this.dragStartQuaternion);
+        dir.normalize();
+        const endPx = this.projectToPx(this.dragStartPosition.clone().add(dir));
+        const pxPerUnit = Math.hypot(endPx.x - p0.x, endPx.y - p0.y);
+        if (pxPerUnit < 1e-4) continue;
+        const pxAlong = rawDelta.dot(dir) * pxPerUnit;
+        const snappedPx = Math.round(pxAlong / snapPx) * snapPx;
+        snapped.addScaledVector(dir, snappedPx / pxPerUnit);
+      }
+      this.proxy.position.copy(this.dragStartPosition).add(snapped);
     } else if (this.controls.mode === "scale" && this.scaleSnap > 0) {
-      const snap = this.scaleSnap;
+      // Relative factor steps around 1.0 of drag-start scale; never reaches zero or flips sign.
+      const stepSize = this.scaleSnap;
+      const minFactor = Math.min(0.1, stepSize);
       const next = this.proxy.scale.clone();
       for (const [c, letter] of [
         ["x", "X"],
@@ -169,13 +199,11 @@ export class TransformGizmo {
       ] as const) {
         if (!axis.includes(letter)) continue;
         const start = this.dragStartScale[c];
-        const raw = next[c];
-        const step = Math.round((raw - start) / snap);
-        let value = start + step * snap;
-        const sign = start < 0 ? -1 : 1;
-        const minAbs = Math.min(Math.abs(start) || snap * 0.5, snap * 0.5);
-        value = sign > 0 ? Math.max(minAbs, value) : Math.min(-minAbs, value);
-        next[c] = value;
+        if (Math.abs(start) < 1e-8) continue;
+        const rawFactor = next[c] / start;
+        const step = Math.round((rawFactor - 1) / stepSize);
+        const factor = Math.max(minFactor, 1 + step * stepSize);
+        next[c] = start * factor;
       }
       this.proxy.scale.copy(next);
     }

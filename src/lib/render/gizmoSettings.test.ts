@@ -51,8 +51,8 @@ describe("gizmoSettings defaults and persistence", () => {
     expect(DEFAULT_GIZMO_SETTINGS).toEqual({
       space: "world",
       snapEnabled: false,
-      translateSnap: 1,
-      rotateSnapDeg: 15,
+      translateSnap: 10,
+      rotateSnapDeg: 10,
       scaleSnap: 0.1,
       pivotMode: "bboxCenter",
       customPivot: [0, 0, 0],
@@ -162,7 +162,7 @@ function loadPinned(storage?: Pick<Storage, "getItem">): Record<string, unknown>
 }
 
 describe("loadPinnedGizmoSettings", () => {
-  it("keeps visible space and snap settings but pins hidden pivot, timing, and snap steps", () => {
+  it("keeps space, snapEnabled and custom snap steps but pins hidden pivot, timing settings", () => {
     const storage = {
       getItem: (_key: string) =>
         JSON.stringify({
@@ -179,9 +179,9 @@ describe("loadPinnedGizmoSettings", () => {
     expect(loadPinned(storage)).toEqual({
       space: "local",
       snapEnabled: true,
-      translateSnap: 1,
-      rotateSnapDeg: 15,
-      scaleSnap: 0.1,
+      translateSnap: 99,
+      rotateSnapDeg: 3,
+      scaleSnap: 0.5,
       pivotMode: "bboxCenter",
       customPivot: [0, 0, 0],
       timing: "auto",
@@ -192,13 +192,80 @@ describe("loadPinnedGizmoSettings", () => {
     expect(loadPinned({ getItem: () => null })).toEqual({
       space: "world",
       snapEnabled: false,
-      translateSnap: 1,
-      rotateSnapDeg: 15,
+      translateSnap: 10,
+      rotateSnapDeg: 10,
       scaleSnap: 0.1,
       pivotMode: "bboxCenter",
       customPivot: [0, 0, 0],
       timing: "auto",
     });
+  });
+
+  it("migrates legacy world-unit snap blobs once and keeps custom pixel-era rotate settings", () => {
+    const legacyDefault = loadPinned({
+      getItem: () => JSON.stringify({ translateSnap: 1, rotateSnapDeg: 15, scaleSnap: 0.1 }),
+    });
+    expect(legacyDefault.translateSnap).toBe(10);
+    expect(legacyDefault.rotateSnapDeg).toBe(10);
+    expect(legacyDefault.scaleSnap).toBe(0.1);
+
+    const legacySmall = loadPinned({
+      getItem: () => JSON.stringify({ translateSnap: 0.5, rotateSnapDeg: 15 }),
+    });
+    expect(legacySmall.translateSnap).toBe(10);
+    expect(legacySmall.rotateSnapDeg).toBe(10);
+
+    const pixelEra = loadPinned({
+      getItem: () => JSON.stringify({ translateSnap: 20, rotateSnapDeg: 15 }),
+    });
+    expect(pixelEra.translateSnap).toBe(20);
+    expect(pixelEra.rotateSnapDeg).toBe(15);
+  });
+
+  it("round-trips custom slider snap steps through saveGizmoSettings and loadPinnedGizmoSettings", () => {
+    let stored: string | null = null;
+    const storage: {
+      getItem(key: string): string | null;
+      setItem(key: string, value: string): void;
+    } = {
+      getItem: () => stored,
+      setItem: (_key: string, value: string) => {
+        stored = value;
+      },
+    };
+    saveGizmoSettings(
+      {
+        ...DEFAULT_GIZMO_SETTINGS,
+        translateSnap: 24,
+        rotateSnapDeg: 25,
+        scaleSnap: 0.15,
+        pivotMode: "custom",
+        timing: "playhead",
+      },
+      storage,
+    );
+    const loaded = loadPinned(storage);
+    expect(loaded.translateSnap).toBe(24);
+    expect(loaded.rotateSnapDeg).toBe(25);
+    expect(loaded.scaleSnap).toBe(0.15);
+    expect(loaded.pivotMode).toBe("bboxCenter");
+    expect(loaded.timing).toBe("auto");
+  });
+
+  it("falls back to default snap steps for invalid or out-of-range stored values", () => {
+    const outOfRange = loadPinned({
+      getItem: () => JSON.stringify({ translateSnap: 500, scaleSnap: 2, rotateSnapDeg: 500 }),
+    });
+    expect(outOfRange.translateSnap).toBe(100);
+    expect(outOfRange.scaleSnap).toBe(0.1);
+    expect(outOfRange.rotateSnapDeg).toBe(10);
+
+    const zeroed = loadPinned({
+      getItem: () => JSON.stringify({ translateSnap: 0, scaleSnap: 0, rotateSnapDeg: 0 }),
+    });
+    expect(zeroed.translateSnap).toBe(10);
+    expect(zeroed.scaleSnap).toBe(0.1);
+    expect(zeroed.rotateSnapDeg).toBe(10);
   });
 });
 
