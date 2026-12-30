@@ -82,7 +82,10 @@ Run the application and click top-left "Open" button or use
 Click top-left "Export" button or press <kbd><kbd>Ctrl</kbd>+<kbd>E</kbd></kbd>
 to export a render view of the current scene.
 
-Navigate the 3D view with your keyboard and mouse. Check the "SETTINGS" tab to customize the controls.
+Navigate the 3D view with your keyboard and mouse.
+Hold <kbd>Ctrl</kbd> and use LMB to select a mesh.
+Hold <kbd>Shift</kbd> while doing it to select more.
+Check the "SETTINGS" tab to customize the controls.
 
 To get the file used in the demo, you can use the
 [Carbon Frame Bike](https://github.com/usd-wg/assets/tree/main/full_assets/CarbonFrameBike).
