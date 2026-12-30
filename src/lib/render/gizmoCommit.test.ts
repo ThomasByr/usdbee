@@ -1134,3 +1134,123 @@ describe("keyframe default preservation", () => {
     expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
   });
 });
+
+describe("multi gizmo no-op commit guard", () => {
+  const mockedGetPrimDetails = vi.mocked(getPrimDetails);
+
+  afterEach(() => {
+    renderState.hasAnimated = false;
+    renderState.time = null;
+    gizmoPolicy.timing = "auto";
+    gizmoPolicy.error = null;
+    stage.selectedPaths = [];
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = null;
+    stage.fetchPrimDetails.mockReset();
+    stage.fetchPrimDetails.mockResolvedValue(null);
+    stage.setAttributeValues.mockReset();
+    stage.setAttributeValues.mockResolvedValue(null);
+    stage.setAttributeValuesBatch.mockReset();
+    stage.setAttributeValuesBatch.mockResolvedValue(null);
+    mockedGetPrimDetails.mockClear();
+  });
+
+  function setupTwoPrims(xA = 0, xB = 10) {
+    const group = new THREE.Group();
+    const nodeA = new THREE.Object3D();
+    nodeA.name = "/A";
+    nodeA.matrixAutoUpdate = false;
+    nodeA.matrix.makeTranslation(xA, 0, 0);
+    nodeA.updateMatrixWorld(true);
+    const nodeB = new THREE.Object3D();
+    nodeB.name = "/B";
+    nodeB.matrixAutoUpdate = false;
+    nodeB.matrix.makeTranslation(xB, 0, 0);
+    nodeB.updateMatrixWorld(true);
+    group.add(nodeA, nodeB);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodeA);
+    viewer.loadedGroup = group;
+    const detA = { ...detailsAt(xA), path: "/A" };
+    const detB = { ...detailsAt(xB), path: "/B" };
+    stage.selectedPath = "/A";
+    stage.selectedPaths = ["/A", "/B"];
+    stage.details = detA;
+    stage.fetchPrimDetails.mockImplementation(async (path: string) =>
+      path === "/A" ? detA : path === "/B" ? detB : null,
+    );
+    stage.setAttributeValuesBatch.mockReset();
+    stage.setAttributeValuesBatch.mockResolvedValue(null);
+    stage.setAttributeValues.mockReset();
+    stage.setAttributeValues.mockResolvedValue(null);
+    initGizmo(viewer, () => "translate");
+    return { nodeA, nodeB };
+  }
+
+  it("authors both prims as one batch on a moved multi drag", async () => {
+    setupTwoPrims();
+    gizmoPolicy.kit!.onDragStart!();
+
+    await commit(0, 3);
+    await vi.waitFor(
+      () => {
+        expect(stage.setAttributeValuesBatch).toHaveBeenCalledTimes(1);
+      },
+      { timeout: 1000, interval: 5 },
+    );
+
+    expect(stage.setAttributeValuesBatch.mock.calls[0][0]).toHaveLength(2);
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(gizmoPolicy.kit!.controls.enabled).toBe(true);
+  });
+
+  it("static stage zero-move multi release authors nothing and restores preview/camera controls", async () => {
+    const { nodeA, nodeB } = setupTwoPrims();
+    const beforeA = nodeA.matrix.toArray();
+    const beforeB = nodeB.matrix.toArray();
+    gizmoPolicy.kit!.onDragStart!();
+    stage.setAttributeValuesBatch.mockClear();
+    stage.setAttributeValues.mockClear();
+
+    await commit(0, 0);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    const afterA = nodeA.matrix.toArray();
+    const afterB = nodeB.matrix.toArray();
+    for (let i = 0; i < 16; i++) {
+      expect(afterA[i]).toBeCloseTo(beforeA[i], 6);
+      expect(afterB[i]).toBeCloseTo(beforeB[i], 6);
+    }
+    expect(gizmoPolicy.kit!.controls.enabled).toBe(true);
+    expect(gizmoPolicy.error).toBeNull();
+  });
+
+  it('animated stage timing="default" zero-move release never overwrites authored defaults', async () => {
+    renderState.hasAnimated = true;
+    renderState.time = 15;
+    gizmoPolicy.timing = "default";
+    // Evaluated pose is [10,0,0] while the authored default is [0,0,0].
+    const { nodeA, nodeB } = setupTwoPrims(10, 10);
+    const beforeA = nodeA.matrix.toArray();
+    const beforeB = nodeB.matrix.toArray();
+    gizmoPolicy.kit!.onDragStart!();
+    stage.setAttributeValuesBatch.mockClear();
+    stage.setAttributeValues.mockClear();
+
+    await commit(0, 0);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(stage.setAttributeValuesBatch).not.toHaveBeenCalled();
+    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    const afterA = nodeA.matrix.toArray();
+    const afterB = nodeB.matrix.toArray();
+    for (let i = 0; i < 16; i++) {
+      expect(afterA[i]).toBeCloseTo(beforeA[i], 6);
+      expect(afterB[i]).toBeCloseTo(beforeB[i], 6);
+    }
+    expect(gizmoPolicy.kit!.controls.enabled).toBe(true);
+    expect(mockedGetPrimDetails).not.toHaveBeenCalled();
+  });
+});

@@ -876,6 +876,22 @@ async function handleMultiGizmoCommit(commit: GizmoCommit) {
       latchedMultiStartSceneWorlds,
       endSceneWorlds,
     );
+    const planItems: { path: string; details: PrimDetails; targetLocalMatrix: number[] }[] = [];
+    for (let i = 0; i < paths.length; i++) {
+      const localTransform = detailsList[i].local_transform as number[];
+      if (!matricesClose(targetLocals[i], localTransform)) {
+        planItems.push({
+          path: paths[i],
+          details: detailsList[i],
+          targetLocalMatrix: targetLocals[i],
+        });
+      }
+    }
+    // Nothing moved: skip authoring uncommanded values and dirty layers.
+    if (planItems.length === 0) {
+      if (gizmo) reattachMulti(gizmo, viewer, commit.endWorld);
+      return;
+    }
     const opTime: number | null = transformWriteTime(
       renderState.hasAnimated,
       renderState.time ?? 0,
@@ -893,16 +909,7 @@ async function handleMultiGizmoCommit(commit: GizmoCommit) {
       }
       defaultsMap = new Map(defaults.map((d, i) => [paths[i], d]));
     }
-    const plan = planMultiGizmoWrites(
-      paths.map((path, i) => ({
-        path,
-        details: detailsList[i],
-        targetLocalMatrix: targetLocals[i],
-      })),
-      mode(),
-      opTime,
-      defaultsMap,
-    );
+    const plan = planMultiGizmoWrites(planItems, mode(), opTime, defaultsMap);
     if (!plan.ok) {
       gizmoPolicy.error = plan.error;
       if (gizmo) reattachMulti(gizmo, viewer, commit.endWorld);
