@@ -53,6 +53,13 @@ pub struct RenderNode {
     /// The gprim's `doubleSided` (schema fallback included); `false` for
     /// any prim whose type is not renderable geometry.
     pub double_sided: bool,
+    /// Nearest strict ancestor native instance root when this prim is inside a
+    /// shared instance; `None` on instance roots and ordinary prims.
+    pub instance_root: Option<String>,
+    /// PointInstancer prototype paths, indexed like its synthetic children.
+    pub prototype_paths: Vec<String>,
+    /// Number of `protoIndices` entries selecting each prototype.
+    pub prototype_instance_counts: Vec<usize>,
     pub instances: Vec<[f64; 16]>,
     pub transform: [f64; 16],
     pub visible: bool,
@@ -778,6 +785,13 @@ fn prototype_children(
             prototype_path,
             &synthetic_prims_path,
         )?;
+        let prototype_path_str = prototype_path.to_string();
+        assign_prototype_instance_roots(
+            &mut prototype_children,
+            &synthetic_path,
+            &prototype_path_str,
+            false,
+        );
         children.push(RenderNode {
             path: Arc::from(synthetic_path),
             name: Arc::from(format!("{}{}", PROTO_PREFIX, index)),
@@ -787,6 +801,9 @@ fn prototype_children(
             } else {
                 false
             },
+            instance_root: None,
+            prototype_paths: Vec::new(),
+            prototype_instance_counts: Vec::new(),
             instances,
             // The instance matrices are already in instancer-local
             // space; the prototype's own xform is folded into them.
@@ -919,7 +936,72 @@ fn native_prototype_children(
         }
     };
     rebase_render_paths(&mut raw, prototype_path, instance.path())?;
+    let instance_path = instance.path().to_string();
+    let prototype_path_str = prototype_path.to_string();
+    assign_prototype_instance_roots(&mut raw, &instance_path, &prototype_path_str, true);
     Ok(raw)
+}
+
+/// Maps prototype-local `instance_root` values to the concrete instance after
+/// paths are rebased. `fill_none` tags nodes inside a native instance subtree;
+/// PointInstancer prototype copies keep `None` unless they sit in an inner
+/// native instance.
+fn assign_prototype_instance_roots(
+    nodes: &mut [RenderNode],
+    instance_path: &str,
+    prototype_path: &str,
+    fill_none: bool,
+) {
+    let prototype_prefix = format!("{}/", prototype_path);
+    for node in nodes {
+        match node.instance_root.as_deref() {
+            None => {
+                if fill_none {
+                    node.instance_root = Some(instance_path.to_string());
+                }
+            }
+            Some(root) if root == prototype_path => {
+                node.instance_root = Some(instance_path.to_string());
+            }
+            Some(root) => {
+                if let Some(rest) = root.strip_prefix(&prototype_prefix) {
+                    node.instance_root = Some(format!("{}/{}", instance_path, rest));
+                }
+            }
+        }
+        assign_prototype_instance_roots(
+            &mut node.children,
+            instance_path,
+            prototype_path,
+            fill_none,
+        );
+    }
+}
+
+fn point_instancer_fields(
+    facts: &SkeletonFacts,
+    time: Option<f64>,
+) -> Result<(Vec<String>, Vec<usize>), String> {
+    let SkeletonKind::PointInstancer { prototypes } = &facts.kind else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let instancer = PointInstancer::from_prim_unchecked(facts.prim.clone());
+    let proto_indices = instancer
+        .proto_indices_at(time.map(TimeCode::new))
+        .map_err(stage_err)?
+        .unwrap_or_default();
+    let prototype_paths = prototypes.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    let prototype_instance_counts = prototype_paths
+        .iter()
+        .enumerate()
+        .map(|(index, _)| {
+            proto_indices
+                .iter()
+                .filter(|&&proto_index| proto_index == index as i32)
+                .count()
+        })
+        .collect();
+    Ok((prototype_paths, prototype_instance_counts))
 }
 
 fn render_node_children(
@@ -928,6 +1010,7 @@ fn render_node_children(
     time: Option<f64>,
     ancestor_moves: bool,
     ctx: &mut WalkCtx<'_>,
+    child_instance_root: Option<String>,
 ) -> Result<Vec<RenderNode>, String> {
     match &facts.kind {
         SkeletonKind::PointInstancer { prototypes } => prototype_children(
@@ -948,9 +1031,14 @@ fn render_node_children(
             ctx,
             SubtreeMode::Full,
         ),
-        SkeletonKind::Plain => {
-            render_children(skeleton, &facts.children, time, ancestor_moves, ctx)
-        }
+        SkeletonKind::Plain => render_children_inner(
+            skeleton,
+            &facts.children,
+            time,
+            ancestor_moves,
+            ctx,
+            child_instance_root,
+        ),
     }
 }
 
@@ -961,6 +1049,17 @@ pub(crate) fn render_children(
     ancestor_moves: bool,
     ctx: &mut WalkCtx<'_>,
 ) -> Result<Vec<RenderNode>, String> {
+    render_children_inner(skeleton, children, time, ancestor_moves, ctx, None)
+}
+
+fn render_children_inner(
+    skeleton: &ManifestSkeleton,
+    children: &[Arc<str>],
+    time: Option<f64>,
+    ancestor_moves: bool,
+    ctx: &mut WalkCtx<'_>,
+    parent_instance_root: Option<String>,
+) -> Result<Vec<RenderNode>, String> {
     let mut nodes = Vec::new();
     for child in children {
         let facts = skeleton
@@ -970,11 +1069,18 @@ pub(crate) fn render_children(
         let deforms = facts.renders_geometry && facts.self_deforms;
         let moves = ancestor_moves || facts.self_moves;
         let transform = node_transform(facts, time, ctx.transforms, ctx.queries)?;
+        let is_instance = matches!(facts.kind, SkeletonKind::NativeInstance { .. });
+        let child_instance_root = if is_instance {
+            Some(child.to_string())
+        } else {
+            parent_instance_root.clone()
+        };
         if facts.excluded {
             // Purpose proxy/guide is a cached fact: the prim itself emits
             // nothing and its descendants flatten up with its transform
             // composed in — but they still need this call's sampling.
-            let mut descendants = render_node_children(skeleton, facts, time, moves, ctx)?;
+            let mut descendants =
+                render_node_children(skeleton, facts, time, moves, ctx, child_instance_root)?;
             for descendant in &mut descendants {
                 descendant.transform = (transform * gf::Mat4d(descendant.transform)).0;
             }
@@ -985,7 +1091,9 @@ pub(crate) fn render_children(
         // only stands in when the build proved nothing on the render path
         // samples it.
         let visible = node_visible(facts, time, false)?;
-        let node_children = render_node_children(skeleton, facts, time, moves, ctx)?;
+        let node_children =
+            render_node_children(skeleton, facts, time, moves, ctx, child_instance_root)?;
+        let (prototype_paths, prototype_instance_counts) = point_instancer_fields(facts, time)?;
         let node = RenderNode {
             material: facts.material.clone(),
             double_sided: facts.double_sided,
@@ -995,6 +1103,9 @@ pub(crate) fn render_children(
             type_name: facts.type_name.clone(),
             animated: deforms || moves,
             geometry_animated: deforms,
+            instance_root: parent_instance_root.clone(),
+            prototype_paths,
+            prototype_instance_counts,
             instances: Vec::new(),
             transform: transform.0,
             visible,
@@ -1036,6 +1147,38 @@ pub(crate) fn delta_children(
     force: bool,
     vis: bool,
 ) -> Result<Vec<RenderNode>, String> {
+    delta_children_inner(
+        skeleton,
+        children,
+        time,
+        ctx,
+        DeltaWalkOptions {
+            ancestor_moves,
+            force,
+            vis,
+            parent_instance_root: None,
+        },
+    )
+}
+
+struct DeltaWalkOptions {
+    ancestor_moves: bool,
+    force: bool,
+    vis: bool,
+    parent_instance_root: Option<String>,
+}
+
+fn delta_children_inner(
+    skeleton: &ManifestSkeleton,
+    children: &[Arc<str>],
+    time: Option<f64>,
+    ctx: &mut WalkCtx<'_>,
+    opts: DeltaWalkOptions,
+) -> Result<Vec<RenderNode>, String> {
+    let parent_instance_root = opts.parent_instance_root;
+    let force = opts.force;
+    let vis = opts.vis;
+    let ancestor_moves = opts.ancestor_moves;
     let mut nodes = Vec::with_capacity(children.len());
     for child in children {
         let facts = skeleton
@@ -1049,6 +1192,12 @@ pub(crate) fn delta_children(
         }
         let moves = ancestor_moves || facts.self_moves;
         let transform = node_transform(facts, time, ctx.transforms, ctx.queries)?;
+        let is_instance = matches!(facts.kind, SkeletonKind::NativeInstance { .. });
+        let child_instance_root = if is_instance {
+            Some(child.to_string())
+        } else {
+            parent_instance_root.clone()
+        };
         if facts.excluded {
             // The lift composes this transform into the descendants' local
             // matrices, so its own motion forces the whole level along; its
@@ -1058,10 +1207,13 @@ pub(crate) fn delta_children(
                 skeleton,
                 facts,
                 time,
-                moves,
                 ctx,
-                force || facts.self_moves || facts.self_visibility_animated,
-                vis,
+                DeltaWalkOptions {
+                    ancestor_moves: moves,
+                    force: force || facts.self_moves || facts.self_visibility_animated,
+                    vis,
+                    parent_instance_root: child_instance_root,
+                },
             )?;
             for descendant in &mut descendants {
                 descendant.transform = (transform * gf::Mat4d(descendant.transform)).0;
@@ -1077,11 +1229,15 @@ pub(crate) fn delta_children(
             skeleton,
             facts,
             time,
-            moves,
             ctx,
-            false,
-            vis || facts.self_visibility_animated,
+            DeltaWalkOptions {
+                ancestor_moves: moves,
+                force: false,
+                vis: vis || facts.self_visibility_animated,
+                parent_instance_root: child_instance_root,
+            },
         )?;
+        let (prototype_paths, prototype_instance_counts) = point_instancer_fields(facts, time)?;
         let node = RenderNode {
             material: facts.material.clone(),
             double_sided: facts.double_sided,
@@ -1091,6 +1247,9 @@ pub(crate) fn delta_children(
             type_name: facts.type_name.clone(),
             animated: deforms || moves,
             geometry_animated: deforms,
+            instance_root: parent_instance_root.clone(),
+            prototype_paths,
+            prototype_instance_counts,
             instances: Vec::new(),
             transform: transform.0,
             visible,
@@ -1105,17 +1264,16 @@ fn delta_node_children(
     skeleton: &ManifestSkeleton,
     facts: &SkeletonFacts,
     time: Option<f64>,
-    ancestor_moves: bool,
     ctx: &mut WalkCtx<'_>,
-    force: bool,
-    vis: bool,
+    opts: DeltaWalkOptions,
 ) -> Result<Vec<RenderNode>, String> {
     match &facts.kind {
         SkeletonKind::PointInstancer { prototypes } => {
             // emit_all: the frontend hides a delta instancer's absent
             // synthetic children, so whenever the instancer node itself is
             // in the delta every currently-drawn child must come along.
-            let emit_all = force || facts.self_moves || facts.self_visibility_animated || vis;
+            let emit_all =
+                opts.force || facts.self_moves || facts.self_visibility_animated || opts.vis;
             if !emit_all && !prototypes.iter().any(|path| skeleton.signal(path.as_str())) {
                 return Ok(Vec::new());
             }
@@ -1124,9 +1282,9 @@ fn delta_node_children(
                 &facts.prim,
                 prototypes,
                 time,
-                ancestor_moves,
+                opts.ancestor_moves,
                 ctx,
-                vis,
+                opts.vis,
             )
         }
         SkeletonKind::NativeInstance { prototype } => {
@@ -1145,22 +1303,14 @@ fn delta_node_children(
                 &facts.prim,
                 prototype.as_ref(),
                 time,
-                ancestor_moves,
+                opts.ancestor_moves,
                 ctx,
                 SubtreeMode::DeltaFiltered {
-                    vis: vis || force || root_vis,
+                    vis: opts.vis || opts.force || root_vis,
                 },
             )
         }
-        SkeletonKind::Plain => delta_children(
-            skeleton,
-            &facts.children,
-            time,
-            ancestor_moves,
-            ctx,
-            force,
-            vis,
-        ),
+        SkeletonKind::Plain => delta_children_inner(skeleton, &facts.children, time, ctx, opts),
     }
 }
 

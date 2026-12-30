@@ -19,9 +19,11 @@ import { nextFrameTime, shouldRenderFrame } from "#lib/three/fpsLimiter.js";
 import { configureTextureSupport } from "#lib/render/textureLoaders.js";
 import type { CameraInfo, LightInfo } from "#lib/stage/types.js";
 import { gpuNameFromRenderer } from "#lib/three/gpuName.js";
+import { computeOrbitPivotCenter, isOrbitPress } from "#lib/render/orbitTarget.js";
 
 // Same threshold as OrbitControls' motion check, so its per-frame lookAt / spherical round-trip noise does not count as movement.
 const CAMERA_POSE_EPSILON = 1e-6;
+const orbitPivotScratch = new THREE.Vector3();
 
 export class RendererKit {
   canvas: HTMLCanvasElement | null = null;
@@ -35,6 +37,8 @@ export class RendererKit {
   boxHelper = $state.raw<THREE.Box3Helper | null>(null);
   selectionHelper = $state.raw<THREE.Box3Helper | null>(null);
   selectedNode = $state.raw<any | null>(null);
+  orbitDragging = false;
+  orbitNodesProvider: (() => THREE.Object3D[]) | null = null;
 
   dirLight = $state.raw<THREE.DirectionalLight | null>(null);
   ambientLight = $state.raw<THREE.AmbientLight | null>(null);
@@ -107,6 +111,9 @@ export class RendererKit {
 
   // Internal loop state
   private animationFrameId: number = 0;
+  private orbitButton = -1;
+  private orbitPointerId = -1;
+  private removeOrbitListeners: (() => void) | null = null;
   private lastFrameTime = 0;
   private lastNavTime = performance.now();
   private lastRenderCamera: THREE.Camera | null = null;
@@ -200,6 +207,43 @@ export class RendererKit {
         orig_rotateUp(controlsState.invertMouseY ? -angle : angle);
       };
     }
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (this.orbitDragging || !this.controls) return;
+      const mouseButtons = this.controls.mouseButtons;
+      const mapped = {
+        LEFT: mouseButtons?.LEFT ?? -1,
+        MIDDLE: mouseButtons?.MIDDLE ?? -1,
+        RIGHT: mouseButtons?.RIGHT ?? -1,
+      };
+      if (isOrbitPress(e.button, mapped, e)) {
+        this.orbitDragging = true;
+        this.orbitButton = e.button;
+        this.orbitPointerId = e.pointerId;
+      }
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerId === this.orbitPointerId && e.button === this.orbitButton) {
+        this.orbitDragging = false;
+        this.orbitButton = -1;
+        this.orbitPointerId = -1;
+      }
+    };
+    const clearOrbit = () => {
+      this.orbitDragging = false;
+      this.orbitButton = -1;
+      this.orbitPointerId = -1;
+    };
+    canvas.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", clearOrbit);
+    window.addEventListener("blur", clearOrbit);
+    this.removeOrbitListeners = () => {
+      canvas.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", clearOrbit);
+      window.removeEventListener("blur", clearOrbit);
+    };
 
     this.gridHelper = new THREE.GridHelper(100, 100, 0x888888, 0x444444);
     this.gridHelper.visible = this.showGrid;
@@ -370,6 +414,16 @@ export class RendererKit {
     }
     this.lastNavTime = performance.now();
 
+    if (this.orbitDragging && this.controls && this.camera && this.activeCameraIndex < 0) {
+      const nodes = this.orbitNodesProvider
+        ? this.orbitNodesProvider()
+        : this.selectedNode
+          ? [this.selectedNode]
+          : [];
+      const pivot = computeOrbitPivotCenter(nodes, orbitPivotScratch);
+      if (pivot) this.controls.target.copy(pivot);
+    }
+
     const controlsChanged = this.controls ? this.controls.update() : false;
     if (this.stats) this.stats.update();
     if (this.showBoundingBox && this.loadedGroup) {
@@ -442,6 +496,11 @@ export class RendererKit {
 
   public dispose() {
     if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+    this.removeOrbitListeners?.();
+    this.removeOrbitListeners = null;
+    this.orbitDragging = false;
+    this.orbitButton = -1;
+    this.orbitPointerId = -1;
     if (this.renderer) this.renderer.dispose();
     if (this.resizeObserver) this.resizeObserver.disconnect();
   }

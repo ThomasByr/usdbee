@@ -54,6 +54,20 @@ export function bindSelectionBox(viewer: SelectionTarget, node: THREE.Object3D |
   viewer.scene.add(viewer.selectionHelper);
 }
 
+export function syncStageSelectionBox(
+  viewer: SelectionTarget & { loadedGroup: THREE.Object3D | null },
+  selectedPath: string | null,
+  resolveNode?: (path: string) => THREE.Object3D | null,
+): void {
+  const node = selectedPath
+    ? resolveNode
+      ? resolveNode(selectedPath)
+      : (viewer.loadedGroup?.getObjectByName(selectedPath) ?? null)
+    : null;
+  if (viewer.selectedNode === node && (node === null || viewer.selectionHelper !== null)) return;
+  bindSelectionBox(viewer, node);
+}
+
 export function installPlaybackDriver(viewer: RendererKit) {
   // Task 6 playback driver: the render loop advances the stage playhead
   // in USD time codes. The seconds -> time-code rate conversion lives

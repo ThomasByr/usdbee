@@ -30,6 +30,7 @@ import {
   syncSceneLights,
   type SceneLightSettings,
 } from "./sceneIntegration";
+import { syncStageSelectionBox } from "./sceneIntegration.js";
 import type { AudioSourceInfo, CameraInfo, LightInfo, PreviewSurface } from "../stage/types";
 import { clearUdimAtlases, convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 import { loadCachedTexture } from "./textureCache";
@@ -2792,5 +2793,57 @@ describe("syncGraphicsSettings reactivity", () => {
     syncGraphicsSettings(kit);
 
     expect(groupReads).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("syncStageSelectionBox", () => {
+  function selectionViewer() {
+    const loadedGroup = new THREE.Group();
+    const boxNode = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    boxNode.name = "/World/Box";
+    loadedGroup.add(boxNode);
+    const otherNode = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    otherNode.name = "/World/Other";
+    loadedGroup.add(otherNode);
+    const viewer = {
+      scene: new THREE.Scene(),
+      loadedGroup,
+      selectedNode: null as THREE.Object3D | null,
+      selectionHelper: null as THREE.Box3Helper | null,
+    };
+    return { viewer, boxNode, otherNode };
+  }
+
+  it("binds a valid path and is idempotent for the same node", () => {
+    const { viewer, boxNode } = selectionViewer();
+
+    syncStageSelectionBox(viewer, "/World/Box");
+    expect(viewer.selectedNode).toBe(boxNode);
+    const firstHelper = viewer.selectionHelper;
+    expect(firstHelper).not.toBeNull();
+    expect(firstHelper!.box.isEmpty()).toBe(false);
+
+    syncStageSelectionBox(viewer, "/World/Box");
+    expect(viewer.selectionHelper).toBe(firstHelper);
+  });
+
+  it("switches node, clears on null, and honors a custom resolver", () => {
+    const { viewer, otherNode } = selectionViewer();
+
+    syncStageSelectionBox(viewer, "/World/Box");
+    syncStageSelectionBox(viewer, "/World/Other");
+    expect(viewer.selectedNode).toBe(otherNode);
+    expect(viewer.selectionHelper).not.toBeNull();
+
+    syncStageSelectionBox(viewer, null);
+    expect(viewer.selectedNode).toBeNull();
+    expect(viewer.selectionHelper).toBeNull();
+
+    const fresh = selectionViewer();
+    const resolve = vi.fn(() => otherNode);
+    syncStageSelectionBox(fresh.viewer, "/Custom/Path", resolve);
+    expect(resolve).toHaveBeenCalledWith("/Custom/Path");
+    expect(fresh.viewer.selectedNode).toBe(otherNode);
+    expect(fresh.viewer.selectionHelper).not.toBeNull();
   });
 });

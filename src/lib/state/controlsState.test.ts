@@ -167,3 +167,35 @@ describe("gizmo space toggle keybinding", () => {
     expect(controlsState.keybindings.gizmoToggleSpace).toBe("x");
   });
 });
+
+describe("selectionModifier preference", () => {
+  it("defaults to mod", () => {
+    expect(controlsState.selectionModifier).toBe("mod");
+  });
+
+  it("round-trips through usdbee_controls", () => {
+    controlsState.selectionModifier = "alt";
+    saveControlPreferences();
+
+    controlsState.selectionModifier = "mod";
+    loadControlPreferences();
+
+    expect(controlsState.selectionModifier).toBe("alt");
+  });
+
+  it("rejects an unknown stored selection modifier", () => {
+    localStorage.setItem("usdbee_controls", JSON.stringify({ selectionModifier: "shift" }));
+
+    loadControlPreferences();
+
+    expect(controlsState.selectionModifier).toBe("mod");
+  });
+
+  it("reset restores mod", () => {
+    controlsState.selectionModifier = "alt";
+
+    resetControls();
+
+    expect(controlsState.selectionModifier).toBe("mod");
+  });
+});

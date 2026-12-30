@@ -2,6 +2,7 @@
   import type { PrimNode } from "#lib/stage/types.js";
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import { collectPaths, filterTree } from "#lib/stage/treeUtils.js";
+  import { shouldClearSelectionFromTreeClick } from "#lib/render/viewportPicking.js";
   import { untrack } from "svelte";
   import {
     OVERSCAN,
@@ -100,6 +101,18 @@
   function onScroll(event: Event) {
     scrollTop = (event.currentTarget as HTMLDivElement).scrollTop;
   }
+
+  function onTreeBackgroundClick(event: MouseEvent) {
+    const target = event.target instanceof Element ? event.target : null;
+    const insideRow = !!target?.closest(".tree-node-label");
+    const el = event.currentTarget as HTMLElement;
+    if (
+      shouldClearSelectionFromTreeClick(insideRow, event.offsetX, el.clientWidth) &&
+      stageState.selectedPath !== null
+    ) {
+      stageState.deselectPrim();
+    }
+  }
 </script>
 
 <div style="display: flex; flex-direction: column; height: 100%;">
@@ -138,6 +151,7 @@
     bind:clientHeight={viewportHeight}
     onscroll={onScroll}
     onkeydown={onScrollKey}
+    onclick={onTreeBackgroundClick}
   >
     {#if stageState.status === "ready"}
       {#if stageState.treeError}

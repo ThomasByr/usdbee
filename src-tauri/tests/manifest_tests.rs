@@ -1770,3 +1770,98 @@ def NurbsCurves \"Static\"\n{\n\
         "a static curve stays unflagged"
     );
 }
+
+#[test]
+fn render_manifest_marks_instance_root_only_for_descendants() {
+    let nodes = open_fixture_manifest("instanced.usda", None);
+    let instance_root = expect(&nodes, "/Scene/WheelA");
+    let descendant = expect(&nodes, "/Scene/WheelA/Wheel");
+    let ordinary = expect(&nodes, "/Scene");
+
+    let instance_root_json = serde_json::to_value(instance_root).expect("node should serialize");
+    assert_eq!(
+        instance_root_json.get("instance_root"),
+        Some(&serde_json::Value::Null),
+        "an instance root is not inside another instance"
+    );
+    let descendant_json = serde_json::to_value(descendant).expect("node should serialize");
+    assert_eq!(
+        descendant_json.get("instance_root"),
+        Some(&serde_json::json!("/Scene/WheelA")),
+        "a prototype descendant names its strict instance ancestor"
+    );
+    let ordinary_json = serde_json::to_value(ordinary).expect("node should serialize");
+    assert_eq!(
+        ordinary_json.get("instance_root"),
+        Some(&serde_json::Value::Null),
+        "an ordinary prim has no instance root"
+    );
+}
+
+#[test]
+fn render_manifest_lists_prototype_paths_and_counts_for_point_instancer() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let path = dir.path().join("point_instancer.usda");
+    std::fs::write(
+        &path,
+        "#usda 1.0\n\
+(\n\
+    defaultPrim = \"World\"\n\
+)\n\
+def Xform \"World\"\n\
+{\n\
+    def PointInstancer \"Inst\"\n\
+    {\n\
+        point3f[] positions = [(0, 0, 0), (2, 0, 0)]\n\
+        int[] protoIndices = [0, 0]\n\
+        rel prototypes = [</World/Inst/Proto>]\n\
+        def Xform \"Proto\"\n\
+        {\n\
+            def Mesh \"Mesh\"\n\
+            {\n\
+                int[] faceVertexCounts = [3]\n\
+                int[] faceVertexIndices = [0, 1, 2]\n\
+                point3f[] points = [(-1, 0, 0), (1, 0, 0), (0, 1, 0)]\n\
+            }\n\
+        }\n\
+    }\n\
+    def Xform \"Plain\"\n\
+    {\n\
+    }\n\
+}\n",
+    )
+    .expect("fixture should be written");
+    let (stage, info) = open_stage(&path).expect("point instancer stage should open");
+    assert!(
+        info.composition_errors.is_empty(),
+        "composition errors: {:?}",
+        info.composition_errors
+    );
+    let nodes = serialize_render_manifest(&stage, None).expect("manifest should serialize");
+    let instancer = expect(&nodes, "/World/Inst");
+    assert_eq!(instancer.type_name.as_ref(), "PointInstancer");
+    let plain = expect(&nodes, "/World/Plain");
+
+    let instancer_json = serde_json::to_value(instancer).expect("node should serialize");
+    assert_eq!(
+        instancer_json.get("prototype_paths"),
+        Some(&serde_json::json!(["/World/Inst/Proto"])),
+        "prototype paths match the synthetic child index order"
+    );
+    assert_eq!(
+        instancer_json.get("prototype_instance_counts"),
+        Some(&serde_json::json!([2])),
+        "counts count protoIndices entries per prototype"
+    );
+    let plain_json = serde_json::to_value(plain).expect("node should serialize");
+    assert_eq!(
+        plain_json.get("prototype_paths"),
+        Some(&serde_json::json!([])),
+        "non-instancers carry no prototype paths"
+    );
+    assert_eq!(
+        plain_json.get("prototype_instance_counts"),
+        Some(&serde_json::json!([])),
+        "non-instancers carry no prototype counts"
+    );
+}

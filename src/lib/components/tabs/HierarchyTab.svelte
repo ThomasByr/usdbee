@@ -2,13 +2,10 @@
   import * as THREE from "three";
   import PrimTree from "#lib/components/stage/PrimTree.svelte";
   import PropertyInspector from "#lib/components/stage/PropertyInspector.svelte";
-  import { stageState } from "#lib/stage/stageState.svelte.js";
   import { bindSelectionBox } from "#lib/render/sceneIntegration.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
 
   let { viewer }: { viewer: RendererKit } = $props();
-
-  let selectedNodeId = $state<string | null>(null);
 
   // Rust-path objects are named by their exact prim path.
   function highlightPrimObject(path: string) {
@@ -22,16 +19,6 @@
 
   function updateSelection(node: any) {
     if (!viewer.scene) return;
-
-    // Toggle off if already selected
-    if (node && selectedNodeId === node.uuid) {
-      selectedNodeId = null;
-      bindSelectionBox(viewer, null);
-      stageState.deselectPrim();
-      return;
-    }
-
-    selectedNodeId = node ? node.uuid : null;
     bindSelectionBox(viewer, node ?? null);
   }
 </script>

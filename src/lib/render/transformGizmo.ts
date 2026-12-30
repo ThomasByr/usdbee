@@ -129,6 +129,10 @@ export class TransformGizmo {
     this.controls.setScaleSnap(opts.scaleSnap);
   }
 
+  get isHoveringAxis(): boolean {
+    return this.controls.axis != null;
+  }
+
   detach(): void {
     this.controls.detach();
   }

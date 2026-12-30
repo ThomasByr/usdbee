@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onUsdStageChanged } from "#lib/platform/events.js";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
   import { tabsState } from "#lib/state/tabsState.svelte.js";
   import { recentFiles } from "#lib/state/recentFiles.svelte.js";
@@ -20,6 +20,7 @@
     syncGraphicsSettings,
     syncLightRig,
     syncSceneLights,
+    syncStageSelectionBox,
   } from "#lib/render/sceneIntegration.js";
   import {
     disposeGizmo,
@@ -30,7 +31,17 @@
     initGizmo,
   } from "#lib/render/gizmoCommit.svelte.js";
   import { snapFieldValues } from "#lib/render/gizmoSettings.js";
+  import { getSceneManifest } from "#lib/platform/commands.js";
+  import { createSurfaceTintApplier } from "#lib/render/hoverHighlight.js";
+  import {
+    firstPickableIntersection,
+    isPickClick,
+    isSelectionModifierHeld,
+    pointerToNdc,
+    targetForRenderPath,
+  } from "#lib/render/viewportPicking.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
+  import type { PrimNode, RenderNode } from "#lib/stage/types.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
   import { requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
   import { controlsState } from "#lib/state/controlsState.svelte.js";
@@ -65,6 +76,18 @@
   } = $props();
 
   let canvas: HTMLCanvasElement;
+
+  let manifestCache = $state<RenderNode[] | null>(null);
+  let manifestCacheStage = $state<number | null>(null);
+  let manifestCacheTreeRef = $state<PrimNode[] | null>(null);
+
+  function getCachedManifest(): RenderNode[] | null {
+    return manifestCache &&
+      manifestCacheStage === stageState.activeStageId &&
+      manifestCacheTreeRef === stageState.tree
+      ? manifestCache
+      : null;
+  }
 
   const gizmoGate = $derived(getGizmoGate());
   const gizmoMessage = $derived(getGizmoError() ?? gizmoGate.message);
@@ -192,6 +215,203 @@
         requestShadowUpdate();
       }
     }
+  });
+
+  $effect(() => {
+    const stageId = stageState.activeStageId;
+    const treeRef = stageState.tree;
+    if (!stageId) {
+      manifestCache = null;
+      manifestCacheStage = null;
+      manifestCacheTreeRef = null;
+      return;
+    }
+    if (manifestCache && manifestCacheStage === stageId && manifestCacheTreeRef === treeRef) return;
+    let alive = true;
+    void getSceneManifest(
+      stageId,
+      untrack(() => renderState.time ?? 0),
+    )
+      .then((manifest) => {
+        if (!alive) return;
+        manifestCache = manifest;
+        manifestCacheStage = stageId;
+        manifestCacheTreeRef = treeRef;
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  });
+
+  $effect(() => {
+    const selectedPath = stageState.selectedPath;
+    void stageState.activeStageId;
+    void stageState.tree;
+    void viewer.loadedGroup;
+    syncStageSelectionBox(viewer, selectedPath);
+  });
+
+  $effect(() => {
+    const kitRenderer = viewer.renderer;
+    if (!kitRenderer) return;
+    const canvasEl = kitRenderer.domElement;
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const applier = createSurfaceTintApplier();
+    const prevCursor = canvasEl.style.cursor;
+    let downX = 0;
+    let downY = 0;
+    let downButton = -1;
+    let downModifierHeld = false;
+    let pickSeq = 0;
+    let hoverRaf = 0;
+    let hoverX = 0;
+    let hoverY = 0;
+    let pointerInside = false;
+    let armed = false;
+
+    const overGizmoOrDragging = () =>
+      (gizmoPolicy.kit?.controls.dragging ?? false) || (gizmoPolicy.kit?.isHoveringAxis ?? false);
+
+    const clearHoverNow = () => {
+      armed = false;
+      if (hoverRaf !== 0) {
+        cancelAnimationFrame(hoverRaf);
+        hoverRaf = 0;
+      }
+      if (applier.clear()) requestShadowUpdate();
+      canvasEl.style.cursor = prevCursor;
+    };
+
+    const runHover = () => {
+      hoverRaf = 0;
+      if (!armed || !pointerInside) {
+        clearHoverNow();
+        return;
+      }
+      if (overGizmoOrDragging()) {
+        if (applier.clear()) requestShadowUpdate();
+        return;
+      }
+      const loadedGroup = viewer.loadedGroup;
+      const camera = viewer.camera;
+      const manifest = getCachedManifest();
+      if (!loadedGroup || !camera || !manifest) {
+        if (applier.clear()) requestShadowUpdate();
+        return;
+      }
+      const [nx, ny] = pointerToNdc(hoverX, hoverY, canvasEl.getBoundingClientRect());
+      ndc.set(nx, ny);
+      raycaster.setFromCamera(ndc, camera);
+      const first = firstPickableIntersection(
+        raycaster.intersectObjects(loadedGroup.children, true),
+        loadedGroup,
+      );
+      const target = first ? targetForRenderPath(first.renderPath, manifest, true, first.instanceId) : null;
+      const node = target ? (loadedGroup.getObjectByName(target.path) ?? null) : null;
+      if (applier.apply(node)) requestShadowUpdate();
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      hoverX = e.clientX;
+      hoverY = e.clientY;
+      pointerInside = true;
+      const held = isSelectionModifierHeld(e, controlsState.selectionModifier);
+      armed = held;
+      canvasEl.style.cursor = held ? "crosshair" : prevCursor;
+      if (!held) {
+        if (applier.clear()) requestShadowUpdate();
+        return;
+      }
+      if (hoverRaf === 0) hoverRaf = requestAnimationFrame(runHover);
+    };
+
+    const onPointerLeave = () => {
+      pointerInside = false;
+      clearHoverNow();
+    };
+
+    const onKeyChange = (e: KeyboardEvent) => {
+      const held = isSelectionModifierHeld(e, controlsState.selectionModifier);
+      if (!held && armed) {
+        clearHoverNow();
+      } else if (held && !armed && pointerInside) {
+        armed = true;
+        canvasEl.style.cursor = "crosshair";
+        if (hoverRaf === 0) hoverRaf = requestAnimationFrame(runHover);
+      }
+    };
+
+    const onWindowBlur = () => {
+      pointerInside = false;
+      downButton = -1;
+      downModifierHeld = false;
+      clearHoverNow();
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+      downButton = e.button;
+      downModifierHeld = isSelectionModifierHeld(e, controlsState.selectionModifier);
+    };
+
+    async function runPick(clientX: number, clientY: number, seq: number) {
+      const stageId = stageState.activeStageId;
+      const loadedGroup = viewer.loadedGroup;
+      const camera = viewer.camera;
+      if (!stageId || !loadedGroup || !camera) return;
+      const [nx, ny] = pointerToNdc(clientX, clientY, canvasEl.getBoundingClientRect());
+      ndc.set(nx, ny);
+      raycaster.setFromCamera(ndc, camera);
+      const first = firstPickableIntersection(
+        raycaster.intersectObjects(loadedGroup.children, true),
+        loadedGroup,
+      );
+      const cached = getCachedManifest();
+      const manifest = cached ?? (await getSceneManifest(stageId, renderState.time ?? 0).catch(() => null));
+      if (seq !== pickSeq || stageState.activeStageId !== stageId) return;
+      if (!manifest) return;
+      const target = first ? targetForRenderPath(first.renderPath, manifest, true, first.instanceId) : null;
+      if (!target) {
+        stageState.deselectPrim();
+      } else {
+        await stageState.selectPrim(target.path);
+      }
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      const dx = e.clientX - downX;
+      const dy = e.clientY - downY;
+      const upModifierHeld = isSelectionModifierHeld(e, controlsState.selectionModifier);
+      if (!isPickClick(dx, dy, downButton, overGizmoOrDragging(), downModifierHeld && upModifierHeld)) return;
+      const seq = ++pickSeq;
+      void runPick(e.clientX, e.clientY, seq);
+    };
+
+    canvasEl.addEventListener("pointermove", onPointerMove);
+    canvasEl.addEventListener("pointerleave", onPointerLeave);
+    canvasEl.addEventListener("pointerdown", onPointerDown);
+    canvasEl.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("keydown", onKeyChange);
+    window.addEventListener("keyup", onKeyChange);
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      canvasEl.removeEventListener("pointermove", onPointerMove);
+      canvasEl.removeEventListener("pointerleave", onPointerLeave);
+      canvasEl.removeEventListener("pointerdown", onPointerDown);
+      canvasEl.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("keydown", onKeyChange);
+      window.removeEventListener("keyup", onKeyChange);
+      window.removeEventListener("blur", onWindowBlur);
+      if (hoverRaf !== 0) {
+        cancelAnimationFrame(hoverRaf);
+        hoverRaf = 0;
+      }
+      canvasEl.style.cursor = prevCursor;
+      if (applier.clear()) requestShadowUpdate();
+    };
   });
 
   onMount(() => {

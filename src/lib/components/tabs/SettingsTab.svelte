@@ -20,6 +20,7 @@
   import { onMount } from "svelte";
   import { DEV_RESTART_COMMAND, isDevRuntime, restartApp } from "#lib/utils/appRestart.js";
   import { gpuState, loadGpuStatus, setGpuMode, type GpuMode } from "#lib/state/gpuState.svelte.js";
+  import type { SelectionModifier } from "#lib/render/viewportPicking.js";
 
   // Display names for the binding keys; the keys themselves stay camelCase.
   const KEY_LABELS: Record<string, string> = {
@@ -55,6 +56,11 @@
     { value: "rotate", label: "Rotate" },
     { value: "pan", label: "Pan" },
     { value: "zoom", label: "Zoom" },
+  ];
+
+  const SELECTION_MODIFIER_OPTIONS = [
+    { value: "mod", label: "Ctrl/Cmd (Mod)" },
+    { value: "alt", label: "Alt" },
   ];
 
   let {
@@ -285,6 +291,24 @@
           saveControlPreferences();
         }}
         ariaLabel="Right Button"
+        style="width: auto"
+      />
+    </div>
+    <div
+      data-testid="selection-modifier"
+      title="Hold to preview and click-select prims in the viewport. Shift is reserved for camera movement."
+      style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; font-size: 13px;"
+    >
+      <span>Viewport Selection</span>
+      <Dropdown
+        compact
+        value={controlsState.selectionModifier}
+        options={SELECTION_MODIFIER_OPTIONS}
+        onchange={(v) => {
+          controlsState.selectionModifier = v as SelectionModifier;
+          saveControlPreferences();
+        }}
+        ariaLabel="Viewport Selection"
         style="width: auto"
       />
     </div>

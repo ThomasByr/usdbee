@@ -10,6 +10,7 @@ import * as THREE from "three";
 import { RendererKit } from "./RendererKit.svelte";
 import * as frameDiag from "#lib/perf/frameDiag.js";
 import { viewerSettings } from "#lib/state/viewerSettings.svelte.js";
+import { controlsState } from "#lib/state/controlsState.svelte.js";
 import { consumeShadowUpdate, requestShadowUpdate } from "./shadowMapUpdate";
 
 function makeKit(playing: boolean, controlsChanged = false) {
@@ -400,5 +401,127 @@ describe("frame diagnostics logging", () => {
     } finally {
       tableSpy.mockRestore();
     }
+  });
+});
+
+describe("orbit around selection", () => {
+  function makeOrbitKit() {
+    const kit = new RendererKit();
+    kit.scene = new THREE.Scene();
+    kit.camera = new THREE.PerspectiveCamera();
+    kit.camera.position.set(0, 0, 20);
+    kit.camera.lookAt(0, 0, 0);
+    kit.camera.updateMatrixWorld();
+    const shadowMap = { autoUpdate: true, needsUpdate: false };
+    kit.renderer = {
+      render: vi.fn(() => {
+        shadowMap.needsUpdate = false;
+      }),
+      setSize: vi.fn(),
+      shadowMap,
+    } as unknown as THREE.WebGLRenderer;
+    const target = new THREE.Vector3();
+    kit.controls = {
+      target,
+      mouseButtons: {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      },
+      update: vi.fn(() => true),
+      enabled: true,
+    } as unknown as RendererKit["controls"];
+    kit.selectedNode = null;
+    kit.selectionHelper = null;
+    kit.isPlayingAnim = false;
+    return { kit, target };
+  }
+
+  it("copies the selection center into the orbit target only during a drag", () => {
+    const { kit, target } = makeOrbitKit();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    mesh.position.set(10, 2, -5);
+    kit.scene.add(mesh);
+    kit.selectedNode = mesh;
+
+    kit.orbitDragging = true;
+    frame(kit);
+
+    expect(target.x).toBeCloseTo(10, 6);
+    expect(target.y).toBeCloseTo(2, 6);
+    expect(target.z).toBeCloseTo(-5, 6);
+  });
+
+  it("keeps the orbit target untouched outside an active drag", () => {
+    const { kit, target } = makeOrbitKit();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    mesh.position.set(10, 2, -5);
+    kit.scene.add(mesh);
+    kit.selectedNode = mesh;
+
+    frame(kit);
+    frame(kit);
+
+    expect(target.toArray()).toEqual([0, 0, 0]);
+  });
+
+  it("moves the target with WASD after an orbit ends without snapping back", () => {
+    const { kit, target } = makeOrbitKit();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    mesh.position.set(10, 2, -5);
+    kit.scene.add(mesh);
+    kit.selectedNode = mesh;
+    kit.orbitDragging = true;
+    frame(kit);
+    const orbitCenter = target.clone();
+
+    kit.orbitDragging = false;
+    const beforeCam = kit.camera.position.clone();
+    const beforeTarget = target.clone();
+    kit.keysPressed.add(controlsState.keybindings.forward);
+    frame(kit);
+    frame(kit);
+    kit.keysPressed.clear();
+
+    const cameraDelta = kit.camera.position.clone().sub(beforeCam);
+    const targetDelta = target.clone().sub(beforeTarget);
+    expect(cameraDelta.length()).toBeGreaterThan(0);
+    expect(targetDelta.x).toBeCloseTo(cameraDelta.x, 6);
+    expect(targetDelta.y).toBeCloseTo(cameraDelta.y, 6);
+    expect(targetDelta.z).toBeCloseTo(cameraDelta.z, 6);
+    expect(target.distanceTo(orbitCenter)).toBeGreaterThan(0);
+  });
+
+  it("uses orbitNodesProvider over selectedNode", () => {
+    const { kit, target } = makeOrbitKit();
+    const meshA = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    const meshB = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    meshB.position.set(4, 0, 0);
+    kit.scene.add(meshA);
+    kit.scene.add(meshB);
+    kit.selectedNode = meshA;
+    kit.orbitNodesProvider = () => [meshA, meshB];
+
+    kit.orbitDragging = true;
+    frame(kit);
+
+    expect(target.x).toBeCloseTo(2, 6);
+    expect(target.y).toBeCloseTo(0, 6);
+    expect(target.z).toBeCloseTo(0, 6);
+  });
+
+  it("ignores orbit tracking while a USD camera is active", () => {
+    const { kit, target } = makeOrbitKit();
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    mesh.position.set(10, 2, -5);
+    kit.scene.add(mesh);
+    kit.selectedNode = mesh;
+    kit.orbitDragging = true;
+    kit.activeCameraIndex = 0;
+    kit.usdCameras = [new THREE.PerspectiveCamera()];
+
+    frame(kit);
+
+    expect(target.toArray()).toEqual([0, 0, 0]);
   });
 });

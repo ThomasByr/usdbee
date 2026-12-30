@@ -1,3 +1,5 @@
+import type { SelectionModifier } from "#lib/render/viewportPicking.js";
+
 export const DEFAULT_KEYBINDINGS = {
   playPause: "k",
   nextFrame: "arrowright",
@@ -31,6 +33,7 @@ const CONTROL_DEFAULTS = {
   mouseButtonLeft: "rotate",
   mouseButtonMiddle: "zoom",
   mouseButtonRight: "pan",
+  selectionModifier: "mod" as SelectionModifier,
   paletteTabExecutes: true,
 };
 
@@ -59,6 +62,7 @@ export function saveControlPreferences() {
         mouseButtonLeft: controlsState.mouseButtonLeft,
         mouseButtonMiddle: controlsState.mouseButtonMiddle,
         mouseButtonRight: controlsState.mouseButtonRight,
+        selectionModifier: controlsState.selectionModifier,
         paletteTabExecutes: controlsState.paletteTabExecutes,
       }),
     );
@@ -98,6 +102,8 @@ export function loadControlPreferences() {
       if (parsed.mouseButtonLeft !== undefined) controlsState.mouseButtonLeft = parsed.mouseButtonLeft;
       if (parsed.mouseButtonMiddle !== undefined) controlsState.mouseButtonMiddle = parsed.mouseButtonMiddle;
       if (parsed.mouseButtonRight !== undefined) controlsState.mouseButtonRight = parsed.mouseButtonRight;
+      if (parsed.selectionModifier === "mod" || parsed.selectionModifier === "alt")
+        controlsState.selectionModifier = parsed.selectionModifier;
       if (parsed.paletteTabExecutes !== undefined)
         controlsState.paletteTabExecutes = parsed.paletteTabExecutes;
     } catch (e) {

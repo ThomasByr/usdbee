@@ -91,6 +91,10 @@ export interface RenderNode {
   material: string | null;
   // Authored Gprim.doubleSided; true by default only on Plane.
   double_sided: boolean;
+  // Rust always serializes; optional for existing test literals.
+  instance_root?: string | null;
+  prototype_paths?: string[];
+  prototype_instance_counts?: number[];
   instances: number[][];
   transform: number[];
   visible: boolean;
