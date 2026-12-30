@@ -8,6 +8,9 @@ Versions absent from this file -- but that are released, only fix minor inconven
 
 ## [Unreleased]
 
+- Dropped SvelteKit (but kept svelte)
+- Mesh selection in render view while holding mod key
+
 ## [1.4.5] - 2026-12-25
 
 - UsdAudio support
