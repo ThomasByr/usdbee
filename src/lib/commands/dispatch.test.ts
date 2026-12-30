@@ -687,3 +687,83 @@ describe("partial transform failure", () => {
     }
   });
 });
+
+describe("select_node prototype paths", () => {
+  const selection = stageState as unknown as {
+    selectPrim: ReturnType<typeof vi.fn>;
+    deselectPrim: ReturnType<typeof vi.fn>;
+  };
+
+  beforeEach(() => {
+    selection.selectPrim.mockClear();
+    selection.deselectPrim.mockClear();
+  });
+
+  function selectionViewer(): BridgeViewer {
+    return {
+      ...viewer(),
+      loadedGroup: new THREE.Group(),
+      scene: new THREE.Scene(),
+      selectionHelper: null,
+      selectedNode: null,
+    } as unknown as BridgeViewer;
+  }
+
+  it("refuses synthetic prototype view paths with the hierarchy hint", async () => {
+    await expect(
+      dispatchCommand(selectionViewer(), "select_node", { path: "/ChessSet/Black/Pawns/__proto_0" }),
+    ).rejects.toThrow(
+      "synthetic prototype view path — select the prototype child path in the Hierarchy instead",
+    );
+    expect(selection.selectPrim).not.toHaveBeenCalled();
+  });
+
+  it("keeps the empty-path clear branch working", async () => {
+    const result = await dispatchCommand(selectionViewer(), "select_node", { path: "" });
+    expect(result).toEqual({ ok: true, path: null });
+    expect(selection.deselectPrim).toHaveBeenCalled();
+  });
+
+  it("resolves a prototype child path to its representative render node", async () => {
+    const manifest = [
+      {
+        path: "/ChessSet/Black/Pawns",
+        name: "Pawns",
+        type_name: "PointInstancer",
+        has_geometry: false,
+        animated: false,
+        geometry_animated: false,
+        material: null,
+        double_sided: false,
+        prototype_paths: ["/ChessSet/Black/Pawns/Pawn"],
+        prototype_instance_counts: [8],
+        instances: [],
+        transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        visible: true,
+        children: [],
+      },
+    ];
+    const group = new THREE.Group();
+    const rep = new THREE.Group();
+    rep.name = "/ChessSet/Black/Pawns/__proto_0";
+    group.add(rep);
+    const view = selectionViewer();
+    view.loadedGroup = group;
+    vi.mocked(invoke).mockResolvedValueOnce(manifest);
+
+    const result = await dispatchCommand(view, "select_node", {
+      path: "/ChessSet/Black/Pawns/Pawn",
+    });
+    expect(result).toEqual({ ok: true, path: "/ChessSet/Black/Pawns/Pawn" });
+    expect(selection.selectPrim).toHaveBeenCalledWith("/ChessSet/Black/Pawns/Pawn");
+    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails readably when the manifest command returns undefined synchronously", async () => {
+    vi.mocked(invoke).mockImplementationOnce(() => undefined as unknown as Promise<unknown>);
+    await expect(dispatchCommand(selectionViewer(), "select_node", { path: "/World/Nope" })).rejects.toThrow(
+      "no render node for /World/Nope",
+    );
+    expect(vi.mocked(invoke)).toHaveBeenCalledTimes(1);
+  });
+});

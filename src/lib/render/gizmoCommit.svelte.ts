@@ -24,6 +24,11 @@ import {
   type GizmoSettings,
   type PivotMode,
 } from "#lib/render/gizmoSettings.js";
+import {
+  prototypeWarningText,
+  resolveGizmoNodeForPrototype,
+  type PrototypeContext,
+} from "#lib/render/prototypeGizmo.js";
 
 // Transform gizmo editing policy (Phase 3 Task 4), moved out of the
 // viewport component: anchor sync, commit lock + error state and the
@@ -57,7 +62,27 @@ export const gizmoPolicy = $state({
   pivotMode: initialGizmoSettings.pivotMode,
   customPivot: [...initialGizmoSettings.customPivot] as [number, number, number],
   timing: initialGizmoSettings.timing,
+  prototypeWarning: null as string | null,
 });
+
+let prototypeCtx: PrototypeContext | null = null;
+let prototypeCtxForPath: string | null = null;
+
+export function setGizmoPrototypeContext(path: string | null, ctx: PrototypeContext | null): void {
+  prototypeCtxForPath = path;
+  prototypeCtx = ctx;
+  gizmoPolicy.prototypeWarning = prototypeWarningText(ctx);
+}
+
+function activeGizmoNode(viewer: RendererKit): THREE.Object3D | null {
+  return resolveGizmoNodeForPrototype(
+    viewer.selectedNode,
+    viewer.loadedGroup,
+    stageState.selectedPath,
+    prototypeCtx,
+    prototypeCtxForPath,
+  );
+}
 
 export function saveCurrentGizmoSettings(): void {
   saveGizmoSettings({
@@ -145,7 +170,9 @@ export function syncGizmoAnchor(viewer: RendererKit, gizmoMode: GizmoMode) {
     return;
   }
   const world = gizmoWorldMatrix(viewer);
-  if (world) kit.attach(world, pivotAnchor(world, gizmoAnchorCenter(viewer)));
+  if (world) {
+    kit.attach(world, pivotAnchor(world, gizmoAnchorCenter({ selectedNode: activeGizmoNode(viewer) })));
+  }
 }
 
 // The anchor for the active pivot mode: the bbox center unchanged for the
@@ -177,14 +204,24 @@ const frameAnchor = new THREE.Vector3();
 // ago, so reusing it saves a second subtree traversal.
 function attachFromNode(viewer: RendererKit, node: THREE.Object3D) {
   const box = viewer.selectionHelper?.box;
-  const bbox = box ? (box.isEmpty() ? null : box.getCenter(frameAnchor)) : gizmoAnchorCenter(viewer);
-  gizmoPolicy.kit?.attach(node.matrixWorld, pivotAnchor(node.matrixWorld, bbox));
+  const bbox = box
+    ? box.isEmpty()
+      ? null
+      : box.getCenter(frameAnchor)
+    : gizmoAnchorCenter({ selectedNode: node });
+  // A synthetic prototype wrapper's matrixWorld lacks the prototype's own local
+  // transform, so a prototype selection attaches at the details-based scene world.
+  const world =
+    prototypeCtx && prototypeCtxForPath === stageState.selectedPath
+      ? (gizmoWorldMatrix(viewer) ?? node.matrixWorld)
+      : node.matrixWorld;
+  gizmoPolicy.kit?.attach(world, pivotAnchor(world, bbox));
 }
 
 export function frameSyncGizmo(viewer: RendererKit) {
   const kit = gizmoPolicy.kit;
   if (!kit || kit.controls.dragging) return;
-  const node = viewer.selectedNode as THREE.Object3D | null;
+  const node = activeGizmoNode(viewer);
   if (!node || !getGizmoGate().attachable) {
     // Detach on the closed gate: the anchor effect usually hides the
     // gizmo when the selection clears, but the per-frame sync guarantees
@@ -267,7 +304,7 @@ function releasePreviewNode(viewer: RendererKit, keepPose: boolean) {
 // is the fallback when details are gone.
 function reattach(gizmo: TransformGizmo, viewer: RendererKit, fallback: THREE.Matrix4) {
   const world = gizmoWorldMatrix(viewer) ?? fallback;
-  gizmo.attach(world, pivotAnchor(world, gizmoAnchorCenter(viewer)));
+  gizmo.attach(world, pivotAnchor(world, gizmoAnchorCenter({ selectedNode: activeGizmoNode(viewer) })));
 }
 
 export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
@@ -297,7 +334,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   gizmoPolicy.kit.onDragStart = () => {
     pauseOnDragStart();
     viewer.refreshSelectionBox();
-    const node = viewer.selectedNode as THREE.Object3D | null;
+    const node = activeGizmoNode(viewer);
     if (node) {
       node.updateWorldMatrix(true, false);
       attachFromNode(viewer, node);
@@ -317,7 +354,7 @@ export function initGizmo(viewer: RendererKit, getMode: () => GizmoMode) {
   };
   gizmoPolicy.kit.onPreview = (endWorld: THREE.Matrix4) => {
     if (!previewActive) return;
-    const node = viewer.selectedNode as THREE.Object3D | null;
+    const node = activeGizmoNode(viewer);
     if (!node?.parent) return;
     node.parent.updateWorldMatrix(true, false);
     node.matrixAutoUpdate = false;

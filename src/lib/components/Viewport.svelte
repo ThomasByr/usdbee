@@ -29,7 +29,9 @@
     getGizmoGate,
     gizmoPolicy,
     initGizmo,
+    setGizmoPrototypeContext,
   } from "#lib/render/gizmoCommit.svelte.js";
+  import { findPrototypeContext, representativeRenderPath } from "#lib/render/prototypeGizmo.js";
   import { snapFieldValues } from "#lib/render/gizmoSettings.js";
   import { getSceneManifest } from "#lib/platform/commands.js";
   import { createSurfaceTintApplier } from "#lib/render/hoverHighlight.js";
@@ -249,7 +251,18 @@
     void stageState.activeStageId;
     void stageState.tree;
     void viewer.loadedGroup;
-    syncStageSelectionBox(viewer, selectedPath);
+    syncStageSelectionBox(viewer, selectedPath, (path) => {
+      const m = getCachedManifest();
+      const ctx = m ? findPrototypeContext(path, m) : null;
+      const renderPath = ctx ? representativeRenderPath(path, ctx) : path;
+      return viewer.loadedGroup?.getObjectByName(renderPath) ?? null;
+    });
+  });
+
+  $effect(() => {
+    const path = stageState.selectedPath;
+    const m = getCachedManifest();
+    setGizmoPrototypeContext(path, m && path ? findPrototypeContext(path, m) : null);
   });
 
   $effect(() => {
@@ -523,6 +536,7 @@
       stopKeepAlive?.();
       unlisteners.forEach((u) => u.then((f) => f()));
       disposeGizmo();
+      setGizmoPrototypeContext(null, null);
       disposeAudioManager();
       viewer.dispose();
     };

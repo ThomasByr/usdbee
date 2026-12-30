@@ -36,6 +36,8 @@ import {
   syncGizmoAnchor,
 } from "./gizmoCommit.svelte";
 import { refreshSceneAfterEdit } from "#lib/render/sceneIntegration.js";
+import { setGizmoPrototypeContext } from "./gizmoCommit.svelte";
+import { gizmoWorldMatrix } from "./gizmoCommit.svelte";
 
 const stage = stageState as unknown as {
   activeStageId: number;
@@ -621,5 +623,105 @@ describe("unified write timing", () => {
     await commit(5, 8);
 
     expect(lastWrites().find((w) => w.name === "xformOp:translate")?.time).toBeNull();
+  });
+});
+
+describe("setGizmoPrototypeContext", () => {
+  afterEach(() => {
+    setGizmoPrototypeContext(null, null);
+  });
+
+  it("publishes the prototype warning while a prototype context is active", () => {
+    setGizmoPrototypeContext("/ChessSet/Black/Pawns/Pawn", {
+      instancerPath: "/ChessSet/Black/Pawns",
+      prototypePath: "/ChessSet/Black/Pawns/Pawn",
+      prototypeTreePath: "/ChessSet/Black/Pawns/Pawn",
+      protoIndex: 0,
+      instanceCount: 8,
+    });
+    expect(gizmoPolicy.prototypeWarning).toBe(
+      "Prototype edit — affects 8 instances of /ChessSet/Black/Pawns/Pawn",
+    );
+
+    setGizmoPrototypeContext(null, null);
+    expect(gizmoPolicy.prototypeWarning).toBeNull();
+  });
+});
+
+describe("prototype drag start world", () => {
+  const PROTOTYPE_PATH = "/Inst/Pawn";
+  const prototypeCtx = {
+    instancerPath: "/Inst",
+    prototypePath: PROTOTYPE_PATH,
+    prototypeTreePath: PROTOTYPE_PATH,
+    protoIndex: 0,
+    instanceCount: 8,
+  };
+
+  afterEach(() => {
+    setGizmoPrototypeContext(null, null);
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = null;
+    gizmoPolicy.error = null;
+  });
+
+  function prototypeViewer(): RendererKit {
+    const group = new THREE.Group();
+    group.position.set(5, 1, -3);
+    const rep = new THREE.Group();
+    rep.name = "/Inst/__proto_0";
+    rep.position.set(9, 9, 9);
+    group.add(rep);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(rep);
+    viewer.loadedGroup = group;
+    return viewer;
+  }
+
+  function prototypeDetails(): PrimDetails {
+    const local = new THREE.Matrix4().makeTranslation(0, 0, -2);
+    const details = detailsAt(0);
+    details.path = PROTOTYPE_PATH;
+    details.local_transform = local.toArray();
+    details.world_transform = local.toArray();
+    details.attributes[1] = {
+      ...details.attributes[1],
+      value: { type: "vec3d", data: [0, 0, -2] },
+    };
+    return details;
+  }
+
+  it("composes the loaded group with the prototype child's USD world, not the wrapper node", () => {
+    const viewer = prototypeViewer();
+    stage.selectedPath = PROTOTYPE_PATH;
+    stage.details = prototypeDetails();
+    setGizmoPrototypeContext(PROTOTYPE_PATH, prototypeCtx);
+
+    const world = gizmoWorldMatrix(viewer)!;
+    expect(world.toArray()).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 1, -5, 1]);
+  });
+
+  it("attaches the proxy to that world and the commit passes the stale guard", async () => {
+    const viewer = prototypeViewer();
+    stage.selectedPath = PROTOTYPE_PATH;
+    stage.details = prototypeDetails();
+    setGizmoPrototypeContext(PROTOTYPE_PATH, prototypeCtx);
+    initGizmo(viewer, () => "translate");
+
+    gizmoPolicy.kit!.onDragStart!();
+    const proxyNode = gizmoPolicy.kit!.controls.object as THREE.Object3D;
+    proxyNode.updateMatrixWorld(true);
+    const startWorld = proxyNode.matrixWorld.clone();
+    const endWorld = new THREE.Matrix4().makeTranslation(1, 0, 0).multiply(startWorld);
+    await (gizmoPolicy.kit!.onCommit!({ startWorld, endWorld }) as unknown as Promise<void>);
+
+    expect(gizmoPolicy.error).toBeNull();
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+    expect(stage.setAttributeValues).toHaveBeenCalledWith(
+      [{ name: "xformOp:translate", value: { type: "double3", data: [1, 0, -2] }, time: null }],
+      PROTOTYPE_PATH,
+      1,
+      [],
+    );
   });
 });

@@ -13,6 +13,11 @@ import { loadOrchestrator } from "#lib/state/loadOrchestrator.svelte.js";
 import { variantModalState } from "#lib/state/variantModalState.svelte.js";
 import { authorLocalTransform } from "#lib/render/gizmoCommit.svelte.js";
 import { bindSelectionBox } from "#lib/render/sceneIntegration.js";
+import {
+  findPrototypeContext,
+  isSyntheticPrototypePath,
+  representativeRenderPath,
+} from "#lib/render/prototypeGizmo.js";
 import * as frameDiag from "#lib/perf/frameDiag.js";
 import { renderWithShadowUpdate, requestShadowUpdate } from "#lib/three/shadowMapUpdate.js";
 import { upAxisRotation } from "#lib/stage/upAxis.js";
@@ -528,10 +533,27 @@ export async function dispatchCommand(
         stageState.deselectPrim();
         return { ok: true, path: null };
       }
+      if (isSyntheticPrototypePath(path)) {
+        throw new Error(
+          "synthetic prototype view path — select the prototype child path in the Hierarchy instead",
+        );
+      }
       const node = view.loadedGroup?.getObjectByName(path) ?? null;
-      if (!node) throw new Error(`no render node for ${path}`);
-      // Same path as a hierarchy click: orange box, selected node, details.
-      bindSelectionBox(view, node);
+      if (node) {
+        // Same path as a hierarchy click: orange box, selected node, details.
+        bindSelectionBox(view, node);
+        await stageState.selectPrim(path);
+        return { ok: true, path };
+      }
+      const manifest = await Promise.resolve()
+        .then(() => fetchManifest())
+        .catch(() => null);
+      const ctx = Array.isArray(manifest) ? findPrototypeContext(path, manifest) : null;
+      const rep = ctx
+        ? (view.loadedGroup?.getObjectByName(representativeRenderPath(path, ctx)) ?? null)
+        : null;
+      if (!rep) throw new Error(`no render node for ${path}`);
+      bindSelectionBox(view, rep);
       await stageState.selectPrim(path);
       return { ok: true, path };
     }

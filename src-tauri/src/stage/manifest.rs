@@ -5,7 +5,7 @@ use crate::skinning::{skel_joint_transforms_vary, SkelAnimMemo};
 use crate::values::{local_transform, XformQuery};
 use openusd::gf;
 use openusd::sdf;
-use openusd::usd::{Attribute, SchemaBase, Stage, TimeCode};
+use openusd::usd::{Attribute, Stage, TimeCode};
 use openusd_schemas::geom::{
     Gprim, GprimSchema, Imageable, ImageableExt, PointInstancer, PointInstancerSchema, Purpose,
     Visibility,
@@ -669,15 +669,46 @@ fn prototype_children(
         .positions_at(time_code)
         .map_err(stage_err)?
         .unwrap_or_default();
-    let orientations: Vec<gf::Quatf> = instancer
-        .prim()
-        .attribute("orientations")
-        // shortcut: the generated `orientations_at` decodes Vec<Quath>
-        // (half) though the schema declares quatf[], so authored quatf
-        // arrays read None through it — read the raw attribute instead
-        .get_at::<Vec<gf::Quatf>>(time_code)
-        .map_err(stage_err)?
-        .unwrap_or_default();
+    // Schema orientations is quath[]; orientationsf preferred when its earliest/default value is non-empty
+    let (use_float_orient, _) = instancer
+        .uses_orientationsf()
+        .map_err(|e| format!("PointInstancer orientations on {}: {}", prim.path(), e))?;
+    let orientations: Vec<[f64; 4]> = if use_float_orient {
+        instancer
+            .orientationsf_at(time_code)
+            .map_err(|e| format!("PointInstancer orientations on {}: {}", prim.path(), e))?
+            .unwrap_or_default()
+            .into_iter()
+            .map(|q| [q.w as f64, q.x as f64, q.y as f64, q.z as f64])
+            .collect()
+    } else {
+        match instancer
+            .orientations_at(time_code)
+            .map_err(|e| format!("PointInstancer orientations on {}: {}", prim.path(), e))?
+        {
+            Some(values) => values
+                .into_iter()
+                .map(|q| {
+                    [
+                        q.w.to_f32() as f64,
+                        q.x.to_f32() as f64,
+                        q.y.to_f32() as f64,
+                        q.z.to_f32() as f64,
+                    ]
+                })
+                .collect(),
+            // Files authored with quatf[] where the schema declares quath[]
+            // are rejected by the schema getter; read the raw array instead.
+            None => instancer
+                .orientations_attr()
+                .get_at::<Vec<gf::Quatf>>(time_code)
+                .map_err(|e| format!("PointInstancer orientations on {}: {}", prim.path(), e))?
+                .unwrap_or_default()
+                .into_iter()
+                .map(|q| [q.w as f64, q.x as f64, q.y as f64, q.z as f64])
+                .collect(),
+        }
+    };
     let scales = instancer
         .scales_at(time_code)
         .map_err(stage_err)?
@@ -686,6 +717,9 @@ fn prototype_children(
         .invisible_ids_at(time_code)
         .map_err(stage_err)?
         .unwrap_or_default();
+    let ids = instancer
+        .ids_at(time_code)
+        .map_err(|e| format!("PointInstancer ids on {}: {}", prim.path(), e))?;
 
     let mut children = Vec::with_capacity(prototypes.len());
     for (index, prototype_path) in prototypes.iter().enumerate() {
@@ -744,7 +778,12 @@ fn prototype_children(
         for (i, &proto_index) in proto_indices.iter().enumerate() {
             if proto_index < 0
                 || proto_index as usize != index
-                || invisible_ids.contains(&(i as i64))
+                || invisible_ids.contains(
+                    &ids.as_ref()
+                        .and_then(|arr| arr.get(i))
+                        .copied()
+                        .unwrap_or(i as i64),
+                )
             {
                 continue;
             }
@@ -754,7 +793,7 @@ fn prototype_children(
                 .unwrap_or(gf::Mat4d::IDENTITY);
             let rotation = orientations
                 .get(i)
-                .map(|q| gf::Mat4d::from_quat([q.w as f64, q.x as f64, q.y as f64, q.z as f64]))
+                .map(|q| gf::Mat4d::from_quat(*q))
                 .unwrap_or(gf::Mat4d::IDENTITY);
             let translation = positions
                 .get(i)

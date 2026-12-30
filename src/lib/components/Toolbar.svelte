@@ -369,6 +369,15 @@
         onclick={() => void clearGizmoTransformOverride()}>Clear</button
       >
     </div>
+    {#if gizmoPolicy.prototypeWarning}
+      <div
+        class="gizmo-prototype-warning"
+        data-testid="gizmo-prototype-warning"
+        title={gizmoPolicy.prototypeWarning}
+      >
+        {gizmoPolicy.prototypeWarning}
+      </div>
+    {/if}
   </div>
   {#if errorChip}
     <button
@@ -632,6 +641,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .gizmo-prototype-warning {
+    font-size: 11px;
+    padding: 2px 6px;
+    border: 1px solid var(--control-border);
+    border-radius: 4px;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--warning-soft);
   }
 
   /* No stage open: visible but inert (inert blocks interaction + focus;

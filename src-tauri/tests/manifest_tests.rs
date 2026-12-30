@@ -1865,3 +1865,141 @@ def Xform \"World\"\n\
         "non-instancers carry no prototype counts"
     );
 }
+
+fn assert_matrix_near(expected: &[f64; 16], actual: &[f64; 16], tolerance: f64) {
+    for (i, (e, a)) in expected.iter().zip(actual).enumerate() {
+        assert!(
+            (e - a).abs() < tolerance,
+            "matrix element {i}: expected {e}, got {a}"
+        );
+    }
+}
+
+#[test]
+fn point_instancer_reads_quath_orientations_and_prefers_earliest_orientationsf() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let path = dir.path().join("instancer_orientations.usda");
+    std::fs::write(
+        &path,
+        "#usda 1.0\n\
+(\n\
+    defaultPrim = \"Scene\"\n\
+)\n\
+    def Xform \"Scene\"\n\
+    {\n\
+        def PointInstancer \"Half\"\n\
+        {\n\
+            point3f[] positions = [(0, 0, 0), (0, 0, 0)]\n\
+            int[] protoIndices = [0, 1]\n\
+            rel prototypes = [</Scene/Half/PawnA>, </Scene/Half/PawnB>]\n\
+            quath[] orientations = [(0.70710678, 0.70710678, 0, 0), (1, 0, 0, 0)]\n\
+            def Xform \"PawnA\"\n\
+            {\n\
+            }\n\
+            def Xform \"PawnB\"\n\
+            {\n\
+            }\n\
+        }\n\
+        def PointInstancer \"Float\"\n\
+        {\n\
+            point3f[] positions = [(0, 0, 0), (0, 0, 0)]\n\
+            int[] protoIndices = [0, 1]\n\
+            rel prototypes = [</Scene/Float/PawnA>, </Scene/Float/PawnB>]\n\
+            quath[] orientations = [(0.70710678, 0.70710678, 0, 0), (1, 0, 0, 0)]\n\
+            quatf[] orientationsf = [(0.70710678, -0.70710678, 0, 0), (1, 0, 0, 0)]\n\
+            def Xform \"PawnA\"\n\
+            {\n\
+            }\n\
+            def Xform \"PawnB\"\n\
+            {\n\
+            }\n\
+        }\n\
+    }\n",
+    )
+    .expect("fixture should be written");
+    let (stage, info) = open_stage(&path).expect("instancer orientation stage should open");
+    assert!(
+        info.composition_errors.is_empty(),
+        "composition errors: {:?}",
+        info.composition_errors
+    );
+    let nodes = serialize_render_manifest(&stage, None).expect("manifest should serialize");
+
+    // Prototype resolution first so a fixture syntax error cannot masquerade as
+    // a behavior failure.
+    let half = expect(&nodes, "/Scene/Half");
+    assert_eq!(half.children.len(), 2, "one synthetic child per prototype");
+    let half_a = expect(&nodes, "/Scene/Half/__proto_0");
+    assert_eq!(half_a.instances.len(), 1);
+    let expected_half = gf::Mat4d::from_quat([0.70710678, 0.70710678, 0.0, 0.0]).0;
+    assert_matrix_near(&expected_half, &half_a.instances[0], 1e-3);
+
+    let float = expect(&nodes, "/Scene/Float");
+    assert_eq!(float.children.len(), 2, "one synthetic child per prototype");
+    let float_a = expect(&nodes, "/Scene/Float/__proto_0");
+    assert_eq!(float_a.instances.len(), 1);
+    let expected_float = gf::Mat4d::from_quat([0.70710678, -0.70710678, 0.0, 0.0]).0;
+    assert_matrix_near(&expected_float, &float_a.instances[0], 1e-3);
+}
+
+#[test]
+fn point_instancer_invisible_ids_match_ids_not_indices() {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let path = dir.path().join("instancer_invisible_ids.usda");
+    std::fs::write(
+        &path,
+        "#usda 1.0\n\
+(\n\
+    defaultPrim = \"Scene\"\n\
+)\n\
+    def Xform \"Scene\"\n\
+    {\n\
+        def PointInstancer \"Named\"\n\
+        {\n\
+            point3f[] positions = [(0, 0, 0), (10, 0, 0)]\n\
+            int[] protoIndices = [0, 0]\n\
+            rel prototypes = [</Scene/Named/Proto>]\n\
+            int64[] ids = [20, 10]\n\
+            int64[] invisibleIds = [10]\n\
+            def Xform \"Proto\"\n\
+            {\n\
+            }\n\
+        }\n\
+        def PointInstancer \"Indexed\"\n\
+        {\n\
+            point3f[] positions = [(0, 0, 0), (10, 0, 0)]\n\
+            int[] protoIndices = [0, 0]\n\
+            rel prototypes = [</Scene/Indexed/Proto>]\n\
+            int64[] invisibleIds = [1]\n\
+            def Xform \"Proto\"\n\
+            {\n\
+            }\n\
+        }\n\
+    }\n",
+    )
+    .expect("fixture should be written");
+    let (stage, info) = open_stage(&path).expect("instancer invisibleIds stage should open");
+    assert!(
+        info.composition_errors.is_empty(),
+        "composition errors: {:?}",
+        info.composition_errors
+    );
+    let nodes = serialize_render_manifest(&stage, None).expect("manifest should serialize");
+
+    let named = expect(&nodes, "/Scene/Named");
+    assert_eq!(named.children.len(), 1, "one synthetic child for Proto");
+    let named_proto = expect(&nodes, "/Scene/Named/__proto_0");
+    assert_eq!(
+        named_proto.instances.len(),
+        1,
+        "invisibleIds names ids, not array indices"
+    );
+    assert_matrix_near(&gf::Mat4d::IDENTITY.0, &named_proto.instances[0], 1e-3);
+
+    // Without authored ids the instance id is its index (regression companion).
+    let indexed = expect(&nodes, "/Scene/Indexed");
+    assert_eq!(indexed.children.len(), 1, "one synthetic child for Proto");
+    let indexed_proto = expect(&nodes, "/Scene/Indexed/__proto_0");
+    assert_eq!(indexed_proto.instances.len(), 1);
+    assert_matrix_near(&gf::Mat4d::IDENTITY.0, &indexed_proto.instances[0], 1e-3);
+}
