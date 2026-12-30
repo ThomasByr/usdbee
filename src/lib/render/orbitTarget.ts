@@ -132,3 +132,9 @@ export function isOrbitPivotAtGizmo(
   const tolerance = Math.max(1e-4, d * 1e-4);
   return pivot.distanceTo(gizmoAnchor) <= tolerance;
 }
+
+// Selection bbox center already equals the single gizmo anchor, so geometry alone
+// cannot separate plain select from focus: lock only while explicitly latched.
+export function stepOrbitPivotLock(locked: boolean, atGizmo: boolean): boolean {
+  return locked && atGizmo;
+}

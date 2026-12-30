@@ -644,6 +644,7 @@ export class RendererKit {
     this.pinnedCameraPath = null;
     this.savedView = null;
     this.orbitPivotCenter.copy(target);
+    this.orbitPivotOnGizmo = true;
 
     if (durationMs <= 0) {
       this.cameraFocusTurn = null;
@@ -696,6 +697,7 @@ export class RendererKit {
 
   public setOrbitPivotCenter(center: THREE.Vector3): void {
     this.orbitPivotCenter.copy(center);
+    this.orbitPivotOnGizmo = false;
   }
 
   public setOrbitPivotOnGizmo(onGizmo: boolean): void {
@@ -704,6 +706,7 @@ export class RendererKit {
 
   public resetOrbitPivotToTarget(): void {
     this.cancelCameraFocus();
+    this.orbitPivotOnGizmo = false;
     if (!this.controls) return;
     this.orbitPivotCenter.copy(this.controls.target);
   }
@@ -748,6 +751,7 @@ export class RendererKit {
 
   public resetCameraView() {
     this.cancelCameraFocus();
+    this.orbitPivotOnGizmo = false;
     if (!this.camera || !this.controls || !this.sceneSize) return;
 
     // Reset View wins over a bridge pin: otherwise the next rebuild puts the

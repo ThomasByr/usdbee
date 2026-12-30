@@ -1094,3 +1094,149 @@ describe("selection box pivot-lock color", () => {
     }
   });
 });
+
+describe("focus-driven selection box lock state", () => {
+  function makeLockKit() {
+    const kit = new RendererKit();
+    kit.scene = new THREE.Scene();
+    kit.camera = new THREE.PerspectiveCamera(75, 1, 0.1, 100);
+    kit.camera.position.set(0, 0, 10);
+    kit.camera.lookAt(0, 0, 0);
+    kit.camera.updateMatrixWorld();
+    const shadowMap = { autoUpdate: true, needsUpdate: false };
+    kit.renderer = {
+      render: vi.fn(() => {
+        shadowMap.needsUpdate = false;
+      }),
+      setSize: vi.fn(),
+      shadowMap,
+    } as unknown as THREE.WebGLRenderer;
+    kit.controls = {
+      target: new THREE.Vector3(),
+      update: vi.fn(() => false),
+      enabled: true,
+      mouseButtons: {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.DOLLY,
+        RIGHT: THREE.MOUSE.PAN,
+      },
+    } as unknown as RendererKit["controls"];
+    kit.selectedNode = null;
+    kit.selectionHelper = null;
+    kit.isPlayingAnim = false;
+    const api = kit as any;
+    return { kit, api };
+  }
+
+  function attachBox(kit: RendererKit) {
+    const node = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    node.updateMatrixWorld(true);
+    const helper = new THREE.Box3Helper(new THREE.Box3().setFromObject(node), new THREE.Color(0xffaa00));
+    kit.selectionNodes = [node];
+    kit.selectionHelpers = [helper];
+    kit.selectionHelper = helper;
+    kit.selectedNode = node;
+    const dispose = () => {
+      node.geometry.dispose();
+      helper.geometry.dispose();
+      (helper.material as THREE.Material).dispose();
+    };
+    return { node, helper, dispose };
+  }
+
+  function hexOf(helper: THREE.Box3Helper) {
+    return (helper.material as THREE.LineBasicMaterial).color.getHex();
+  }
+
+  it("accepted focusCameraOnPoint tints selection box teal and refused focus leaves it orange", () => {
+    const { kit } = makeLockKit();
+    const { helper, dispose } = attachBox(kit);
+    try {
+      expect(kit.orbitPivotOnGizmo).toBe(false);
+      kit.refreshSelectionBox();
+      expect(hexOf(helper)).toBe(0xffaa00);
+      kit.controls.enabled = false;
+      expect(kit.focusCameraOnPoint(new THREE.Vector3(1, 2, 3), 0)).toBe(false);
+      kit.controls.enabled = true;
+      expect(kit.orbitPivotOnGizmo).toBe(false);
+      expect(kit.focusCameraOnPoint(new THREE.Vector3(1, 2, 3), 0)).toBe(true);
+      kit.refreshSelectionBox();
+      expect(hexOf(helper)).toBe(0x2dd4bf);
+      expect(kit.orbitPivotOnGizmo).toBe(true);
+      expect(kit.orbitPivotCenter.toArray()).toEqual([1, 2, 3]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("setOrbitPivotCenter selection latch resets box to orange even when pivot unchanged", () => {
+    const { kit } = makeLockKit();
+    const { helper, dispose } = attachBox(kit);
+    try {
+      (kit as any).setOrbitPivotOnGizmo(true);
+      kit.refreshSelectionBox();
+      expect(hexOf(helper)).toBe(0x2dd4bf);
+      kit.setOrbitPivotCenter(new THREE.Vector3(2, 2, 2));
+      expect(kit.orbitPivotOnGizmo).toBe(false);
+      kit.refreshSelectionBox();
+      expect(hexOf(helper)).toBe(0xffaa00);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("resetOrbitPivotToTarget unlocks box back to orange", () => {
+    const { kit } = makeLockKit();
+    const { helper, dispose } = attachBox(kit);
+    try {
+      (kit as any).setOrbitPivotOnGizmo(true);
+      kit.controls.target.set(4, 5, 6);
+      kit.resetOrbitPivotToTarget();
+      expect(kit.orbitPivotCenter.toArray()).toEqual([4, 5, 6]);
+      expect(kit.orbitPivotOnGizmo).toBe(false);
+      kit.refreshSelectionBox();
+      expect(hexOf(helper)).toBe(0xffaa00);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("resetCameraView clears the gizmo lock even when reset target equals gizmo anchor", () => {
+    const kit = new RendererKit();
+    kit.camera = new THREE.PerspectiveCamera(50, 1);
+    kit.camera.position.set(0, 0, 20);
+    const target = new THREE.Vector3(0, 0, 0);
+    kit.controls = {
+      target,
+      reset: vi.fn(() => {
+        target.set(0, 0, 0);
+        kit.camera.position.set(0, 0, 30);
+      }),
+      update: vi.fn(),
+      saveState: vi.fn(),
+    } as unknown as RendererKit["controls"];
+    kit.sceneSize = 10;
+    vi.stubGlobal("localStorage", { setItem: vi.fn() });
+    const node = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1));
+    node.updateMatrixWorld(true);
+    const helper = new THREE.Box3Helper(new THREE.Box3().setFromObject(node), new THREE.Color(0xffaa00));
+    kit.selectionNodes = [node];
+    kit.selectionHelpers = [helper];
+    kit.selectionHelper = helper;
+    kit.selectedNode = node;
+    try {
+      (kit as any).setOrbitPivotOnGizmo(true);
+      kit.refreshSelectionBox();
+      expect(kit.orbitPivotOnGizmo).toBe(true);
+      kit.resetCameraView();
+      expect(kit.orbitPivotOnGizmo).toBe(false);
+      kit.refreshSelectionBox();
+      expect((helper.material as THREE.LineBasicMaterial).color.getHex()).toBe(0xffaa00);
+    } finally {
+      vi.unstubAllGlobals();
+      node.geometry.dispose();
+      helper.geometry.dispose();
+      (helper.material as THREE.Material).dispose();
+    }
+  });
+});

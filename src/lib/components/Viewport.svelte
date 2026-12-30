@@ -40,7 +40,11 @@
     stepFocusEyeActivity,
   } from "#lib/render/gizmoFocusEye.js";
   import { findPrototypeContext, representativeRenderPath } from "#lib/render/prototypeGizmo.js";
-  import { computeOrbitPivotCenter, isOrbitPivotAtGizmo } from "#lib/render/orbitTarget.js";
+  import {
+    computeOrbitPivotCenter,
+    isOrbitPivotAtGizmo,
+    stepOrbitPivotLock,
+  } from "#lib/render/orbitTarget.js";
   import { snapFieldValues } from "#lib/render/gizmoSettings.js";
   import { getSceneManifest } from "#lib/platform/commands.js";
   import { createSurfaceTintApplier } from "#lib/render/hoverHighlight.js";
@@ -628,11 +632,12 @@
       const now = performance.now();
       const g = gizmoPolicy.kit;
       const world = g && g.isVisible ? g.anchorWorldPosition : null;
-      const lockedToGizmo =
+      const atGizmo =
         !!world && !!viewer.camera
           ? isOrbitPivotAtGizmo(viewer.orbitPivotCenter, world, viewer.camera.position.distanceTo(world))
           : false;
-      viewer.setOrbitPivotOnGizmo(lockedToGizmo);
+      const lockedToGizmo = stepOrbitPivotLock(viewer.orbitPivotOnGizmo, atGizmo);
+      if (lockedToGizmo !== viewer.orbitPivotOnGizmo) viewer.setOrbitPivotOnGizmo(lockedToGizmo);
       if (lockedToGizmo !== pivotOnGizmoUi) pivotOnGizmoUi = lockedToGizmo;
       const hoveringGizmo =
         !!g && !!world && focusEyePointerInViewport && (g.isHoveringAxis || g.controls.dragging);

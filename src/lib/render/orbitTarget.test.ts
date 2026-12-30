@@ -315,3 +315,34 @@ describe("isOrbitPivotAtGizmo and lock colors", () => {
     expect((orbitTargetNs as any).ORBIT_PIVOT_ON_GIZMO_HEX).toBe(0x2dd4bf);
   });
 });
+
+describe("stepOrbitPivotLock sticky lock", () => {
+  const step = (l: boolean, a: boolean) => (orbitTargetNs as any).stepOrbitPivotLock(l, a) as boolean;
+
+  it("stays false when unlocked even when pivot is at gizmo", () => {
+    expect(step(false, true)).toBe(false);
+    expect(step(false, false)).toBe(false);
+  });
+
+  it("is true only when locked and at gizmo", () => {
+    expect(step(true, true)).toBe(true);
+    expect(step(true, false)).toBe(false);
+  });
+
+  it("sequence orange on select then teal on focus then stays orange after WASD break", () => {
+    let l = false;
+    l = step(l, true);
+    expect(l).toBe(false);
+    l = true;
+    l = step(l, true);
+    expect(l).toBe(true);
+    l = step(l, true);
+    expect(l).toBe(true);
+    l = step(l, true);
+    expect(l).toBe(true);
+    l = step(l, false);
+    expect(l).toBe(false);
+    l = step(l, true);
+    expect(l).toBe(false);
+  });
+});
