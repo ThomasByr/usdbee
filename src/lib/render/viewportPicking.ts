@@ -151,3 +151,14 @@ export function shouldClearSelectionFromTreeClick(
 ): boolean {
   return !insideRow && offsetX < clientWidth;
 }
+
+export function pickStillCurrent(
+  seq: number,
+  latestSeq: number,
+  stageId: number,
+  currentStageId: number,
+  selectionAtStart: string | null,
+  currentSelection: string | null,
+): boolean {
+  return seq === latestSeq && stageId === currentStageId && selectionAtStart === currentSelection;
+}

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -1275,5 +1276,75 @@ describe("multi-selection state", () => {
 
     expect(stageState.selectedPath).toBe("/A");
     expect(stageState.selectedPaths).toEqual(["/A"]);
+  });
+});
+
+describe("multi-selection during in-flight details", () => {
+  let savedStatus: typeof stageState.status;
+  let savedStageId: number;
+  let savedSelectedPath: string | null;
+  let savedSelectedPaths: string[];
+  let savedDetails: typeof stageState.details;
+  const resolvers = new Map<string, (value: unknown) => void>();
+
+  beforeEach(() => {
+    savedStatus = stageState.status;
+    savedStageId = stageState.activeStageId;
+    savedSelectedPath = stageState.selectedPath;
+    savedSelectedPaths = [...stageState.selectedPaths];
+    savedDetails = stageState.details;
+    resolvers.clear();
+    stageState.status = "ready";
+    stageState.activeStageId = 7;
+    stageState.selectedPath = "/Scene/A";
+    stageState.selectedPaths = ["/Scene/A"];
+    mockedInvoke.mockImplementation(((cmd: string, args?: { path?: string }) => {
+      if (cmd === "get_prim_details" && args?.path) {
+        return new Promise((resolve) => {
+          resolvers.set(args.path as string, resolve);
+        });
+      }
+      return Promise.resolve(null);
+    }) as never);
+  });
+
+  afterEach(async () => {
+    for (const [path, resolve] of resolvers) resolve({ path } as never);
+    await flushAsync();
+    mockedInvoke.mockReset();
+    stageState.status = savedStatus;
+    stageState.activeStageId = savedStageId;
+    stageState.selectedPath = savedSelectedPath;
+    stageState.selectedPaths = savedSelectedPaths;
+    stageState.details = savedDetails;
+  });
+
+  it("keeps the full selectedPaths set synchronously while details are pending", async () => {
+    const pending = stageState.toggleSelectPrim("/Scene/B");
+
+    expect(stageState.selectedPath).toBe("/Scene/B");
+    expect(stageState.selectedPaths).toHaveLength(2);
+    expect(stageState.selectedPaths).toContain("/Scene/A");
+    expect(stageState.selectedPaths).toContain("/Scene/B");
+
+    resolvers.get("/Scene/B")!({ path: "/Scene/B" } as never);
+    await pending;
+    expect(stageState.selectedPaths).toHaveLength(2);
+  });
+
+  it("keeps every path across overlapping toggles while details are pending", async () => {
+    const first = stageState.toggleSelectPrim("/Scene/B");
+    const second = stageState.toggleSelectPrim("/Scene/C");
+
+    expect(stageState.selectedPath).toBe("/Scene/C");
+    resolvers.get("/Scene/B")?.({ path: "/Scene/B" } as never);
+    resolvers.get("/Scene/C")?.({ path: "/Scene/C" } as never);
+    await Promise.all([first, second]);
+
+    expect(stageState.selectedPath).toBe("/Scene/C");
+    expect(stageState.selectedPaths).toHaveLength(3);
+    expect(stageState.selectedPaths).toContain("/Scene/A");
+    expect(stageState.selectedPaths).toContain("/Scene/B");
+    expect(stageState.selectedPaths).toContain("/Scene/C");
   });
 });

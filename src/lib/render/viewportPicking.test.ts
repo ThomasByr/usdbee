@@ -14,6 +14,7 @@ import {
   shouldClearSelectionFromTreeClick,
   targetForRenderPath,
 } from "./viewportPicking.js";
+import * as pickingNs from "./viewportPicking.js";
 
 function manifestNode(path: string, extra: Partial<RenderNode> = {}): RenderNode {
   return {
@@ -300,5 +301,46 @@ describe("isPickReleaseClick", () => {
   it("rejects a release that started on a gizmo even after the gizmo clears its axis", () => {
     expect(isPickReleaseClick(release({ overGizmoAtDown: true, overGizmoAtUp: false }))).toBe(false);
     expect(isPickReleaseClick(release({ overGizmoAtDown: false, overGizmoAtUp: true }))).toBe(false);
+  });
+});
+
+describe("pickStillCurrent", () => {
+  function callPickStillCurrent(
+    seq: number,
+    latestSeq: number,
+    stageId: number,
+    currentStageId: number,
+    selectionAtStart: string | null,
+    currentSelection: string | null,
+  ): boolean {
+    const fn = (
+      pickingNs as unknown as {
+        pickStillCurrent?: (
+          seq: number,
+          latestSeq: number,
+          stageId: number,
+          currentStageId: number,
+          selectionAtStart: string | null,
+          currentSelection: string | null,
+        ) => boolean;
+      }
+    ).pickStillCurrent;
+    if (typeof fn !== "function") throw new Error("pickStillCurrent export missing");
+    return fn(seq, latestSeq, stageId, currentStageId, selectionAtStart, currentSelection);
+  }
+
+  it("accepts a pick whose sequence, stage and selection are unchanged", () => {
+    expect(callPickStillCurrent(1, 1, 7, 7, "/A", "/A")).toBe(true);
+  });
+
+  it("rejects a pick when the selection changed during the manifest await", () => {
+    expect(callPickStillCurrent(1, 1, 7, 7, "/A", "/B")).toBe(false);
+    expect(callPickStillCurrent(1, 1, 7, 7, "/A", null)).toBe(false);
+    expect(callPickStillCurrent(1, 1, 7, 7, null, "/B")).toBe(false);
+  });
+
+  it("rejects a pick when a newer pick or stage took over", () => {
+    expect(callPickStillCurrent(1, 2, 7, 7, "/A", "/A")).toBe(false);
+    expect(callPickStillCurrent(1, 1, 7, 8, "/A", "/A")).toBe(false);
   });
 });

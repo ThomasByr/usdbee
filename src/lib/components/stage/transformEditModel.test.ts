@@ -68,6 +68,13 @@ describe("parseTransformRowInput", () => {
     expect(parseTransformRowInput("1, 2, Infinity", 3)).toBeNull();
     expect(parseTransformRowInput("1, 2, NaN", 3)).toBeNull();
   });
+
+  it("rejects leading, trailing, or consecutive-only separators without inventing zero", () => {
+    expect(parseTransformRowInput(",1,2", 3)).toBeNull();
+    expect(parseTransformRowInput(" , 1, 2", 3)).toBeNull();
+    expect(parseTransformRowInput("1,2,", 3)).toBeNull();
+    expect(parseTransformRowInput("1, 2, 3", 3)).toEqual([1, 2, 3]);
+  });
 });
 
 describe("buildTransformRows", () => {

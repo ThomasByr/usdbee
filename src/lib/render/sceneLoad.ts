@@ -49,6 +49,20 @@ export function resetLoadedScene(viewer: RendererKit, options: { keepCaches?: bo
   viewer.stageCameras = [];
 }
 
+export function applyCameraView(
+  viewer: RendererKit,
+  view: { position: number[]; target: number[]; fov: number } | null,
+): void {
+  if (!view || !viewer.camera || !viewer.controls) return;
+  viewer.camera.position.fromArray(view.position);
+  viewer.controls.target.fromArray(view.target);
+  viewer.fov = view.fov;
+  viewer.camera.fov = view.fov;
+  viewer.camera.updateProjectionMatrix();
+  viewer.controls.update();
+  viewer.resetOrbitPivotToTarget();
+}
+
 // Camera fit / grid / light framing for the rust scene (no skinned
 // meshes, no USD cameras).
 export function integrateScene(viewer: RendererKit, group: THREE.Group) {
@@ -291,6 +305,8 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
     viewer.camera.fov = view.fov;
     viewer.camera.updateProjectionMatrix();
     viewer.controls.update();
+    // Orbit pivot follows the restored camera target.
+    viewer.resetOrbitPivotToTarget?.();
   }
   return true;
 }

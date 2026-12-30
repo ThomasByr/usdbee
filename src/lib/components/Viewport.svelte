@@ -40,9 +40,11 @@
     firstPickableIntersection,
     isPickReleaseClick,
     isSelectionModifierHeld,
+    pickStillCurrent,
     pointerToNdc,
     targetForRenderPath,
   } from "#lib/render/viewportPicking.js";
+  import { applyCameraView } from "#lib/render/sceneLoad.js";
   import type { GizmoMode } from "#lib/render/xformOps.js";
   import type { PrimNode, RenderNode } from "#lib/stage/types.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
@@ -408,6 +410,7 @@
 
     async function runPick(clientX: number, clientY: number, seq: number, additive = false) {
       const stageId = stageState.activeStageId;
+      const selectionAtStart = stageState.selectedPath;
       const loadedGroup = viewer.loadedGroup;
       const camera = viewer.camera;
       if (!stageId || !loadedGroup || !camera) return;
@@ -420,7 +423,18 @@
       );
       const cached = getCachedManifest();
       const manifest = cached ?? (await getSceneManifest(stageId, renderState.time ?? 0).catch(() => null));
-      if (seq !== pickSeq || stageState.activeStageId !== stageId) return;
+      if (
+        !pickStillCurrent(
+          seq,
+          pickSeq,
+          stageId,
+          stageState.activeStageId,
+          selectionAtStart,
+          stageState.selectedPath,
+        )
+      ) {
+        return;
+      }
       if (!manifest) return;
       const target = first ? targetForRenderPath(first.renderPath, manifest, true, first.instanceId) : null;
       if (!target) {
@@ -558,14 +572,8 @@
         },
         // A stored view wins over the automatic framing.
         applyCamera: (view) => {
-          if (!view) return;
-          viewer.camera.position.fromArray(view.position);
-          viewer.controls.target.fromArray(view.target);
-          viewer.fov = view.fov;
-          viewer.camera.fov = view.fov;
-          viewer.camera.updateProjectionMatrix();
-          viewer.controls.update();
-          requestShadowUpdate();
+          applyCameraView(viewer, view);
+          if (view) requestShadowUpdate();
         },
       }),
       onUsdStageChanged((event) => {

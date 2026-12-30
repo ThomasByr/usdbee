@@ -68,7 +68,10 @@
 
           {#if details.is_instance}
             <div class="instance-banner">
-              <span>Instanced prim — edits affect all instances. Edit the prototype instead:</span>
+              <span
+                >Instanced prim — local transforms on this instance affect only it; other edits affect all
+                instances. Prototype:</span
+              >
               <code>{details.instance_of ?? ""}</code>
               <button
                 title="Copy the prototype path"

@@ -331,7 +331,8 @@ export const stageState = $state({
       return;
     }
     const stageId = this.activeStageId;
-    await this.selectPrim(primary);
+    this.selectedPaths = unique;
+    await this.selectPrim(primary, true);
     if (this.selectedPath === primary && this.activeStageId === stageId) {
       this.selectedPaths = unique;
     }

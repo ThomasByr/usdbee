@@ -2,6 +2,7 @@
   import * as THREE from "three";
   import PrimTree from "#lib/components/stage/PrimTree.svelte";
   import PropertyInspector from "#lib/components/stage/PropertyInspector.svelte";
+  import { blurAfterMouseActivation } from "#lib/components/focus.js";
   import { bindSelectionBox } from "#lib/render/sceneIntegration.js";
   import { gizmoPolicy, toggleGizmoSnap, toggleGizmoSpace } from "#lib/render/gizmoCommit.svelte.js";
   import type { RendererKit } from "#lib/three/RendererKit.svelte.js";
@@ -33,7 +34,8 @@
         role="radio"
         aria-checked={gizmoPolicy.space === "world"}
         title="World axes"
-        onclick={() => {
+        onclick={(event) => {
+          blurAfterMouseActivation(event);
           if (gizmoPolicy.space !== "world") toggleGizmoSpace();
         }}>World</button
       >
@@ -43,7 +45,8 @@
         role="radio"
         aria-checked={gizmoPolicy.space === "local"}
         title="Local axes"
-        onclick={() => {
+        onclick={(event) => {
+          blurAfterMouseActivation(event);
           if (gizmoPolicy.space !== "local") toggleGizmoSpace();
         }}>Local</button
       >
@@ -55,7 +58,10 @@
       data-testid="gizmo-snap-toggle"
       aria-pressed={gizmoPolicy.snapEnabled}
       title="Snap gizmo drags to fixed steps (move 1, rotate 15°, scale 0.1)"
-      onclick={() => toggleGizmoSnap()}>Snap</button
+      onclick={(event) => {
+        blurAfterMouseActivation(event);
+        toggleGizmoSnap();
+      }}>Snap</button
     >
   </div>
   <div class="scene-tree-wrap">

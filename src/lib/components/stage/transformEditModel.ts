@@ -51,6 +51,7 @@ export function parseTransformRowInput(raw: string, expectedLen: number): number
   if (tokens.length !== expectedLen) return null;
   const values: number[] = [];
   for (const token of tokens) {
+    if (token.length === 0) return null;
     const value = Number(token);
     if (!Number.isFinite(value)) return null;
     values.push(value);

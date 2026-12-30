@@ -31,6 +31,7 @@ import {
   type SceneLightSettings,
 } from "./sceneIntegration";
 import { syncStageSelectionBox } from "./sceneIntegration.js";
+import * as sceneLoadNs from "./sceneLoad.js";
 import type { AudioSourceInfo, CameraInfo, LightInfo, PreviewSurface } from "../stage/types";
 import { clearUdimAtlases, convertMaterial, type MaterialTextureLoader } from "./materialConverter";
 import { loadCachedTexture } from "./textureCache";
@@ -2845,5 +2846,79 @@ describe("syncStageSelectionBox", () => {
     expect(resolve).toHaveBeenCalledWith("/Custom/Path");
     expect(fresh.viewer.selectedNode).toBe(otherNode);
     expect(fresh.viewer.selectionHelper).not.toBeNull();
+  });
+});
+
+describe("applyCameraView", () => {
+  type CameraView = { position: number[]; target: number[]; fov: number } | null;
+
+  function callApplyCameraView(viewer: RendererKit, view: CameraView): void {
+    const fn = (
+      sceneLoadNs as unknown as {
+        applyCameraView?: (v: RendererKit, view: CameraView) => void;
+      }
+    ).applyCameraView;
+    if (typeof fn !== "function") throw new Error("applyCameraView export missing");
+    fn(viewer, view);
+  }
+
+  it("restores the camera, target and fov and syncs the orbit pivot", () => {
+    const resetPivot = vi.fn();
+    const kit = Object.assign(integrateKit(), { resetOrbitPivotToTarget: resetPivot });
+
+    callApplyCameraView(kit, { position: [10, 20, 30], target: [4, 5, 6], fov: 60 });
+
+    expect(kit.camera.position.toArray()).toEqual([10, 20, 30]);
+    expect(kit.controls.target.toArray()).toEqual([4, 5, 6]);
+    expect(kit.fov).toBe(60);
+    expect(kit.camera.fov).toBe(60);
+    expect(kit.controls.update).toHaveBeenCalled();
+    expect(resetPivot).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a null view without touching the camera or orbit pivot", () => {
+    const resetPivot = vi.fn();
+    const kit = Object.assign(integrateKit(), { resetOrbitPivotToTarget: resetPivot });
+    kit.camera.position.set(1, 2, 3);
+    kit.controls.target.set(4, 5, 6);
+    kit.camera.fov = 45;
+
+    callApplyCameraView(kit, null);
+
+    expect(kit.camera.position.toArray()).toEqual([1, 2, 3]);
+    expect(kit.controls.target.toArray()).toEqual([4, 5, 6]);
+    expect(kit.camera.fov).toBe(45);
+    expect(kit.controls.update).not.toHaveBeenCalled();
+    expect(resetPivot).not.toHaveBeenCalled();
+  });
+
+  it("refreshSceneAfterEdit full rebuild re-syncs the orbit pivot to the restored target", async () => {
+    const seenPositions: number[][] = [];
+    const resetPivot = vi.fn(() => {
+      seenPositions.push(kit.camera.position.toArray());
+    });
+    const kit = Object.assign(integrateKit(), { resetOrbitPivotToTarget: resetPivot });
+    const oldGroup = new THREE.Group();
+    kit.loadedGroup = oldGroup;
+    kit.scene!.add(oldGroup);
+    kit.camera.position.set(3, 4, 5);
+    kit.controls.target.set(1, 2, 3);
+    kit.camera.fov = 50;
+    const refreshSpy = vi.spyOn(renderState, "refreshAfterEdit").mockResolvedValue(true);
+    const loadSpy = vi
+      .spyOn(renderState, "loadRenderScene")
+      .mockResolvedValue(namedGroup("/Scene/Shape").group);
+
+    try {
+      const rebuilt = await refreshSceneAfterEdit(kit, ["/"]);
+
+      expect(rebuilt).toBe(true);
+      // Once after framing inside integrateScene, once after the view restore.
+      expect(resetPivot).toHaveBeenCalledTimes(2);
+      expect(seenPositions[seenPositions.length - 1]).toEqual([3, 4, 5]);
+    } finally {
+      refreshSpy.mockRestore();
+      loadSpy.mockRestore();
+    }
   });
 });
