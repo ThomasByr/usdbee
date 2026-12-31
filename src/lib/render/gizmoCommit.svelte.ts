@@ -35,6 +35,7 @@ import {
   collectMultiTargetNodes,
   computeCommonDelta,
   computeMultiTargetLocals,
+  meanBBoxCenters,
   meanWorldPositions,
   planMultiGizmoWrites,
 } from "#lib/render/multiGizmo.js";
@@ -386,7 +387,8 @@ function latchableMultiNodes(viewer: RendererKit): THREE.Object3D[] | null {
 }
 
 // The multi-selection pivot in scene space: the configured pivot mode over
-// every selected target's world matrix, with the mean position as fallback.
+// every selected target's world matrix, with the mean of each target's bbox
+// center as fallback (matching the single-selection anchor).
 function multiPivotAnchor(viewer: RendererKit, nodes: THREE.Object3D[]): THREE.Vector3 {
   viewer.loadedGroup?.updateMatrixWorld();
   const worldMatrices = nodes.map((node) => node.matrixWorld.toArray() as number[]);
@@ -395,7 +397,7 @@ function multiPivotAnchor(viewer: RendererKit, nodes: THREE.Object3D[]): THREE.V
     gizmoPolicy.pivotMode,
     worldMatrices,
     [...gizmoPolicy.customPivot] as [number, number, number],
-    mean,
+    meanBBoxCenters(nodes) ?? mean,
   );
   return new THREE.Vector3(point[0], point[1], point[2]);
 }

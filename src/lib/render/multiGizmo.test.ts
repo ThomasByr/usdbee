@@ -5,6 +5,7 @@ import {
   collectMultiTargetNodes,
   computeCommonDelta,
   computeMultiTargetLocals,
+  meanBBoxCenters,
   meanWorldPositions,
   planMultiGizmoWrites,
 } from "./multiGizmo";
@@ -72,6 +73,26 @@ describe("meanWorldPositions", () => {
   it("averages translations and returns zero for an empty list", () => {
     expect(meanWorldPositions([])).toEqual([0, 0, 0]);
     expect(meanWorldPositions([translate(0, 0, 0), translate(4, 2, 6)])).toEqual([2, 1, 3]);
+  });
+});
+
+describe("meanBBoxCenters", () => {
+  it("averages per-node bbox centers instead of node origins", () => {
+    const geometry = new THREE.BoxGeometry(2, 2, 2);
+    geometry.translate(0, 2, 0);
+    const a = new THREE.Mesh(geometry);
+    a.position.set(0, 0, 0);
+    const b = new THREE.Mesh(geometry);
+    b.position.set(4, 0, 6);
+    const group = new THREE.Group();
+    group.add(a, b);
+    group.updateMatrixWorld(true);
+
+    expect(meanBBoxCenters([a, b])).toEqual([2, 2, 3]);
+  });
+
+  it("is null for an empty list", () => {
+    expect(meanBBoxCenters([])).toBeNull();
   });
 });
 

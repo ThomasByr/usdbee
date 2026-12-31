@@ -23,6 +23,27 @@ export function meanWorldPositions(matrices: number[][]): [number, number, numbe
   return [x / matrices.length, y / matrices.length, z / matrices.length];
 }
 
+export function meanBBoxCenters(nodes: THREE.Object3D[]): [number, number, number] | null {
+  const center = new THREE.Vector3();
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  let count = 0;
+  for (const node of nodes) {
+    const box = new THREE.Box3().setFromObject(node, false);
+    if (!box.isEmpty()) {
+      box.getCenter(center);
+    } else {
+      center.setFromMatrixPosition(node.matrixWorld);
+    }
+    x += center.x;
+    y += center.y;
+    z += center.z;
+    count++;
+  }
+  return count === 0 ? null : [x / count, y / count, z / count];
+}
+
 export function computeCommonDelta(startAnchorWorld: number[], endAnchorWorld: number[]): number[] {
   const delta = new THREE.Matrix4().fromArray(endAnchorWorld);
   delta.multiply(new THREE.Matrix4().fromArray(startAnchorWorld).invert());
