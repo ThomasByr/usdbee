@@ -1136,6 +1136,25 @@ describe("multi-selection state", () => {
     expect(stageState.selectedPaths).toEqual([]);
   });
 
+  it("bumps the hierarchy scroll tick on a new selection but not on a same-path refresh", async () => {
+    mockedInvoke.mockResolvedValueOnce(info);
+    await stageState.loadStage("/a.usda");
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectPrim("/A");
+    const tick = stageState.selectionScrollTick;
+    expect(tick).toBeGreaterThan(0);
+    expect(stageState.selectionScrollPath).toBe("/A");
+
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectPrim("/A", true);
+    expect(stageState.selectionScrollTick).toBe(tick);
+
+    mockedInvoke.mockResolvedValueOnce(details);
+    await stageState.selectPrim("/B");
+    expect(stageState.selectionScrollTick).toBe(tick + 1);
+    expect(stageState.selectionScrollPath).toBe("/B");
+  });
+
   it("selectMultiplePaths keeps the full set after the primary details land", async () => {
     mockedInvoke.mockResolvedValueOnce(info);
     await stageState.loadStage("/a.usda");

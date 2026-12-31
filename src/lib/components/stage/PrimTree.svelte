@@ -3,7 +3,7 @@
   import { stageState } from "#lib/stage/stageState.svelte.js";
   import { collectPaths, filterTree } from "#lib/stage/treeUtils.js";
   import { shouldClearSelectionFromTreeClick } from "#lib/render/viewportPicking.js";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import {
     OVERSCAN,
     ROW_HEIGHT,
@@ -44,23 +44,34 @@
     return map;
   });
 
-  // Selection can arrive from elsewhere (viewport click, inspector). Run
-  // ONLY on selectedPath transitions (previous value tracked in a plain
-  // variable) so scrolling never re-triggers it; DOM metrics are read
-  // inside untrack. Ancestors of a collapsed selection are expanded first
-  // so the row exists in the flat list; the scroll itself waits a
-  // microtask so the spacer grows before scrollTop is clamped by it.
-  let prevSelected: string | null = null;
+  // Selection can arrive from elsewhere (viewport click, mod-click multi
+  // selection, Ctrl+A root). Run ONLY on scroll requests so plain scroll
+  // never re-triggers it; DOM metrics are read inside untrack. Ancestors
+  // of a collapsed selection are expanded first so the row exists in the
+  // flat list; the scroll waits one tick for the derived rows to include it.
+  let prevScrollTick = 0;
+  let lastRevealPath: string | null = null;
 
   $effect(() => {
-    const selected = stageState.selectedPath;
-    if (selected === prevSelected) return;
-    prevSelected = selected;
+    const tickValue = stageState.selectionScrollTick;
+    const selected = stageState.selectionScrollPath ?? stageState.selectedPath;
+    if (tickValue === prevScrollTick) return;
+    prevScrollTick = tickValue;
     if (!selected) return;
+    lastRevealPath = selected;
     untrack(() => {
       for (const ancestor of ancestorPaths(selected)) expandedPaths[ancestor] = true;
-      queueMicrotask(() => scrollSelectionIntoView(selected));
     });
+    void tick().then(() => scrollSelectionIntoView(selected));
+  });
+
+  // The inspector grows when the selection's details land, shrinking the
+  // tree viewport after the first scroll; reveal again once it is laid out.
+  $effect(() => {
+    const detailsPath = stageState.details?.path;
+    const selected = stageState.selectedPath;
+    if (!detailsPath || detailsPath !== selected || selected !== lastRevealPath) return;
+    void tick().then(() => scrollSelectionIntoView(selected));
   });
 
   function scrollSelectionIntoView(selected: string) {

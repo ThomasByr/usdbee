@@ -377,7 +377,10 @@
         void (async () => {
           await stageState.ensureTree();
           const root = stageState.tree[0];
-          if (root) await stageState.selectPrim(root.path);
+          if (root) {
+            await stageState.selectPrim(root.path);
+            stageState.revealInTree(root.path);
+          }
         })();
         return;
       }

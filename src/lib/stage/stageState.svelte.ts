@@ -105,6 +105,9 @@ export const stageState = $state({
   variantBaseline: {} as Record<string, Record<string, string | null>>,
   selectedPath: null as string | null,
   selectedPaths: [] as string[],
+  // Bumped whenever the hierarchy tree should scroll to reveal a selection.
+  selectionScrollTick: 0,
+  selectionScrollPath: null as string | null,
   details: null as PrimDetails | null,
   status: "idle" as "idle" | "loading" | "ready" | "error",
   error: null as string | null,
@@ -293,12 +296,19 @@ export const stageState = $state({
   // assignment applied (still the current generation when the payload
   // lands), false when a younger selection superseded it — the awaited
   // refresh paths re-run on false so they never read a stale payload.
+  revealInTree(path: string | null) {
+    this.selectionScrollPath = path;
+    this.selectionScrollTick += 1;
+  },
+
   async selectPrim(path: string, preserveSelectionPaths = false): Promise<boolean> {
     const generation = ++selectionGeneration;
+    const pathChanged = this.selectedPath !== path;
     this.selectedPath = path;
     if (!preserveSelectionPaths || this.selectedPaths.length === 0) {
       this.selectedPaths = [path];
     }
+    if (pathChanged) this.revealInTree(path);
     if (this.status !== "ready") return true;
     try {
       const details = await getPrimDetails(this.activeStageId, path, readStageTime());
