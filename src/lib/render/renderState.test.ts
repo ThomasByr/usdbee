@@ -1,5 +1,4 @@
-// renderState tests (Phase 2, Task 4): the stale-response lesson from
-// stageState (Phase 1) — a manifest response from a superseded load must
+// renderState tests: a manifest response from a superseded load must
 // never reach the viewport.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -225,7 +224,7 @@ describe("renderState", () => {
   });
 });
 
-// --- Task 6: time codes end-to-end ------------------------------------
+// --- Time codes end-to-end ---------------------------------------------
 
 // A valid packed geometry payload for one triangle (layout: geometryDecoder).
 // `y` parameterizes the third vertex's height so tests can tell payloads apart.
@@ -691,10 +690,9 @@ describe("renderState.setStageTime", () => {
   });
 
   it("hides a prototype wrapper whose instance count dropped to zero", async () => {
-    // Blocker 1, fail B: the delta's zero-instance wrapper (instances: [],
+    // The delta's zero-instance wrapper (instances: [],
     // visible: false) is the hide carrier — the in-place update must hide
-    // the wrapper that was drawn at load, even though the old parent-present
-    // rule could not reach an Xform-rooted wrapper's threaded descendants.
+    // the wrapper that was drawn at load.
     const proto = node({
       path: "/Scene/Inst/__proto_0",
       name: "__proto_0",
@@ -721,7 +719,7 @@ describe("renderState.setStageTime", () => {
   });
 
   it("hides threaded descendants through a zero-instance Xform wrapper", async () => {
-    // Blocker 1, fail B for an Xform-rooted prototype: the zero-instance
+    // For an Xform-rooted prototype, the zero-instance
     // wrapper is present in the delta with visible: false, and three.js
     // cascades the wrapper's invisibility onto the threaded children.
     const mesh = node({
@@ -758,10 +756,9 @@ describe("renderState.setStageTime", () => {
   });
 
   it("keeps a connector wrapper's filtered static descendants visible", async () => {
-    // Blocker 1, fail A: a connector synthetic wrapper is present in the
+    // A connector synthetic wrapper is present in the
     // delta while its static threaded descendants are filtered out BY
-    // DESIGN — absent must not mean hidden there (the old parent-present
-    // rule hid them).
+    // DESIGN — absent must not mean hidden there.
     const mesh = node({
       path: "/Scene/Inst/__proto_0/Mesh",
       name: "Mesh",
@@ -842,7 +839,7 @@ describe("renderState.setStageTime", () => {
   });
 
   it("does not request a shadow redraw when a pose changes nothing visible", async () => {
-    // C4: the map follows the CASTERS, not the pose traffic. A pose that
+    // The map follows the CASTERS, not the pose traffic. A pose that
     // lands the same matrix and the same visibility re-rasterizes nothing.
     const wobble = node({
       path: "/Scene/Wobble",
@@ -1051,7 +1048,7 @@ describe("renderState.setStageTime", () => {
   });
 
   it("dedupes a repeated same-time step into zero extra fetches", async () => {
-    // Playback perf: with time-code snapping the driver re-requests the
+    // With time-code snapping the driver re-requests the
     // IDENTICAL time on most frames (60 Hz/30 tcps = every other frame,
     // 79% at 144 Hz); each redundant request is a full manifest fetch.
     const wobble = node({ path: "/Scene/Wobble", name: "Wobble", animated: true });
@@ -1912,7 +1909,7 @@ describe("renderState.refreshAfterEdit", () => {
   });
 });
 
-// --- F6: texture dedup ------------------------------------------------
+// --- Texture dedup -----------------------------------------------------
 
 function texturedMaterial(name: string): MaterialInfo {
   return {
@@ -2607,15 +2604,15 @@ describe("texture attach gate", () => {
 
 describe("advanceStageTime", () => {
   it("advances time codes at time_codes_per_second per real second", () => {
-    // Spec §8 pin: seconds -> time-code conversion lives ONLY in this
+    // Seconds -> time-code conversion lives ONLY in this
     // playback helper (and the exporter's frame stepping).
     expect(advanceStageTime(0, 0.5, 24, 0, 24)).toBe(12);
     expect(advanceStageTime(0, 1, 30, 0, 100)).toBe(30);
   });
 
   it("keeps continuous times when no authored codes exist", () => {
-    // Mesh-cache fix: a stage without time samples (or whose codes have
-    // not arrived yet) plays continuous fractional times as before.
+    // A stage without time samples (or whose codes have not arrived yet)
+    // plays continuous fractional times.
     expect(advanceStageTime(23.5, 0.5, 24, 0, 24, [])).toBe(11.5);
     expect(advanceStageTime(2, 0.1, 24, 2, 6)).toBeCloseTo(4.4, 10);
   });
@@ -2673,9 +2670,9 @@ describe("snapToPlayableTime", () => {
   });
 
   it("treats keys that miss the stage start or end as a hole there", () => {
-    // index 0 / last used to read as gap 0, so a stage whose keys do not
-    // reach start_time_code / end_time_code parked at the first / last code
-    // for the whole head / tail: the interior bug, at the loop seam.
+    // Index 0 / last are not treated as gap 0, so a stage whose keys do not
+    // reach start_time_code / end_time_code does not park at the first / last
+    // code for the whole head / tail.
     const codes = [10, 11, 12];
     expect(snapToPlayableTime(1, codes, 0, 42)).toBe(1);
     expect(snapToPlayableTime(41, codes, 0, 42)).toBe(41);
@@ -2728,7 +2725,7 @@ describe("stepFrameTime", () => {
   });
 });
 
-// Review fix (playhead units): the UI works in 0..(end-start) offsets;
+// Playhead units: the UI works in 0..(end-start) offsets;
 // these helpers are the boundary to absolute USD time codes.
 describe("playhead offset conversion", () => {
   it("maps a full-length UI crop [0, duration] to the absolute range [start, end]", () => {
@@ -2751,7 +2748,7 @@ describe("playhead offset conversion", () => {
   });
 });
 
-// --- Round 4 Task 2: pose batch prefetch --------------------------------
+// --- Pose batch prefetch ------------------------------------------------
 
 describe("renderState pose prefetch", () => {
   const codes = Array.from({ length: 20 }, (_, i) => i);
@@ -2973,7 +2970,7 @@ describe("renderState pose prefetch", () => {
   });
 
   it("single-fetches when a buffered frame fails to decode at takePose", async () => {
-    // C5's deferred decode: the batch settles without decoding, so a frame
+    // Deferred decode: the batch settles without decoding, so a frame
     // the decode rejects surfaces at takePose. It must land in the same
     // fallback a failed batch lands in — one single fetch, no scene error.
     const group = await loadedScene();
@@ -3290,7 +3287,7 @@ function frameWithBadVisibility(): ArrayBuffer {
   return frame;
 }
 
-// Item 4 wiring: the resolver's ignored lists reach the notification channel
+// The resolver's ignored lists reach the notification channel
 // through one accumulator per load. A superseded build keeps running
 // (guardedProgress says so), and its late resolver answer must not land in the
 // live load's notices.

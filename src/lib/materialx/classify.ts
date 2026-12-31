@@ -6,7 +6,7 @@ import type { MtlxMaterial } from "./document";
 // Exactly what the channel mapper represents: images onto a native surface.
 // shortcut: a channel folded through a constant node (multiply, mix, remap,
 // separate, combine, convert, texcoord, place2d) renders unauthored; upgrade
-// when constant folding lands (spec §6 puts it in tier 1).
+// when constant folding lands.
 export const CHANNEL_NODES = ["image", "tiledimage", "normalmap"];
 
 export function classifyDocument(material: MtlxMaterial): string[] {

@@ -1,4 +1,4 @@
-// Task 1 of UsdSkel skinning: fixture + pinned ground-truth positions.
+// UsdSkel skinning: fixture + pinned ground-truth positions.
 // The constants come from `UsdSkel.BakeSkinning` over
 // tests/fixtures/skinned.usda (usd-core), run at time codes 0 and 10.
 // The skinning evaluation itself lives in `usdbee_lib::skinning`, wired
@@ -442,7 +442,7 @@ fn broken_influence_lengths_error() {
     assert_eq!(mesh.positions, expected);
 }
 
-// Task 3: the manifest flags skel-bound geometry whose animation source
+// The manifest flags skel-bound geometry whose animation source
 // drives its points as geometry_animated, so playback refetches it.
 
 fn find<'a>(nodes: &'a [RenderNode], path: &str) -> Option<&'a RenderNode> {

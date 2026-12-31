@@ -21,7 +21,7 @@ import { encodePoseBatch, encodePoseFrame, emptyPoseBatch } from "./poseFrameFix
 import type { AnimatedPose } from "./sceneBuilder";
 
 // Raw frame bytes per buffered code — the buffer stores undecoded frames and
-// takePose decodes one per pose (C5). One node at /<tag> is enough: the
+// takePose decodes one per pose. One node at /<tag> is enough: the
 // tests only read the decoded manifest back for identity.
 function frame(tag: number): ArrayBuffer {
   return encodePoseFrame([{ path: `/${tag}` }], emptyPoseBatch());

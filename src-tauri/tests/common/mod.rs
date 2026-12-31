@@ -1,4 +1,4 @@
-// Shared scaffolding for the multi-stage (Phase 4 Task 10) test suite:
+// Shared scaffolding for the multi-stage test suite:
 // `TestOwner` wraps the keyed `StageState` and tracks the id of the most
 // recently opened stage, so single-stage tests keep passing `&TestOwner` to
 // the same helpers as before. `TestEvents` filters the (stage_id, paths)

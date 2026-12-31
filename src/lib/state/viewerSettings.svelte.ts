@@ -12,7 +12,7 @@ export const viewerSettings = $state({
   anisotropy: 8,
   envMapIntensity: 1.0,
   toneMapping: "ACESFilmic",
-  // F4: "auto" lights a stage from its own light prims when it has any and
+  // "auto" lights a stage from its own light prims when it has any and
   // falls back to the studio rig otherwise; "scene" never falls back (dark if
   // the stage authors no light); "studio" always keeps the rig.
   lightingSource: "auto" as "auto" | "scene" | "studio",
@@ -93,7 +93,7 @@ export function loadGraphicsPreferences() {
       if (parsed.renderScale !== undefined) viewerSettings.renderScale = parsed.renderScale;
       if (parsed.shadowMapSize !== undefined) viewerSettings.shadowMapSize = parsed.shadowMapSize;
       if (parsed.shadowMapType !== undefined) {
-        // The old soft option was removed when three r183 deprecated it; PCF now uses the soft filter.
+        // PCFSoft was removed in three r183; map the stored value to PCF.
         viewerSettings.shadowMapType = parsed.shadowMapType === "PCFSoft" ? "PCF" : parsed.shadowMapType;
       }
       if (parsed.anisotropy !== undefined) viewerSettings.anisotropy = parsed.anisotropy;

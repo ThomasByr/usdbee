@@ -63,7 +63,7 @@ impl MeshData {
     }
 }
 
-/// How a primvar's values lie on the surface; only the flavors this task can
+/// How a primvar's values lie on the surface; only the flavors this code can
 /// map over a triangle soup are material, and anything that cannot map is
 /// dropped rather than faked.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -124,7 +124,7 @@ pub fn tessellate_prim_with(
     let path = prim.path().to_string();
     // Typed views are registry-gated, and the stage owner registers the
     // schemas registry anyway; the straight type-name compare keeps the
-    // dispatch readable alongside `from_prim_unchecked` (Task 1 precedent).
+    // dispatch readable alongside `from_prim_unchecked`.
     let type_name = prim
         .type_name()
         .map_err(|e| context(&path, e))?
@@ -296,8 +296,7 @@ fn mesh_data(
         }
     }
 
-    // Authored normals first; nothing authored means generated ones (the
-    // API cooperates, so generation landed in Task 1 instead of Task 5).
+    // Authored normals first; nothing authored means generated ones.
     // shortcut: an authored normal set that cannot map over the triangle
     // soup is dropped (normals: None) rather than falling back to generated
     // ones; revisit when the renderer cares about either lossy set.
@@ -811,10 +810,10 @@ fn display_colors(
     )
 }
 
-/// 6-sided tube cross-section (controller resolution).
+/// 6-sided tube cross-section.
 const CURVE_SIDES: usize = 6;
-/// Unauthored (or non-positive, non-finite) curve width fallback per the
-/// brief: a constant width of 0.1 -> a 0.05 ring radius.
+/// Unauthored (or non-positive, non-finite) curve width fallback:
+/// a constant width of 0.1 -> a 0.05 ring radius.
 const DEFAULT_CURVE_WIDTH: f32 = 0.1;
 
 /// One curves prim read: the polylines the tube builder consumes (a NURBS
@@ -850,7 +849,7 @@ fn curves_read(
         "curveVertexCounts",
         path,
     )?;
-    // Constant interpolation only (controller resolution): one width value
+    // Constant interpolation only: one width value
     // rules the whole curve; vertex/curve-varying widths — or none — degrade
     // to the first value / the 0.1 default. shortcut: per-vertex width
     // detail is lost until the renderer needs tapered tubes.
@@ -902,7 +901,7 @@ const NURBS_SAMPLE_CAP: usize = 4096;
 /// Read the prim's NURBS attributes and evaluate each curve. `None` means the
 /// attributes could not be read at all, so every curve keeps its control
 /// polygon; a curve whose own order/knots/weights disagree does the same
-/// alone (Round 1 behaviour, never a failed prim).
+/// alone (never a failed prim).
 fn evaluated_curves(
     prim: &Prim,
     time_code: Option<TimeCode>,
@@ -1423,7 +1422,7 @@ fn normalize3(value: [f32; 3]) -> [f32; 3] {
     }
 }
 
-/// Binary wire layout of one mesh (Phase 2, Task 2), little-endian:
+/// Binary wire layout of one mesh, little-endian:
 /// magic u32 = 0x55534442 ("USDB"), version u32 = 1, vertex_count u32,
 /// index_count u32, flags u32 (bit0 has_normals, bit1 has_uvs, bit2
 /// has_colors); then positions f32x3, normals f32x3, uvs f32x2, colors

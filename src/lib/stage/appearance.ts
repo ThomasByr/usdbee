@@ -1,4 +1,4 @@
-// Branch appearance application (Task 8): one commit per subtree gprim
+// Branch appearance application: one commit per subtree gprim
 // through the shared stageState wrappers. The backend rejects edits on
 // instance prims, so the caller feeds only collectSubtreeGprims paths and
 // reports skippedInstances itself.

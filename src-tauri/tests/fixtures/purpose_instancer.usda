@@ -3,7 +3,7 @@
     defaultPrim = "World"
 )
 
-# Task: a prototype root that authors purpose proxy must not drop its
+# A prototype root that authors purpose proxy must not drop its
 # renderable descendants — the instancer's synthetic prototype node keeps
 # the subtree, and each descendant's own computed purpose decides.
 def Xform "World"

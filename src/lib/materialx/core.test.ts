@@ -3,7 +3,7 @@
 // import.meta.url, so the test hands it a file URL of the same pair.
 //
 // Every test passes a URL explicitly, so the default one is untested here: a
-// wrong default would still pass. Task 8's GUI check covers the served path.
+// wrong default would still pass; the GUI check covers the served path.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

@@ -1009,14 +1009,14 @@ fn count_nodes(nodes: &[PrimNode]) -> usize {
         .sum::<usize>()
 }
 
-// Perf tripwire probe for Task 9 (prim-tree virtualization): get_stage_tree
-// must serialize a >50k-prim stage fast enough for the frontend to window.
-// #[ignore]d by the preflight ruling: the scene generation + debug-profile
-// walk take far too long for the default suite — run explicitly with
+// get_stage_tree must serialize a >50k-prim stage fast enough for the
+// frontend to window.
+// Ignored because the scene generation + debug-profile walk take far too long
+// for the default suite — run explicitly with
 // `cargo test --manifest-path src-tauri/Cargo.toml -- --ignored
 // stage_tree_serializes_50k_prims_within_bound`.
 #[test]
-#[ignore = "perf probe: slow in debug; run explicitly via -- --ignored"]
+#[ignore = "slow in debug; run explicitly via -- --ignored"]
 fn stage_tree_serializes_50k_prims_within_bound() {
     // 1 root + 100 groups x 512 leaf meshes = 51,301 prims.
     let mut text = String::from("#usda 1.0\n\ndef Xform \"World\"\n{\n");

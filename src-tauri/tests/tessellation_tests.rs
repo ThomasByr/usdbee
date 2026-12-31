@@ -51,14 +51,13 @@ fn basic_usda_mesh_matches_authored_counts_and_bounds() {
         "one authored triangle fans to itself"
     );
     assert!(mesh.uvs.is_none(), "basic.usda authors no st primvar");
-    // Unauthored normals are generated here (controller resolution for
-    // Task 1): the single triangle's face normal, normalized, is (0, 0, 1).
+    // Unauthored normals are generated here: the single triangle's face
+    // normal, normalized, is (0, 0, 1).
     assert_eq!(
         mesh.normals,
         Some(vec![[0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
     );
-    // The fixture DOES author displayColor, so colors are Some — the brief's
-    // "colors present: None" note predates this fixture's displayColor.
+    // The fixture DOES author displayColor, so colors are Some.
     assert_eq!(
         mesh.colors,
         Some(vec![[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]])
@@ -495,8 +494,8 @@ fn zero_area_fan_triangles_are_skipped() {
 
 #[test]
 fn mesh_without_topology_is_a_readable_error() {
-    // The stage builder registers the openusd-schemas registry (Task 3),
-    // which activates schema-declared fallbacks. Mesh topology declares no
+    // The stage builder registers the openusd-schemas registry, which
+    // activates schema-declared fallbacks. Mesh topology declares no
     // fallback, so a mesh without faceVertexCounts must stay an Err instead
     // of composing a default.
     let dir = tempfile::tempdir().expect("temp dir should be created");
@@ -526,14 +525,14 @@ fn curve_tessellates_to_six_sided_tube_with_pinned_counts() {
 
     let mesh = tessellate(&stage, "/Scene/Stroke").expect("curve should tessellate");
 
-    // Controller-pinned counts: one curve of n=4 points welds to 4 rings of
+    // Expected counts: one curve of n=4 points welds to 4 rings of
     // CURVE_SIDES vertices, and 3 quad blocks of 6 quads = 36 indices each.
     assert_eq!(mesh.positions.len(), 4 * 6);
     assert_eq!(mesh.indices.len(), 3 * 36);
     assert_eq!(mesh.normals.as_ref().map(|n| n.len()), Some(24));
 
     // Curves render as tubes with no authored primvars: uvs/colors stay
-    // unset (the bound material color applies, controller resolution).
+    // unset (the bound material color applies).
     assert!(mesh.uvs.is_none());
     assert!(mesh.colors.is_none());
 
@@ -859,7 +858,7 @@ fn nurbs_curve_bows_off_the_chords_its_basis_counterpart_follows() {
         [-0.7, 0.7, 0.0],
     ];
 
-    // The basis curve stays a chord polygon (Round 1 byte identity): one
+    // The basis curve stays a chord polygon (byte identity): one
     // welded ring per control point, 3 quad blocks of 36 indices.
     assert_eq!(basis.positions.len(), 24);
     assert_eq!(basis.indices.len(), 108);
@@ -1045,7 +1044,7 @@ fn clamped_cubic_nurbs_samples_interpolate_ends_and_leave_the_chords() {
 #[test]
 fn nurbs_curve_with_inconsistent_knots_falls_back_to_its_control_polygon() {
     // Order 3 over 3 points needs 3 + 3 knots; this prim authors 5. The prim
-    // must still render (fail-soft) and keep the Round 1 chord behaviour.
+    // must still render (fail-soft) and keep the chord behaviour.
     let dir = tempfile::tempdir().expect("temp dir should be created");
     let stage = open_scene(
         &dir,

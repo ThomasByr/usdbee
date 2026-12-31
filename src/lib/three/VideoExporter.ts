@@ -73,9 +73,9 @@ export interface ExportContext {
   camera: THREE.PerspectiveCamera;
   animationDuration: number;
   animationProgress: number;
-  // Task 6: playhead units advanced per real second (rust path: USD
+  // Playhead units advanced per real second (rust path: USD
   // time_codes_per_second — the only seconds->time-code conversion besides
-  // viewport playback, spec §8).
+  // viewport playback).
   playbackRate?: number;
   // Steps the playhead (USD time codes on the rust path) to `t` before
   // each rendered frame; the viewport's setStageTime re-fetches animated

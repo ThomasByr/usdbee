@@ -124,11 +124,11 @@
   // playhead moves as soon as it opens. Snapshot on open, restore on close.
   let exportView = $state<{ progress: number; playing: boolean } | null>(null);
   let showSaveModal = $state<boolean>(false);
-  // Task 5: the OS close request is intercepted while any layer carries
+  // The OS close request is intercepted while any layer carries
   // unsaved edits; the modal's confirm is the only path that destroys the
   // window.
   let showCloseConfirm = $state<boolean>(false);
-  // Task 11: the guard aggregates every open stage; these hold the totals
+  // The guard aggregates every open stage; these hold the totals
   // the confirm modal shows.
   let closeConfirmDirty = $state<number>(0);
   let closeConfirmDraft = $state<boolean>(false);
@@ -159,7 +159,7 @@
     }
   }
 
-  // Review fix (playhead units): the UI layer — timeline slider, progress
+  // Playhead units: the UI layer — timeline slider, progress
   // display, ExportModal range inputs — works in 0..(end-start) offsets.
   // These two helpers are the ONLY boundary back to the absolute USD time
   // codes that setStageTime speaks, applied wherever the UI steps the
@@ -211,7 +211,7 @@
           camera: viewer.camera,
           animationDuration: viewer.animationDuration,
           animationProgress: viewer.animationProgress,
-          // Task 6: the exporter steps USD time codes — the rate is
+          // The exporter steps USD time codes — the rate is
           // time_codes_per_second and each frame re-fetches animated geometry
           // through setStageTime.
           playbackRate: stageState.stageInfo?.time_codes_per_second ?? 24,
@@ -397,7 +397,7 @@
         e.preventDefault();
         openExport();
       }
-      // Task 5: undo/redo. Ctrl+Z undoes; Ctrl+Shift+Z / Ctrl+Y redoes.
+      // Undo/redo. Ctrl+Z undoes; Ctrl+Shift+Z / Ctrl+Y redoes.
       // The INPUT/TEXTAREA guard above keeps text-field edits intact.
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -492,7 +492,7 @@
     }
 
     renderState.onTimeChange = () => {
-      // Playback/scrub perf: suppress the ~205 ms inspector refresh while the
+      // Suppress the ~205 ms inspector refresh while the
       // playhead auto-advances or the timeline slider is dragged; the effect
       // above catches up once when both are done.
       stageState.onStageTimeChanged(viewer.isPlayingAnim, viewer.isDraggingAnim);
@@ -525,7 +525,7 @@
     // undo-state refresh) and primes the edit-target/dirty-layer snapshot.
     unlisteners.push(editState.init());
 
-    // Task 12: dropped USD files open as stages (mixed or non-USD drops
+    // Dropped USD files open as stages (mixed or non-USD drops
     // surface the shared error modal and open nothing).
     unlisteners.push(
       initDragDrop(
@@ -534,7 +534,7 @@
       ),
     );
 
-    // Task 11: the guard aggregates dirt across ALL open stages
+    // The guard aggregates dirt across ALL open stages
     // (list_stages dirty counts) plus the active stage's unapplied text
     // draft — not just the active tab. preventDefault must run
     // synchronously, so the clean path destroys the window explicitly
@@ -615,7 +615,7 @@
     document.addEventListener("mouseup", onMouseUp);
   }
 
-  // Keyboard equivalent of the drag (Phase 1 review flag): the separator is
+  // Keyboard equivalent of the drag: the separator is
   // focusable, arrow keys nudge the width and persist like a drag release.
   const SIDEBAR_STEP = 16;
 

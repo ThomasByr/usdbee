@@ -9,7 +9,7 @@
   import Icon from "#lib/components/icons/Icon.svelte";
   import AttributeEditor from "./AttributeEditor.svelte";
 
-  // Anchored appearance popover for one prim-tree row (Task 8). Every
+  // Anchored appearance popover for one prim-tree row. Every
   // commit goes through the shared stageState wrappers — the same authoring
   // route as the PropertyInspector; the "whole branch" checkbox loops the
   // subtree gprims one prim at a time.

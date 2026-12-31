@@ -1,8 +1,8 @@
-// Viewport transform gizmo (Phase 3, Task 4). A scene-root proxy object
+// Viewport transform gizmo. A scene-root proxy object
 // carries the selected prim's world transform (decomposed into
 // position/quaternion/scale so TransformControls can drag it); on drag
 // end the host receives the proxy's start/end world matrices and authors
-// through Task 1's set_attribute_value command (the delta -> op math lives
+// through the set_attribute_value command (the delta -> op math lives
 // in xformOps.ts). The proxy never IS the scene node: USD is the source
 // of truth and the round trip re-anchors it after every refresh.
 //

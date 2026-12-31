@@ -66,11 +66,11 @@ export class RendererKit {
 
   dirLight = $state.raw<THREE.DirectionalLight | null>(null);
   ambientLight = $state.raw<THREE.AmbientLight | null>(null);
-  // F4: the stage's light prims as last fetched (reactive: the light builder
+  // The stage's light prims as last fetched (reactive: the light builder
   // re-runs when a load replaces them) and the three lights built from them.
   // The rest is bookkeeping for the rebuild and its dispose.
   stageLights = $state.raw<LightInfo[]>([]);
-  // F5: the stage's camera prims as last fetched (the look-through picker's
+  // The stage's camera prims as last fetched (the look-through picker's
   // source), one fetch per load, same shape as the lights above.
   stageCameras = $state.raw<CameraInfo[]>([]);
   sceneLights: THREE.Light[] = [];
@@ -85,7 +85,7 @@ export class RendererKit {
   stats: any = null;
 
   loadedGroup = $state.raw<THREE.Group | null>(null);
-  // Task 6: playback driver hook. When the host assigns this, each
+  // Playback driver hook. When the host assigns this, each
   // animation-frame tick advances the playhead with the frame delta in
   // seconds; null = nothing animates.
   onAdvanceTime: ((deltaSeconds: number) => void) | null = null;
@@ -111,7 +111,7 @@ export class RendererKit {
   // Bridge-pinned view (dev probe): reapplied after every framing so
   // screenshots stay comparable across rebuilds.
   pinnedCamera = $state.raw<{ position: THREE.Vector3; target: THREE.Vector3 } | null>(null);
-  // F6: the camera prim the view was framed from, so the rendering tab's picker
+  // The camera prim the view was framed from, so the rendering tab's picker
   // can show it; null means free camera.
   pinnedCameraPath = $state.raw<string | null>(null);
   // The view the viewer had before the first look-through: releasing a stage

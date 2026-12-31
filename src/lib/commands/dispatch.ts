@@ -45,7 +45,7 @@ export interface BridgeViewer {
   resetOrbitPivotToTarget?(): void;
   fov: number;
   pinnedCamera: { position: THREE.Vector3; target: THREE.Vector3 } | null;
-  // F6: the camera prim the view is framed from (free camera = null) and the
+  // The camera prim the view is framed from (free camera = null) and the
   // whole view to restore when the pick is released.
   pinnedCameraPath: string | null;
   savedView: {
@@ -57,7 +57,7 @@ export interface BridgeViewer {
   } | null;
   activeCameraIndex: number;
   usdCameras: THREE.Camera[];
-  // F5: the stage's camera prims, as last fetched, plus the re-centring the
+  // The stage's camera prims, as last fetched, plus the re-centring the
   // loaded group got — a prim transform needs both to become a viewer pose.
   stageCameras: CameraInfo[];
   sceneCenter: THREE.Vector3;
@@ -275,7 +275,7 @@ function setCamera(viewer: BridgeViewer, args: Record<string, unknown>) {
   return { ok: true, pinned: viewer.pinnedCamera !== null };
 }
 
-// Plan Review Focus 3: an authored clipping range reaches the viewer camera on
+// An authored clipping range reaches the viewer camera on
 // a look-through. The studio framing path (integrateScene) sets its own
 // near/far from the scene extent and is untouched, so this only runs here. A
 // range that cannot bound a view (zero, negative or inverted) would crash the
@@ -291,7 +291,7 @@ function applyClippingRange(viewer: BridgeViewer, range: [number, number] | null
   requestShadowUpdate();
 }
 
-// F5: frame the viewport through a stage camera. The pose math mirrors
+// Frame the viewport through a stage camera. The pose math mirrors
 // lightPose (sceneIntegration): the prim transform is row-major in the USD
 // row-vector convention, so the translation is the last row and the negated
 // third row the look axis, and the stage group was stood upright and
@@ -354,7 +354,7 @@ function lookThroughCamera(viewer: BridgeViewer, args: Record<string, unknown>) 
   return { ok: true, path, name: info.name, projection: info.projection, fov };
 }
 
-// F6: back to the free camera. A picker release puts the whole view back where
+// Back to the free camera. A picker release puts the whole view back where
 // it was before the first pick: pose, target and lens.
 function releaseCamera(viewer: BridgeViewer) {
   viewer.pinnedCamera = null;

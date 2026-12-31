@@ -78,7 +78,7 @@ describe("stageState", () => {
   });
 
   it("suppresses the inspector refresh while playing and refreshes once on pause", async () => {
-    // Playback perf: the per-step details refresh costs ~205 ms of stage
+    // The per-step details refresh costs ~205 ms of stage
     // work; while the playhead auto-advances it must not run at all, and
     // pausing refreshes exactly once. Values go stale during playback
     // by design.

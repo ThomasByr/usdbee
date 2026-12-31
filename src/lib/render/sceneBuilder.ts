@@ -1,4 +1,4 @@
-// Scene assembly (Phase 2, Task 4): a Rust render manifest -> a THREE.Group
+// Scene assembly: a Rust render manifest -> a THREE.Group
 // of Object3Ds named by prim path (exact selection sync), meshes with
 // decoded geometry + converted materials, InstancedMeshes for prototype
 // children, visibility flags honored. Pure builder: geometry/material
@@ -23,7 +23,7 @@ export type FallbackDependencies = Record<string, FallbackDependency>;
 
 export interface SceneFetchers {
   getGeometry: (path: string, time?: number | null) => Promise<ArrayBuffer>;
-  // Optional load-time prefill (Phase 2.5 Task 3): one batched backend call
+  // Optional load-time prefill: one batched backend call
   // per slice of GEOMETRY_BATCH_SIZE paths; a slot value is the geometry
   // frame bytes, null when that slot failed (fail-soft per path). Throws
   // when the whole batch command fails; the builder then falls back to the
@@ -33,7 +33,7 @@ export interface SceneFetchers {
   // backend serializes directly; null = fetch failed, the builder falls
   // back to a plain material.
   getMaterial: (path: string) => Promise<MaterialInfo | null>;
-  // Optional load-time prefill (Phase 2 Task 3), mirroring getGeometryBatch:
+  // Optional load-time prefill, mirroring getGeometryBatch:
   // one batched backend call per slice of GEOMETRY_BATCH_SIZE binding paths;
   // a slot value is that binding's MaterialInfo, null when the slot failed
   // (fail-soft per path). Throws when the whole batch command fails; the
@@ -46,12 +46,12 @@ export interface SceneFetchers {
   // Absent in tests that do not exercise MTLX, which then keep the backend's
   // gray materials.
   resolveMtlx?: (infos: MaterialInfo[]) => Promise<MtlxResolution>;
-  // Playback pose (Task 2 of the pose-latency plan): ONE invoke returns the
+  // Playback pose: ONE invoke returns the
   // delta manifest plus its animated-geometry slots, already decoded and
   // keyed by path in slot order. Playback only — loads and edit refreshes
   // keep getGeometryBatch (their path set differs).
   getAnimatedPose?: (time: number) => Promise<AnimatedPose>;
-  // Playback prefetch (round 4): the RAW batch payload for `times` in ONE
+  // Playback prefetch: the RAW batch payload for `times` in ONE
   // invoke. The prefetch buffer splits it into per-code frames and decodes one
   // frame per consumed pose, so no caller decodes all K at once. The backend
   // drops out-of-stage times, so a payload whose frame count differs from
@@ -68,8 +68,8 @@ export interface AnimatedPose {
   prefetched: Map<string, ArrayBuffer | Uint8Array | null>;
 }
 
-// Bounded batch size: sequential batches keep the actor fed and memory flat
-// (the brief's ruling), and 32 keeps one response comfortably inside the
+// Bounded batch size: sequential batches keep the actor fed and memory flat,
+// and 32 keeps one response comfortably inside the
 // ~1 MB ipc::soft threshold per slot average.
 export const GEOMETRY_BATCH_SIZE = 32;
 
@@ -85,14 +85,14 @@ type PrefetchedMaterials = Map<string, ResolvedMaterial | null>;
 // USD row-major row-vector matrices and three.js column-major column-vector
 // matrices store the same 16 numbers in the same order (translation at
 // indices 12-14), so fromArray is a direct copy. Exported for renderState's
-// in-place time updates (Task 6).
+// in-place time updates.
 export function applyTransform(object: THREE.Object3D, matrix: number[]): void {
   object.matrixAutoUpdate = false;
   object.matrix.fromArray(matrix);
   object.matrixWorldNeedsUpdate = true;
 }
 
-// Exported for renderState's in-place geometry rebuilds (Task 6).
+// Exported for renderState's in-place geometry rebuilds.
 export function toBufferGeometry(buffer: ArrayBuffer | Uint8Array): THREE.BufferGeometry {
   const decoded = decodeGeometry(buffer);
   const geometry = new THREE.BufferGeometry();

@@ -2377,7 +2377,7 @@ describe("syncSceneLights", () => {
 
     syncSceneLights(kit, [stageLight({ kind: "distant" })], { ...LIGHT_SETTINGS, lightingSource: "auto" });
 
-    // Spec R1: Auto keeps the studio IBL when the stage authors no DomeLight.
+    // Auto keeps the studio IBL when the stage authors no DomeLight.
     expect(kit.scene.environment).toBe(kit.baseEnvironment);
     expect(kit.scene.environmentIntensity).toBe(1);
   });
@@ -2484,7 +2484,7 @@ describe("syncSceneLights", () => {
     // The studio view starts on this environment (RendererKit's setup).
     kit.scene.environment = kit.baseEnvironment;
 
-    // Spec R1: explicit "scene" (and legacy settings with no lightingSource)
+    // Explicit "scene" (and legacy settings with no lightingSource)
     // leaves a lightless stage dark; Auto keeps the studio environment as a
     // fallback when no dome is enabled.
     syncSceneLights(kit, [], LIGHT_SETTINGS);

@@ -371,9 +371,8 @@ where
 
 // The open orchestration's post-open dependency work: the owner's scan
 // (against the layers the open already parsed) and then the remote fetches.
-// A failure of either aborts the load (Phase 0 ruling), and the stage opened
-// ahead of the scan must not outlive it — before the scan moved behind the
-// open, a failed scan never left a stage behind.
+// A failure of either aborts the load, and the stage opened ahead of the scan
+// must not outlive it.
 fn dependencies_after_open(
     stage_state: &crate::stage::StageState,
     stage_id: u64,

@@ -10,7 +10,7 @@ import {
 import { stageState } from "../stage/stageState.svelte";
 import type { StageInfo } from "../stage/types";
 
-// Loading orchestration (Phase 4 Extraction 1): the root file, the load
+// Loading orchestration: the root file, the load
 // progress, the dependency manifest and the shared error-modal state move
 // here from the page. The store subscribes to the Rust load events and
 // hands the viewport-bound steps (scene reset, render-scene composition)

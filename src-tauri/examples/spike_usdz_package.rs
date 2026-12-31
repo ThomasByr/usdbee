@@ -1,4 +1,4 @@
-// Diagnostic (openusd 0.9 upgrade, spec item 10): can `export_stage_as_usdz`
+// Diagnostic: can `export_stage_as_usdz`
 // collapse its two packaging passes into one `create_usdz_package` call?
 // The two passes exist because the session layer composes over the root
 // layer instead of being a dependency of it, so a walk from the original
@@ -342,7 +342,7 @@ fn main() {
         match (two, single) {
             (Ok(two), Ok(single)) => match compare(label, &two, &single, &work) {
                 Ok(parity) => println!(
-                    "item 10: {} is {} candidate for the collapse",
+                    "{} is {} candidate for the collapse",
                     label,
                     if parity { "a" } else { "NOT a" }
                 ),

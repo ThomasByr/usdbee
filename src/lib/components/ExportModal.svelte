@@ -20,7 +20,7 @@
     hasAnimation = false,
     animationDuration = 0,
     animationProgress = 0,
-    // Task 6: steps the stage playhead to `t` — a 0-based offset from
+    // Steps the stage playhead to `t` — a 0-based offset from
     // start_time_code (the modal's range inputs are offsets) — and waits for
     // the animated refresh before rendering a preview frame. The caller
     // (App.svelte) converts to absolute USD time codes.

@@ -10,7 +10,7 @@ use usdbee_lib::stage::{
     request_stage_tree, PrimNode,
 };
 
-/// The prims authored under /World, sorted by name. Round 2's fixtures all
+/// The prims authored under /World, sorted by name. The fixtures all
 /// read this file, so the count lives here and nowhere else: adding or
 /// renaming a prim must break this one assertion.
 const WORLD_PRIMS: [(&str, &str); 11] = [
@@ -103,9 +103,9 @@ fn sphere_light_authors_its_shaping_and_shadow_inputs() {
     // Pin the applied schemas, not only the values. A prim keeps any authored
     // attribute whether or not a schema applies it, so the value assertions
     // below do not prove the fixture's `prepend apiSchemas` took effect;
-    // later tasks read these inputs through the typed schema views, which
+    // these inputs are read through the typed schema views, which
     // exist only when the schema is applied. No light class applies these two
-    // by default, so these assertions go red when the `prepend` is dropped.
+    // by default, so these assertions fail when the `prepend` is dropped.
     let (stage, _) = open_stage(&fixture("lights_cameras.usda")).expect("stage should open");
     let sphere_prim = stage
         .prim("/World/L_sphere")

@@ -1,4 +1,4 @@
-// Playback look-ahead pose buffer (round 4, task 2). Plain TS, no runes: the
+// Playback look-ahead pose buffer. Plain TS, no runes: the
 // playback driver fills it from ONE background batch invoke and setStageTime
 // consumes it synchronously, so the hot path pays decode+apply only.
 //
@@ -44,7 +44,7 @@ let adoptInFlight = false;
 let failedEpoch = -1;
 // The look-ahead window, RAW frame bytes keyed by code: a settle only splits
 // the batch (no decode), and takePose decodes the one frame it hands out, so
-// the 12-frame task amortizes into 12 sub-millisecond decodes (C5). Entries
+// the 12-frame batch amortizes into 12 sub-millisecond decodes. Entries
 // behind the playhead are pruned on the next claim, which bounds the map at
 // 2K - 1.
 let buffered = new Map<number, ArrayBuffer>();

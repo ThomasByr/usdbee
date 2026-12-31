@@ -1,4 +1,4 @@
-// Idle-gap warmup (Wave 3 MP-A): the owner pre-evaluates authored time codes
+// Idle-gap warmup: the owner pre-evaluates authored time codes
 // between commands so the first playback pass hits warm caches. The queue is
 // filled from the manifest skeleton, advanced one pose per idle gap, and
 // dropped by every invalidation site (open, edit) — these tests pin all three.
@@ -272,7 +272,7 @@ fn a_command_is_served_while_the_queue_is_still_pending() {
     }
 }
 
-// Playback awareness (residual-stutter C2): a 12-pose batch is 13 owner turns
+// Playback awareness: a 12-pose batch is 13 owner turns
 // with a queue-empty gap between each, and the owner takes such a gap for a
 // warm step (~35-50 ms cold in dev), which the next pose then waits behind.
 // Pose traffic therefore holds the warmup off until the owner has seen

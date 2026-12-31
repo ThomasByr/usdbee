@@ -1,14 +1,14 @@
-// Transform-gizmo op math (Phase 3, Task 4). Pure functions only: given
+// Transform-gizmo op math. Pure functions only: given
 // the prim's authored xform ops (from get_prim_details) plus the desired
 // local matrix after a gizmo drag, compute the single op (and, when the
-// op must be created, the xformOpOrder append) to author through Task 1's
+// op must be created, the xformOpOrder append) to author through the
 // set_attribute_value command.
 //
 // Conventions (see sceneBuilder.ts and values.rs): USD row-major
 // row-vector [f64; 16] arrays and three.js Matrix4 store the same 16
 // numbers in the same order, and the composed local matrix is the
 // LIST-ORDER product of the op matrices in three.js terms (first-listed
-// op = most global; reverse-of-list application, mirroring the Phase 1
+// op = most global; reverse-of-list application, mirroring the
 // Rust evaluator). The composed product is cross-checked against the
 // evaluator's local_matrix and the helper refuses on any disagreement —
 // no data beats wrong data.
@@ -372,8 +372,8 @@ export function evaluateGizmoGate(
 // it from the gizmo proxy's world matrices — the parent/world chain
 // cancels out). Existing target op: the value is recomputed in place.
 // Missing target op: created with the UsdGeom default spelling and
-// appended at the END of xformOpOrder (most-local position, per the
-// task's authoring ruling). A prim with NO authored xformOpOrder (empty
+// appended at the END of xformOpOrder (most-local position). A prim with
+// NO authored xformOpOrder (empty
 // `order`, identity `localMatrix`) goes through the same create-op path
 // and authors the order from scratch as `[<op>]`.
 export function composeOpUpdate(input: {
@@ -583,7 +583,7 @@ export function composeOpUpdate(input: {
 
   const writes: OpWrite[] = [{ name: target, type, data }];
   // The order the emitted writes leave behind (the created target op is
-  // appended most-local, per the authoring ruling).
+  // appended most-local).
   let finalOrder = exists ? input.order : [...input.order, target];
 
   if (input.mode !== "translate") {

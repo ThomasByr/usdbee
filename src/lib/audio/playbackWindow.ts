@@ -1,4 +1,4 @@
-// Pure playback-window math for one audio source at one stage time (Ruling 2).
+// Pure playback-window math for one audio source at one stage time.
 // Window bounds are time codes; file offsets are seconds.
 import type { AudioSourceInfo } from "../stage/types";
 

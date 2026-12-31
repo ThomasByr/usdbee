@@ -1,4 +1,4 @@
-// Recent files (Task 12): the persisted `usdbee_recent` list. Entries are
+// Recent files: the persisted `usdbee_recent` list. Entries are
 // `{ path, name }` pairs, most-recent-first, capped at 10. Recorded on
 // every successful open (dialog, drag-drop, recent list itself).
 

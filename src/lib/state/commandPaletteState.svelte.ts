@@ -29,7 +29,7 @@ const READ_ONLY = new Set([
   "get_performance",
   "box_report",
   "list_variants",
-  // F5: no-arg lists the stage's cameras; a framing run leaves its result
+  // No-arg lists the stage's cameras; a framing run leaves its result
   // (camera, fov) on screen, so the palette stays open for another pick.
   "look_through_camera",
   "screenshot",

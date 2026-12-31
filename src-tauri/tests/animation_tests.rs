@@ -1,4 +1,4 @@
-// Phase 2, Task 6: time codes end-to-end. The manifest's `animated` flags
+// Time codes end-to-end. The manifest's `animated` flags
 // (own sampled geometry/xform attrs, plus ancestor xform sampling) and
 // `get_geometry_data` time resolution — differing positions across times,
 // equal counts, and linear interpolation at a non-integer time.
@@ -244,7 +244,7 @@ fn delta_manifest_leaves_static_instancers_and_native_instances_alone() {
 
 #[test]
 fn delta_manifest_emits_zero_instance_prototype_wrappers() {
-    // Blocker 1: a delta-present instancer carries EVERY synthetic child
+    // A delta-present instancer carries EVERY synthetic child
     // wrapper. A count dropping to zero must come through as a wrapper
     // with empty instances and visible=false (the frontend's hide
     // carrier) — for geometry-rooted AND Xform-rooted prototypes, whose
@@ -273,7 +273,7 @@ fn delta_manifest_emits_zero_instance_prototype_wrappers() {
 
 #[test]
 fn delta_manifest_keeps_connector_subtrees_filtered() {
-    // Blocker 1, the other side: a connector synthetic wrapper (the
+    // The other side: a connector synthetic wrapper (the
     // instancer sits in the delta only because its prototype root samples
     // visibility) keeps its currently-drawn wrapper with a FILTERED subtree
     // — the static threaded child is absent BY DESIGN and must not be
@@ -294,7 +294,7 @@ fn delta_manifest_keeps_connector_subtrees_filtered() {
 
 #[test]
 fn delta_manifest_carries_descendants_of_visibility_sampled_ancestors() {
-    // Blocker 2: the full walk bakes INHERITED computed visibility into
+    // The full walk bakes INHERITED computed visibility into
     // every node's visible flag, so static descendants of a
     // visibility-sampled ancestor must ride the delta with a freshly
     // computed flag — through plain chains, and lifted under an excluded
@@ -315,7 +315,7 @@ fn delta_manifest_carries_descendants_of_visibility_sampled_ancestors() {
 
 #[test]
 fn delta_manifest_copies_native_proto_root_visibility() {
-    // Blocker 3: USD evaluates a native prototype root's visibility
+    // USD evaluates a native prototype root's visibility
     // PER INSTANCE (the instance prim mirrors the samples; the prototype
     // root itself reports none), so the flip rides the delta through the
     // instance node's own flag and the copies must come along with flags
@@ -340,7 +340,7 @@ fn delta_manifest_copies_native_proto_root_visibility() {
 
 #[test]
 fn delta_manifest_lifts_excluded_native_instance_copies() {
-    // Blocker 4: an excluded native instance under a moving excluded
+    // An excluded native instance under a moving excluded
     // ancestor lifts its copies with the chain's transforms composed in —
     // force must thread so the copies ride with rebuilt local matrices.
     let nodes = delta_from("excluded_native.usda", Some(1.0));
@@ -357,7 +357,7 @@ fn delta_manifest_lifts_excluded_native_instance_copies() {
 
 #[test]
 fn delta_manifest_keeps_full_and_filtered_native_walks_apart() {
-    // Blocker 5: the SAME native prototype is walked FILTERED for the
+    // The SAME native prototype is walked FILTERED for the
     // plain instance under Mover and FULL inside the animated instancer's
     // prototype subtree, in one delta request — the memo key must keep
     // the two walks apart or the full walk reuses the filtered entry and

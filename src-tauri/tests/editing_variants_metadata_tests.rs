@@ -198,7 +198,7 @@ fn set_metadata_active_false_deactivates_prim() {
     )
     .expect("deactivating a prim should succeed");
 
-    // The tree keeps the prim (Phase 1 semantics: inactive prims stay listed)
+    // The tree keeps the prim (inactive prims stay listed)
     // but flags it inactive.
     let tree = request_stage_tree(&state.sender()).expect("tree should serialize");
     let world = &tree[0];
@@ -381,8 +381,7 @@ fn stage_variant_sets_lists_only_variant_prims_sorted() {
 }
 
 // Pins nested variant-set discovery through a sublayer plus abstract-prim
-// exclusion: the old `stage.traverse` walk already found the nested path but
-// also included the abstract `/Scene/AbstractPrototype`.
+// exclusion.
 #[test]
 fn stage_variant_sets_follows_sublayer_nested_prims_and_skips_abstract() {
     let (state, _events) = owner_with_events();

@@ -125,8 +125,9 @@
     position: absolute;
     top: 100%;
     right: 0;
-    /* Above the in-app overlays (20/30) and, with the perf readout demoted in
-       RendererKit, below the command palette and modal overlays. */
+    /* Above the in-app overlays (20/30) and, with the frame-diagnostics
+       readout demoted in RendererKit, below the command palette and modal
+       overlays. */
     z-index: 40;
     display: flex;
     flex-direction: column;

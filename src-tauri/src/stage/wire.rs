@@ -6,7 +6,7 @@ use openusd::usd::Stage;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// Framed multi-slot geometry response (Phase 2.5 Task 3): little-endian
+/// Framed multi-slot geometry response: little-endian
 /// u32 batch magic "USBG" (0x5553_4247), version 1, slot count, then per
 /// slot a status (0 ok / 1 err) + byte length + bytes, padded with zeros
 /// to a 4-byte multiple. The padding keeps every slot payload (and thus
@@ -225,7 +225,7 @@ pub(crate) fn pose_frame_bytes(
 /// aligned and the frontend can view it in place. The node table is the
 /// delta tree with paths and material bindings deduplicated into their
 /// tables, so a playback step ships no JSON and no repeated strings.
-/// shortcut: the merged pose batches ALL geometry_animated prims with no slot cap (the old 32-slice batching is gone), upgrade to a capped batch + per-prim fallback when a stage with more than ~32 deforming prims appears.
+/// shortcut: the merged pose batches ALL geometry_animated prims with no slot cap, upgrade to a capped batch + per-prim fallback when a stage with more than ~32 deforming prims appears.
 pub(crate) fn frame_pose(
     nodes: &[RenderNode],
     slots: &[Result<Arc<[u8]>, String>],
@@ -467,9 +467,7 @@ mod pose_frame_tests {
     // Payload budget: a bike pose is ~190 delta nodes with ~30-byte paths, ~31
     // distinct material bindings and no geometry slots. 200 nodes x 80 B +
     // ~200 x 34 B of path table + 31 x ~44 B of material table = ~24 KB. The
-    // JSON it replaces measured ~78 KB. (The plan's "16 KB" predates the
-    // 16-byte node header + 64-byte matrix arithmetic: 200 nodes alone are
-    // 15.2 KB, which leaves no room for paths or bindings.)
+    // JSON it replaces measured ~78 KB.
     #[test]
     fn frame_pose_keeps_a_realistic_pose_within_the_payload_budget() {
         let children: Vec<RenderNode> = (0..199)

@@ -249,8 +249,8 @@ describe("decodeAnimatedPoseBatch", () => {
 
 describe("splitAnimatedPoseBatch", () => {
   // The prefetch settle path: bound each frame WITHOUT decoding it, so the
-  // decode can happen one frame at a time at takePose (C5: the 12-frame
-  // settle task was a ~12k-allocation spike every batch).
+  // decode can happen one frame at a time at takePose (decoding the 12-frame
+  // batch whole allocated ~12k entries every settle).
   it("splits the batch into the exact bytes of each frame", () => {
     const frames = [
       treeFrame(),
@@ -302,7 +302,7 @@ describe("splitAnimatedPoseBatch", () => {
 describe("decodeBufferedPose string tables", () => {
   // The path/material tables are byte-identical across one stage's frames,
   // so the second decode of a generation must reuse the first's arrays
-  // instead of re-decoding every string (C5).
+  // instead of re-decoding every string.
   it("reuses the decoded tables for a frame with identical table bytes", () => {
     const first = decodeBufferedPose(treeFrame(), null);
 

@@ -1,4 +1,4 @@
-// sceneBuilder tests (Phase 2, Task 4): a manifest fixture builds an
+// sceneBuilder tests: a manifest fixture builds an
 // Object3D hierarchy named by prim path, InstancedMeshes carry per-prototype
 // instance matrices, visibility flags are honored, and fetch failures fail
 // soft (fallback material; mesh skipped, node kept, scene returned).

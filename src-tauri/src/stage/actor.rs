@@ -275,7 +275,7 @@ fn spawn_stage_owner_for(
     let owner_counter = tessellations.clone();
     let owner_frame_hits = pose_frame_hits.clone();
     // Deep prim nesting recurses through the stage walk and overflows the
-    // default ~2 MiB thread stack, aborting the process (audit case F7).
+    // default ~2 MiB thread stack, aborting the process.
     let spawned = thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
         .name("stage-owner".into())
@@ -328,13 +328,12 @@ fn spawn_stage_owner_for(
             // owner-side (pinned by `crate_dirty_flag_against_the_ledger_states`).
             let mut dirty_ledger = LayerLedger::new();
             // Stamped at Open from the request's usdz-origin flag OR the opened
-            // path's suffix; a usdz-opened stage cannot save layers (Task 7
-            // adds the Save As usdz path).
+            // path's suffix; a usdz-opened stage cannot save layers in place.
             let mut stage_is_usdz = false;
             let mut stage_source_usdz: Option<PathBuf> = None;
             // Requested-render-path -> geometry-cache-key resolutions, shared by
             // the geometry/material arms; cleared on Open. Prototype resolution
-            // measured 0.4 ms/call (Task 1 profile c): memoizing turns repeats
+            // measured 0.4 ms/call: memoizing turns repeats
             // and batch dups into map lookups.
             let mut resolve_memo = ResolveMemo::new();
             // Populated skel queries per SkelRoot, on the same lifecycle as the mesh
@@ -808,8 +807,7 @@ fn spawn_stage_owner_for(
                                 // order write cannot change the tree shape or any
                                 // time-independent skeleton fact, yet the coarse
                                 // clear cost ~700 ms of tree rebuild plus ~3.4 s
-                                // of skeleton rebuild per commit (measured, see
-                                // .pi/knowledge/gizmo-edit-commit-costs.md).
+                                // of skeleton rebuild per commit (measured).
                                 // Only the edited prim's cached static transform
                                 // can go stale. Sampled writes and every other
                                 // mutation keep the coarse clear.
@@ -1229,8 +1227,7 @@ fn spawn_stage_owner_for(
                                     let warm_xform = entry.warm_xform;
                                     redo_stack.push(entry);
                                     // Reverting a default-time xform write is the
-                                    // same edit in reverse: the warm keep holds
-                                    // (undo used to pay the coarse clear too).
+                                    // same edit in reverse: the warm keep holds.
                                     for path in &paths {
                                         if warm_xform {
                                             warm_xform_keep(

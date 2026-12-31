@@ -5,7 +5,7 @@
     endTimeCode = 2
 )
 
-# Blocker 2: inherited visibility. The full walk bakes each node's
+# Inherited visibility. The full walk bakes each node's
 # computed (inherited) visibility into its visible flag, so a
 # visibility-sampled ancestor's static descendants must ride the delta
 # with a freshly computed flag — both under a plain ancestor (Group)

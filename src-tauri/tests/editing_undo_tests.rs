@@ -10,8 +10,7 @@ use common::{
     request_set_value, request_set_variant_selection, request_undo, undo_state, variant_set,
 };
 
-// FIRST undo pin (the Task 1 review flagged undo capture as spike-only
-// evidence): an authored value must revert through the actor's own UndoStage
+// First undo test: an authored value must revert through the actor's own UndoStage
 // wrap, the stack must drain (can_undo false), and redo must restore the
 // value. Undo is not merely the inverse of the write: it must also clear the
 // caches (the mesh cache re-tessellates), emit usd-stage-changed for the
@@ -104,10 +103,9 @@ fn undo_reverts_an_authored_value_and_drains() {
 
 // The gizmo's undo/redo pair: a default-time xform write reverts a matrix, so
 // the reverted state can falsify neither the tree shape nor any sibling
-// skeleton fact — the same reasoning the SetValue warm arm rests on (see
-// .pi/knowledge/gizmo-edit-commit-costs.md). The tree serialization
-// counter is the observable: a kept tree means no serialize_tree walk, so the
-// undo button costs ~0.4 ms instead of ~700 ms on a big scene.
+// skeleton fact — the same reasoning the SetValue warm arm rests on. The tree
+// serialization counter is the observable: a kept tree means no serialize_tree
+// walk, so the undo button costs ~0.4 ms instead of ~700 ms on a big scene.
 #[test]
 fn undo_and_redo_of_a_default_time_xform_write_keep_the_tree() {
     let (state, events) = owner_with_events();
@@ -169,8 +167,8 @@ fn undo_and_redo_of_a_default_time_xform_write_keep_the_tree() {
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("undo emits usd-stage-changed too");
     assert_eq!(paths, vec!["/World".to_string()]);
-    // The regression this pins: a coarse after_mutation would have emptied
-    // the tree, so this fetch would count a second serialization.
+    // A coarse after_mutation would empty the tree, so this fetch would
+    // count a second serialization.
     request_stage_tree(&state.sender()).expect("tree should serialize");
     assert_eq!(
         state.stage_tree_serializations(),

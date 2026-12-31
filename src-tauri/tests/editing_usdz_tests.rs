@@ -33,8 +33,7 @@ fn usdz_opened_stage_is_flagged_and_rejects_saves() {
     );
     assert_eq!(info.root_layer, usdz.to_string_lossy().to_string());
 
-    // Saving anything from a usdz-opened stage is refused (Task 7 adds
-    // the Save As usdz path).
+    // Saving anything from a usdz-opened stage is refused.
     let error = request_save_layers(
         &state.sender(),
         &[LayerSaveRequest {
@@ -148,7 +147,7 @@ fn usdz_opened_via_extraction_flow_is_flagged_and_rejects_saves() {
 }
 
 /// Package basic.usda into a real usdz archive and open it directly — the
-/// reusable fixture shape of the Task 2 usdz tests.
+/// reusable fixture shape of the usdz tests.
 fn open_usdz_via_owner(state: &TestOwner, dir: &Path) -> PathBuf {
     let usdz = dir.join("packed.usdz");
     let layer = openusd::sdf::Layer::open(fixture("basic.usda").to_string_lossy().as_ref())
@@ -310,7 +309,7 @@ fn save_stage_as_usdz_preserves_value_clips() {
     assert_eq!(size, Some(42.0), "the clip schedule and clip layer survive");
 }
 
-/// Nested usdz-inside-usdz (Task 13): the root layer references a layer
+/// Nested usdz-inside-usdz: the root layer references a layer
 /// packaged inside ANOTHER usdz; Save As repackages that usdz as a file
 /// inside the new archive. Reopening the result must still compose through
 /// the nested package.
@@ -320,7 +319,7 @@ fn save_stage_as_usdz_survives_nested_usdz_dependencies() {
     let dir = tempfile::tempdir().expect("temp dir");
 
     // inner.usdz packages one text layer defining /Pinned (defaultPrim set so
-    // the bare reference resolves, per the fixture gotchas).
+    // the bare reference resolves).
     let packaged = "#usda 1.0\n(\n    defaultPrim = \"Pinned\"\n)\n\ndef Xform \"Pinned\"\n{\n    custom double depth = 7.5\n}\n";
     let mut archive_bytes = Vec::new();
     let mut cursor = std::io::Cursor::new(&mut archive_bytes);

@@ -34,7 +34,7 @@ function textureInput(over: Partial<TextureInput> = {}): TextureInput {
 // this file starts (stub loaders settle immediately).
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-// Stand-in for Task 4's convertFileSrc-backed loader: resolves a texture for
+// Stand-in for the convertFileSrc-backed loader: resolves a texture for
 // every path by default, rejects for paths containing "missing".
 const loader: MaterialTextureLoader = async (path) => {
   if (path.includes("missing")) throw new Error(`cannot load ${path}`);
@@ -1140,7 +1140,7 @@ describe("convertMaterial", () => {
 
   it("keeps the exr linear rule over a loader-stamped color space", async () => {
     // EXRLoader stamps LinearSRGBColorSpace on every decode, but an EXR holds
-    // scene-linear floats in a half-float container: Round 1's .exr rule must
+    // scene-linear floats in a half-float container: the .exr rule must
     // still win, as it did before the ktx2 rule existed.
     const stamped: MaterialTextureLoader = async () => {
       const texture = new THREE.Texture();

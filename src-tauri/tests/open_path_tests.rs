@@ -1,4 +1,4 @@
-// Task 12: the path-based open command (drag-drop, recent files) must run
+// The path-based open command (drag-drop, recent files) must run
 // the same orchestration as the dialog flow — usdz extraction, dependency
 // scan, stage open — and return the opened stage's info.
 

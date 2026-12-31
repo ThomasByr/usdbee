@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// `data` holds the JSON encoding: numbers, strings, arrays (row-major 16
 /// numbers for matrix4d), `null` when unauthored.
 ///
-/// Extensions beyond the brief's families (uchar, timecode, quath, half
+/// Extensions beyond the core families (uchar, timecode, quath, half
 /// vectors, matrix2d/3d, color4f/d) use their USD spelling so no known value
 /// degrades to `unsupported`. `unsupported` carries a string representation.
 /// A scalar `path` serializes as `path` and a `path[]` as `path_array`; both
@@ -1787,10 +1787,9 @@ mod tests {
         // Y about Y and Z about Z (axis-NAME pairing, the USD rotateABC
         // contract), multiplied in letter order with the first-named letter
         // leftmost: Rz(70)·Ry(40)·Rx(10), hand-computed row-major. Distinct
-        // angles DISCRIMINATE the pairings — with the old coincidental
-        // (0, 90, 90) the positional pairing (Z->v0, X->v2) composes the very
-        // same matrix, so only (10, 40, 70) truly pins the convention. The
-        // TS mirror in xformOps.ts depends on this one.
+        // angles DISCRIMINATE the pairings — a positional pairing
+        // (Z->v0, X->v2) composes a different matrix, so (10, 40, 70) truly
+        // pins the convention. The TS mirror in xformOps.ts depends on this one.
         let matrix = local_transform(&prim, None)
             .unwrap()
             .expect("the distinct-angle triplet evaluates");

@@ -13,7 +13,7 @@
 
   const details = $derived(stageState.details);
 
-  // Review fix: errors from a previous selection must not survive a prim
+  // Errors from a previous selection must not survive a prim
   // switch — clear the per-set error map whenever the details path moves.
   $effect(() => {
     const _path = details?.path;

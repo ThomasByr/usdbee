@@ -72,8 +72,7 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
   // New geometry in the scene: the shadow map still holds the old casters.
   requestShadowUpdate();
   // A rebuild replaces every node: re-bind the selection to the new subtree
-  // or the gizmo and selection box would track a detached node (the old
-  // pre-rebind bug where clicking the tree row "fixed" them).
+  // or the gizmo and selection box would track a detached node.
   const selected = stageState.selectedPath;
   viewer.selectedNode = selected ? (group.getObjectByName(selected) ?? null) : null;
   // Stand Z-up stages upright (rotation must land before the fit below).
@@ -99,7 +98,7 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
   viewer.boxHelper.visible = viewer.showBoundingBox;
   viewer.scene!.add(viewer.boxHelper);
 
-  // Task 6: the rust timeline is driven by stage time codes — the slider
+  // The rust timeline is driven by stage time codes — the slider
   // and progress readout are 0-based offsets from start_time_code.
   viewer.hasAnimation = renderState.hasAnimated;
   const info = stageState.stageInfo;
@@ -172,7 +171,7 @@ export function integrateScene(viewer: RendererKit, group: THREE.Group) {
   // on screen. A tick throttled before the draw presents nothing.
   onNextDraw(() => releaseTextureAttaches(group));
 
-  // F4/F5: one light and camera fetch per load, whatever the lighting
+  // One light and camera fetch per load, whatever the lighting
   // source: "auto" needs the list to decide, so fetching per mode would only
   // duplicate this site. The builder reacts to the write through the
   // viewport's effect.

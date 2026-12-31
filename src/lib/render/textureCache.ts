@@ -1,4 +1,4 @@
-// F6 texture memo: the render manifest references the same image from many
+// Texture memo: the render manifest references the same image from many
 // materials (the bike: 92 inputs over 10 files), so the loader decodes each
 // file once and hands every material a CLONE. Clones keep per-slot
 // wrap/colorSpace/UV transforms independent, and three.js still shares one GPU

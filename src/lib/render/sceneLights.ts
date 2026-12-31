@@ -34,7 +34,7 @@ export function syncLightRig(viewer: RendererKit, lightAzimuth: number, lightEle
   }
 }
 
-// ---- F4: stage lights ---------------------------------------------------
+// ---- Stage lights -------------------------------------------------------
 
 export interface SceneLightSettings {
   sceneLightScale: number;
@@ -46,7 +46,7 @@ export interface SceneLightSettings {
   lightingSource?: "auto" | "scene" | "studio";
 }
 
-// Spec R1: "auto" lights the stage from its own light prims as soon as it has
+// "auto" lights the stage from its own light prims as soon as it has
 // one, "scene" never falls back to the rig, "studio" always keeps it.
 // "auto" probes ENABLED lights only: an invisible prim emits nothing, so a
 // stage whose only light is off falls back to the rig as a user expects.
@@ -112,7 +112,7 @@ function releaseDome(viewer: RendererKit): boolean {
   return true;
 }
 
-// Spec R1: explicit Scene keeps the environment to the authored dome or null.
+// Explicit Scene keeps the environment to the authored dome or null.
 // Auto uses the authored dome when present and otherwise falls back to the
 // studio baseEnvironment; an untextured dome authors its own ambient fill, so
 // it does not get the studio fallback either.
@@ -277,7 +277,7 @@ function buildSceneLight(
   return light;
 }
 
-// Spec R3: scene lights replace the rig entirely. Rebuilds per load and per
+// Scene lights replace the rig entirely. Rebuilds per load and per
 // settings change, so the previous build is disposed first. Auto keeps the
 // studio environment when no dome is enabled; explicit Scene leaves it null.
 export function syncSceneLights(viewer: RendererKit, lights: LightInfo[], settings: SceneLightSettings) {

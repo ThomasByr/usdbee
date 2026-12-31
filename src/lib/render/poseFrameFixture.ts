@@ -46,8 +46,8 @@ export function identityMatrix(): number[] {
   return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 }
 
-/// The tree the old JSON decode produced for the same fixture, so a test can
-/// deep-compare the decoded frame against it. `name` is the path's last
+/// The expected RenderNode tree for a fixture, so a test can deep-compare the
+/// decoded frame against it. `name` is the path's last
 /// segment, `animated` defaults to `geometry_animated` (a deforming node always
 /// moves) and `type_name` defaults to "" because the frame carries only the one
 /// type fact the pose path tests for: Points.

@@ -230,7 +230,7 @@ pub fn skin_mesh(
     // Joint-local transforms at `time`, in the skeleton's joint order:
     // the bound animation's, remapped by name (pxr RemapTransforms gives
     // unmapped joints identity); or the skeleton's restTransforms when no
-    // animation source is bound (the spec's fallback pose).
+    // animation source is bound (the fallback pose).
     let anim_source = bound_animation_source(prim, &skeleton)?;
     let local_xforms = match anim_source {
         Some(animation) => {

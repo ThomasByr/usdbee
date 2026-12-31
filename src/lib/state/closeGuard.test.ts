@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { confirmCloseNeeded, windowCloseConfirmNeeded } from "./closeGuard";
 
-// The plan's Step 1 close-confirmation pin: given a dirty-layer count, is a
+// Close confirmation: given a dirty-layer count, is a
 // confirm dialog needed before the window may close?
 describe("confirmCloseNeeded", () => {
   it("does not confirm a clean stage", () => {
@@ -24,7 +24,7 @@ describe("confirmCloseNeeded", () => {
   });
 });
 
-// Task 11: the OS window close must aggregate dirt across EVERY open
+// The OS window close must aggregate dirt across EVERY open
 // stage (list_stages), not just the active one.
 describe("windowCloseConfirmNeeded", () => {
   it("does not confirm when every open stage is clean", () => {

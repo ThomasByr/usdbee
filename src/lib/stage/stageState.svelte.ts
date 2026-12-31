@@ -91,8 +91,8 @@ async function resetVariantSets(
 
 export const stageState = $state({
   stageInfo: null as StageInfo | null,
-  // The keyed stage map's id of the stage the UI works with (Task 11 adds
-  // the tab bar that switches it); 0 = no stage. Every stage-scoped
+  // The keyed stage map's id of the stage the UI works with (the tab bar
+  // switches it); 0 = no stage. Every stage-scoped
   // command invoke carries it.
   activeStageId: 0,
   tree: [] as PrimNode[],
@@ -145,7 +145,7 @@ export const stageState = $state({
     }
   },
 
-  // Reset to the no-stage empty view (Task 11: closing the last tab).
+  // Reset to the no-stage empty view (closing the last tab).
   // Bumps both generations so in-flight loads/adopts cannot repopulate
   // cleared state.
   clear(): void {
@@ -384,7 +384,7 @@ export const stageState = $state({
     return detailsRefreshInFlight;
   },
 
-  // Playback and scrub perf: the per-time-step inspector refresh costs
+  // The per-time-step inspector refresh costs
   // ~205 ms of stage work, so while the playhead auto-advances or a timeline
   // drag is in flight it is suppressed — the panel's values go stale by
   // design. The page calls these two hooks from its time-change callback

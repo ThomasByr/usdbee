@@ -5,7 +5,7 @@
     endTimeCode = 5
 )
 
-# Blocker 1: a delta-present instancer must emit EVERY synthetic child
+# A delta-present instancer must emit EVERY synthetic child
 # wrapper — a count dropping to zero hides through the zero-instance
 # wrapper (instances: [], visible: false), for both geometry-rooted and
 # Xform-rooted prototypes. The connector "Conn" (present only because

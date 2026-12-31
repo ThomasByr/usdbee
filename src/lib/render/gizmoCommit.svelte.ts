@@ -41,7 +41,7 @@ import {
 } from "#lib/render/multiGizmo.js";
 import { resolveGizmoChipMessage } from "#lib/render/gizmoControlsModel.js";
 
-// Transform gizmo editing policy (Phase 3 Task 4), moved out of the
+// Transform gizmo editing policy, moved out of the
 // viewport component: anchor sync, commit lock + error state and the
 // commit math. The Viewport calls these functions synchronously from
 // $effect / onMount, so the stage reads inside them stay tracked. The
@@ -858,8 +858,8 @@ async function handleGizmoCommit(commit: GizmoCommit) {
     const stageId = commitStageId;
     // Authoring time (transformWriteTime with gizmoPolicy.timing): on a static stage the op values author at
     // the DEFAULT time — no phantom samples, and the rust caches stay
-    // warm across writes (the c5156f2 keep only covers default-time
-    // writes). Animated stages keep playhead authoring so an edit lands
+    // warm across default-time writes. Animated stages keep playhead
+    // authoring so an edit lands
     // where the user is looking.
     // shortcut: stage-level granularity, not per-prim; per-prim when
     // animated stages' static prims feel slow to release

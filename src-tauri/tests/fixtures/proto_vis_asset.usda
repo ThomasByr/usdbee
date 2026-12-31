@@ -3,7 +3,7 @@
     defaultPrim = "Model"
 )
 
-# Blocker 3 fixture asset: the prototype ROOT (this model) carries
+# The prototype ROOT (this model) carries
 # sampled visibility, which flips every instance copy's computed
 # visibility.
 def Xform "Model"

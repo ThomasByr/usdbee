@@ -8,7 +8,7 @@ import { recentFiles } from "./recentFiles.svelte";
 import { confirmCloseNeeded } from "./closeGuard";
 import type { StageInfo, StageSummary } from "../stage/types";
 
-// Stage tabs (Task 11): one tab per open backend stage. The ACTIVE tab owns
+// Stage tabs: one tab per open backend stage. The ACTIVE tab owns
 // the viewport, the selection and the edit target/dirty/undo state; all of
 // it is refetched on switch, except the camera view, which is cached per tab
 // for the session. Open-flow metadata the frontend cannot re-query

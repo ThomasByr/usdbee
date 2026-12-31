@@ -1,9 +1,9 @@
-// Phase 2, Task 4: the render manifest walk (purpose filtering, visibility
+// The render manifest walk (purpose filtering, visibility
 // inheritance, PointInstancer prototype children, material bindings) and the
 // synthetic `__proto_<i>` path rewrite in the geometry/material arms.
 //
-// Phase 2.5 Task 2 adds the two cache pins at the bottom: the owner-thread
-// manifest cache must serve repeated calls without freezing per-time data.
+// The two cache pins at the bottom check that the owner-thread
+// manifest cache serves repeated calls without freezing per-time data.
 
 use std::path::PathBuf;
 
@@ -565,7 +565,7 @@ fn manifest_reports_double_sided_from_the_authored_value_and_the_schema_fallback
     );
 }
 
-// Task 2 cache pins: manifest calls routed through the stage owner exercise
+// Cache pins: manifest calls routed through the stage owner exercise
 // the per-stage-open skeleton cache (warm on every call after the first).
 
 fn assert_static_skeleton_equal(expected: &[RenderNode], actual: &[RenderNode]) {
@@ -647,10 +647,10 @@ fn cached_manifest_calls_do_not_freeze_time_dependent_structure() {
 
 #[test]
 fn warm_manifest_resamples_sampled_visibility_per_time() {
-    // Owner-routed pin (Task 2 review follow-up): a prim's overall
+    // Owner-routed pin: a prim's overall
     // `visibility` field with time samples flips the manifest's `visible`
     // flag per queried time. A skeleton cache that hoisted visibility
-    // (the one per-time imageable query Task 1 ruled must stay per-call)
+    // (the per-time imageable query must stay per-call)
     // breaks the false -> true -> false sequence below.
     let state = spawn_stage_owner();
     open_via_owner(&state, "sampled_visibility.usda");

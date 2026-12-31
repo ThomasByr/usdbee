@@ -11,7 +11,7 @@ let audioManager: AudioManager | null = null;
 let audioIndex = new Map<string, THREE.Object3D>();
 let audioRoot: THREE.Object3D | null = null;
 
-// The active viewer's manager; Task 4's volume widget drives it through this.
+// The active viewer's manager; the volume widget drives it through this.
 export function getAudioManager(): AudioManager | null {
   return audioManager;
 }

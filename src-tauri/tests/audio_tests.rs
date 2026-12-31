@@ -1,4 +1,4 @@
-// Task 1, usd-audio: audio prim detection, schema fallbacks, file path
+// Audio prim detection, schema fallbacks, file path
 // resolution, world transform composition and the owner-thread IPC path.
 
 use std::path::PathBuf;

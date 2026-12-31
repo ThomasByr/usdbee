@@ -1,4 +1,4 @@
-// Playback preferences (Task 13): the persisted `usdbee_playback` store.
+// Playback preferences: the persisted `usdbee_playback` store.
 // Holds the timeline's unit display plus the master volume/mute multiplier;
 // follow the controlsState merge-spread load pattern so fields migrate cleanly.
 

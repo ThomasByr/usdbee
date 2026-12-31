@@ -4,7 +4,7 @@
 // serialize verbatim (already snake_case).
 
 // Rust stage.rs::EditTargetInfo / LayerInfo / LayerSaveRequest — the
-// Phase 3 editing surface (edit target switching, dirty layers, saving).
+// editing surface (edit target switching, dirty layers, saving).
 export interface EditTargetInfo {
   layer_identifier: string;
   is_session: boolean;
@@ -26,7 +26,7 @@ export interface LayerSaveRequest {
   path: string;
 }
 
-// Rust stage.rs::UndoState — undo/redo availability (Phase 3 Task 5).
+// Rust stage.rs::UndoState — undo/redo availability.
 export interface UndoState {
   can_undo: boolean;
   can_redo: boolean;
@@ -74,7 +74,7 @@ export interface PrimNode {
   children: PrimNode[];
 }
 
-// Rust stage.rs::RenderNode — render manifest node (Phase 2). `transform`
+// Rust stage.rs::RenderNode — render manifest node. `transform`
 // and each entry of `instances` are [f64; 16], row-major 4x4 in the USD
 // row-vector convention (translation in the last row), same as
 // PrimDetails.local_transform.
@@ -84,8 +84,8 @@ export interface RenderNode {
   type_name: string;
   has_geometry: boolean;
   animated: boolean;
-  // The node's OWN geometry attrs (points/normals/widths/primvars, Task 6
-  // ruling) have authored time samples — per-step geometry refetch happens
+  // The node's OWN geometry attrs (points/normals/widths/primvars) have
+  // authored time samples — per-step geometry refetch happens
   // only for these; `animated` additionally covers transform motion.
   geometry_animated: boolean;
   material: string | null;

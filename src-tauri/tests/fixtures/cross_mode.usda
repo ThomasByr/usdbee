@@ -5,7 +5,7 @@
     endTimeCode = 2
 )
 
-# Blocker 5: the SAME native prototype (both instances reference
+# The SAME native prototype (both instances reference
 # cross_mode_asset.usda with identical composition, so pcp mints one
 # prototype) is walked FILTERED for Mover/I2 and FULL inside the
 # animated instancer's prototype subtree within one delta request. The

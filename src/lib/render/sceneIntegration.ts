@@ -132,9 +132,9 @@ export function syncStageSelectionBox(
 }
 
 export function installPlaybackDriver(viewer: RendererKit) {
-  // Task 6 playback driver: the render loop advances the stage playhead
+  // Playback driver: the render loop advances the stage playhead
   // in USD time codes. The seconds -> time-code rate conversion lives
-  // ONLY here and in the exporter (spec §8) — advanceStageTime.
+  // ONLY here and in the exporter — advanceStageTime.
   //
   // The playhead is CONTINUOUS (unsnapped): advancing from the already-
   // snapped time eats sub-code deltas (60 Hz at 30 tcps advances 0.5

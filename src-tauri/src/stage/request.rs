@@ -90,7 +90,7 @@ pub enum StageRequest {
         time: Option<f64>,
         reply: mpsc::Sender<Result<Vec<u8>, String>>,
     },
-    // One channel round trip for many geometry fetches (Phase 2.5 Task 3):
+    // One channel round trip for many geometry fetches:
     // per-slot fail-soft (a bad path becomes an error slot), framed by
     // `frame_batch` so the whole batch either arrives complete or errors.
     GetGeometryBatch {
@@ -110,19 +110,19 @@ pub enum StageRequest {
         path: String,
         reply: mpsc::Sender<Result<MaterialInfo, String>>,
     },
-    // Batched material fetch (Phase 2 Task 3): the same one-round-trip
+    // Batched material fetch: the same one-round-trip
     // shape as GetGeometryBatch, with each slot the JSON bytes of
     // MaterialInfo (or the error message) instead of a USDB frame.
     GetMaterialBatch {
         paths: Vec<String>,
         reply: mpsc::Sender<Result<Vec<u8>, String>>,
     },
-    // Every stage light (Round 2 F4), read once per load. Always at the
+    // Every stage light, read once per load. Always at the
     // default time: light attributes are not refreshed during playback.
     GetLights {
         reply: mpsc::Sender<Result<Vec<LightInfo>, String>>,
     },
-    // Every stage camera (Round 2 F5), read once per load. Always at the
+    // Every stage camera, read once per load. Always at the
     // default time: camera attributes are not refreshed during playback.
     GetCameras {
         reply: mpsc::Sender<Result<Vec<CameraInfo>, String>>,
@@ -206,7 +206,7 @@ pub enum StageRequest {
     GetUndoState {
         reply: mpsc::Sender<Result<UndoState, String>>,
     },
-    // The Task 6 text layer editor: the usda text of one stage layer, the
+    // The text layer editor: the usda text of one stage layer, the
     // import that replaces a layer's in-memory content (parse first, replace
     // only on success, never touch any file), and the list of every stage
     // layer for the editor's selector.

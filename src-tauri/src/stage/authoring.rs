@@ -717,7 +717,7 @@ fn texture_err(path: &str, error: impl std::fmt::Display) -> String {
 mod texture_material_path_tests {
     use super::texture_material_path;
 
-    // Adversarial prim paths from the audit: encoding each segment must keep
+    // Adversarial prim paths: encoding each segment must keep
     // distinct paths on distinct Material names, including digit-leading ones.
     #[test]
     fn material_names_cannot_collide() {

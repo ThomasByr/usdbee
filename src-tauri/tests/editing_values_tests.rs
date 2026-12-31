@@ -384,9 +384,8 @@ fn set_value_time_sample_reads_back_and_clears_caches() {
 
 #[test]
 fn xform_value_write_keeps_serving_the_fresh_transform() {
-    // Pins correctness ACROSS the cache-keep change: a default-time xform value
-    // write may keep the manifest skeleton, so the edited prim's cached static
-    // transform must not survive it.
+    // A default-time xform value write may keep the manifest skeleton, so
+    // the edited prim's cached static transform must not survive it.
     let (state, _events) = owner_with_events();
     open_via_owner(&state, "basic.usda");
 
@@ -712,7 +711,7 @@ fn half3_translate_attribute_writes_roundtrip_via_half3_type() {
 
 // Uniform attributes (the schema declares Imageable.purpose uniform)
 // author their DEFAULT, never a time sample: the editor passes a null time
-// code for uniform variability (Task 5 fix 2b), so the authored value reads
+// code for uniform variability, so the authored value reads
 // back identically at every time code and the saved layer text carries no
 // timeSamples block.
 #[test]

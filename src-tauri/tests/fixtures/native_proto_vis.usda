@@ -5,7 +5,7 @@
     endTimeCode = 2
 )
 
-# Blocker 3: a native instance whose prototype ROOT samples visibility —
+# A native instance whose prototype ROOT samples visibility —
 # every copy's computed visibility flips with time, so the copies must
 # ride the delta with freshly computed flags.
 def Xform "Scene"

@@ -118,7 +118,7 @@
     kit.applySettings({ space: gizmoPolicy.space, ...snapFieldValues(gizmoPolicy) });
   });
 
-  // Review fix (playhead units): the timeline works in 0..(end-start)
+  // Playhead units: the timeline works in 0..(end-start)
   // offsets; this is the boundary to the absolute USD time codes that
   // setStageTime speaks. (The page keeps its own copy for export ranges.)
   function startTimeCode(): number {
@@ -194,7 +194,7 @@
     syncGraphicsSettings(viewer);
   });
 
-  // F4: the lighting source picks between the studio rig and the stage's own
+  // The lighting source picks between the studio rig and the stage's own
   // lights. Every read here is tracked, so a settings change (or a new light
   // fetch) re-lights the viewport without reopening the stage.
   $effect(() => {
@@ -547,7 +547,7 @@
         resetScene: () => resetLoadedScene(viewer),
         loadScene: () => loadRustScene(viewer),
       }),
-      // Stage tabs (Task 11): switching tabs composes the active stage's
+      // Stage tabs: switching tabs composes the active stage's
       // scene through the same viewport-bound steps; closing the last tab
       // resets to the empty view.
       tabsState.init({

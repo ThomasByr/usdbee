@@ -30,7 +30,7 @@ vi.mock("#lib/platform/commands.js", async (importOriginal) => {
   return {
     ...actual,
     // Default resolves details with no matching default op so existing timing
-    // tests stay green; keyframe tests pin their own resolved/rejected values.
+    // tests see no op; keyframe tests set their own resolved/rejected values.
     getPrimDetails: vi.fn(async (_stageId: number, path: string) => ({
       path,
       type_name: "Xform",

@@ -1,9 +1,9 @@
-// Rust render-backend state (Phase 2, Task 4): loads the render manifest
+// Rust render-backend state: loads the render manifest
 // from the open stage and builds the Three.js scene from it. House pattern
 // from stageState.svelte.ts: a generation counter discards responses from
-// superseded loads (the Phase 1 stale-response lesson).
+// superseded loads.
 //
-// Task 6 adds time codes end-to-end: setStageTime(t) re-fetches the
+// Time codes run end-to-end: setStageTime(t) re-fetches the
 // manifest and updates the ALREADY-integrated group in place — transforms
 // and visibility for every node, geometry only for `geometry_animated`
 // ones (whose own geometry attrs carry time samples); transform-only
@@ -94,7 +94,7 @@ interface QueuedStep {
   holdOnMiss: boolean;
 }
 let queuedTime: QueuedStep | null = null;
-// An edit refresh queued behind a load or an active step (Phase 3 Task 4).
+// An edit refresh queued behind a load or an active step.
 let queuedRefresh: string[] | null = null;
 // Coalesced edit-refresh callers await the drain's verdict instead of a
 // conservative rebuild: a transform-only second event no longer vanishes
@@ -187,7 +187,7 @@ export function getTimeCodes(stageId: number): Promise<number[]> {
   return fetchTimeCodes(stageId);
 }
 
-// F4: the stage's light prims, one entry per light prim (the list is small and
+// The stage's light prims, one entry per light prim (the list is small and
 // its attributes are read at load time). A failed read leaves the caller on the
 // studio rig rather than failing the load.
 export async function getStageLights(stageId: number): Promise<LightInfo[]> {
@@ -199,7 +199,7 @@ export async function getStageLights(stageId: number): Promise<LightInfo[]> {
   }
 }
 
-// F5: the stage's camera prims (path, name, lens and world transform), read
+// The stage's camera prims (path, name, lens and world transform), read
 // once per load like the lights. A failed read leaves the look-through picker
 // empty rather than failing the load.
 export async function getStageCameras(stageId: number): Promise<CameraInfo[]> {
@@ -310,7 +310,7 @@ const fetchers: SceneFetchers = {
   // times, so the splitter asserts frame_count === times.length.
   getAnimatedPoseBatch: async (times: number[]) => getAnimatedPoseBatch(stageState.activeStageId, times),
   getMaterial: (path: string) => getMaterialData(stageState.activeStageId, path).catch(() => null),
-  // Load-time material prefill (Phase 2 Task 3): one invoke per slice of
+  // Load-time material prefill: one invoke per slice of
   // GEOMETRY_BATCH_SIZE paths, the material slots decoded here so sceneBuilder
   // only sees per-path results.
   getMaterialBatch: async (paths: string[]) =>
@@ -318,7 +318,7 @@ const fetchers: SceneFetchers = {
   // MaterialX (materialx/resolve.ts): one document read and parse per file,
   // cached there, mapped per material name onto the preview surface.
   resolveMtlx,
-  // F6: one decode per file — loadCachedTexture loads through the shared
+  // One decode per file — loadCachedTexture loads through the shared
   // loader on the first reference and clones for every later one. Material
   // EXRs decode in Rust; the rest picks by extension (KTX2 needs the GPU's
   // transcode target). The clone attaches on a paced frame.
@@ -329,7 +329,7 @@ const fetchers: SceneFetchers = {
   },
 };
 
-// Spec §8 pin: the seconds -> time-code conversion lives ONLY in this
+// The seconds -> time-code conversion lives ONLY in this
 // helper (and the exporter's per-frame stepping) — everywhere else works
 // in USD time codes. Wraps past `end` back into [start, end], then snaps
 // to the nearest authored time code from `codes` (empty list → the
@@ -396,7 +396,7 @@ export function advanceStageTime(
   return Math.min(Math.max(snapToTimeCodes(wrapped, codes), start), end);
 }
 
-// Playback look-ahead (round 4): while any of the K looked-ahead poses is
+// Playback look-ahead: while any of the K looked-ahead poses is
 // missing, ONE background batch fetches the next K times — authored codes, or
 // the grid times of the hole the playhead is crossing. Detached on purpose —
 // the frame is stepped either way and the fill lands later; a stale or failed
@@ -469,7 +469,7 @@ function takeExportPose(time: number): AnimatedPose | null {
   }
 }
 
-// Playhead-unit convention (review fix): the UI layer — timeline slider,
+// Playhead-unit convention: the UI layer — timeline slider,
 // progress display, ExportModal range inputs — works in 0..(end-start)
 // OFFSETS, regardless of start_time_code. These two helpers are the only
 // boundary between offsets and the absolute USD time codes that
@@ -773,7 +773,7 @@ async function updateSceneDelta(
 }
 
 // Geometry for the edit-refreshed prims, fetched through the BATCH
-// command (ruling: a single-path refresh is a 1-element batch) in
+// command (a single-path refresh is a 1-element batch) in
 // bounded sequential slices. A failed batch command leaves the map
 // unfilled and updateNodes falls back to per-path fetches, fail-soft.
 async function prefetchEditGeometry(
@@ -1280,7 +1280,7 @@ export const renderState = $state({
     return activeTimeStep as Promise<void>;
   },
 
-  // Edit refresh (Phase 3 Task 4): after usd-stage-changed, re-fetch the
+  // Edit refresh: after usd-stage-changed, re-fetch the
   // affected prims' node transforms + geometry IN PLACE — one manifest
   // fetch plus one batched geometry fetch for the affected paths — through
   // the same generation-guard/coalescing machinery as playback steps, so

@@ -1,10 +1,10 @@
 // Pure converter for the Rust `get_material_data` payload (materials.rs) —
 // no Svelte, no invoke: MaterialInfo in, THREE.MeshPhysicalMaterial out. The
-// texture loader is injected so Task 4 can wire convertFileSrc fetching;
+// texture loader is injected so the host can wire convertFileSrc fetching;
 // tests pass a stub. Fail-soft throughout: unknown texture inputs are
 // skipped and a texture the loader cannot fetch falls back to base color.
 //
-// Textures attach asynchronously (F8): convertMaterial returns the material
+// Textures attach asynchronously: convertMaterial returns the material
 // with its authored constants already applied, and each resolved clone
 // overwrites its own slot on the SAME instance, so a mesh built before the
 // decode finished upgrades in place — no spinner, no placeholder texture.
@@ -206,9 +206,9 @@ function neutralizeSlot(material: THREE.MeshPhysicalMaterial, slot: TextureSlot)
   }
 }
 
-// Spec R8: authored constants land on the matching three.js slot, except
+// Authored constants land on the matching three.js slot, except
 // where a texture occupies that slot — three multiplies map by constant, so
-// applying both would double-count (spec R3 texture-wins rule).
+// applying both would double-count (texture wins).
 function applySurfaceConstants(material: THREE.MeshPhysicalMaterial, surface: PreviewSurface): void {
   applyConstantColor(material, surface);
 
@@ -242,7 +242,7 @@ function applySurfaceConstants(material: THREE.MeshPhysicalMaterial, surface: Pr
     material.transparent = surface.opacity < 1;
   }
   // The threshold discards fragments in any pass: three.js defines
-  // USE_ALPHATEST from alphaTest alone. transparent = true is the spec R8 rule
+  // USE_ALPHATEST from alphaTest alone. transparent = true is the rule
   // here, not a requirement of the discard, and it costs pass sorting. Only a
   // positive threshold activates it so the default 0 keeps opaque materials
   // visible to the transmission opaque target.
@@ -253,8 +253,8 @@ function applySurfaceConstants(material: THREE.MeshPhysicalMaterial, surface: Pr
 }
 
 // Displacement only moves existing vertices, so a coarse mesh shows little or
-// nothing — accepted (manual-pass note), not a bug. The authored scale stays a
-// multiplier on the map, so it applies alongside it.
+// nothing. The authored scale stays a multiplier on the map, so it applies
+// alongside it.
 function applyDisplacement(
   material: THREE.MeshPhysicalMaterial,
   displacement: Displacement | null | undefined,
@@ -279,7 +279,7 @@ function applyDisplacement(
   if (displacement.scale != null) material.displacementScale = displacement.scale;
 }
 
-// ---- UDIM atlas (F7) -------------------------------------------------------
+// ---- UDIM atlas ------------------------------------------------------------
 
 // One fragment uniform pairs a tile's grid cell with its atlas layer. The full
 // 10x10 grid would cost 200 vec4s of uniform space on top of MeshPhysicalMaterial.

@@ -3,7 +3,7 @@
     defaultPrim = "Model"
 )
 
-# Blocker 5 fixture asset: one static mesh and one deforming mesh, so a
+# One static mesh and one deforming mesh, so a
 # filtered delta walk of the prototype emits only Wobble while a full
 # walk emits both.
 def Xform "Model"

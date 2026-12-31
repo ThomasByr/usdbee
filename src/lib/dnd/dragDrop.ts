@@ -1,6 +1,6 @@
 import { listenDragDrop } from "#lib/platform/events.js";
 
-// Drag-and-drop opening (Task 12): dropped paths open through
+// Drag-and-drop opening: dropped paths open through
 // tabsState.openTab only when EVERY dropped path is a USD file — a mixed
 // or non-USD drop refuses entirely and surfaces the shared error modal.
 

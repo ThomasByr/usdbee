@@ -285,9 +285,8 @@ def Material "Material" {
 #[test]
 fn materials_full_fixture_opens() {
     // Guard for the material-support fixture: it opens through the owner
-    // thread, composes clean, and every prim the material tasks address
-    // serializes without panicking. Binding semantics are asserted by the
-    // tests for the tasks that implement them.
+    // thread, composes clean, and every prim in the fixture serializes
+    // without panicking. Binding semantics are asserted by the tests below.
     let state = spawn_stage_owner();
     let info = open_via_owner(&state, "materials_full.usda");
     assert!(
@@ -336,7 +335,7 @@ fn materials_full_fixture_opens() {
     }
 }
 
-// Binding resolution (spec R1/R2) over materials_full.usda: the fixture
+// Binding resolution over materials_full.usda: the fixture
 // gives each prim one binding shape, so each test pins a single rule.
 fn bound_diffuse(state: &common::TestOwner, path: &str) -> serde_json::Value {
     let info = request_material_data(&state.sender(), path)
@@ -384,7 +383,7 @@ fn all_purpose_binding_resolves_without_purpose_rel() {
     open_via_owner(&state, "materials_full.usda");
 
     // The diffuse constant flows through Blue's NodeGraph interface, which
-    // this task does not resolve; the binding identity is the guard here.
+    // not resolved here; the binding identity is the guard here.
     let info = request_material_data(&state.sender(), "/Root/Tri_graph_const")
         .expect("an all-purpose binding resolves");
     assert_eq!(
@@ -591,7 +590,7 @@ fn transform2d_chain_wrap_tokens_and_value_scale_reach_the_payload() {
     assert_eq!(normal_info.uv_transform, None);
 }
 
-// Producer-walk channel resolution (spec R3/R4) over materials_full.usda and
+// Producer-walk channel resolution over materials_full.usda and
 // material_cycle.usda: every PreviewSurface input resolves through its
 // producers, and an unwired, unauthored channel folds the node definition's
 // default.
@@ -733,7 +732,7 @@ fn cyclic_connection_drops_channel_fail_soft() {
     assert_eq!(surface.roughness, None, "the cyclic channel drops");
 }
 
-// Channel widening and terminal serialization (spec R5/R6) over
+// Channel widening and terminal serialization over
 // materials_full.usda: the widened PreviewSurface channels, the displacement
 // terminal and the volume flag.
 #[test]
@@ -771,7 +770,7 @@ fn wide_channels_serialize() {
 
 #[test]
 fn tri_wide_constant_and_texture_both_absent_double_check() {
-    // Texture-wins rule (spec R3), pinned on the widened occlusion channel:
+    // Texture-wins rule, checked on the widened occlusion channel:
     // a texture-fed channel serializes no constant at all, not even the node
     // definition's 1.0 default, while its constant neighbours keep their own
     // values.
@@ -821,7 +820,7 @@ fn volume_terminal_flags_has_volume() {
     assert_eq!(info.displacement, None, "Vol authors no displacement");
 }
 
-// Batched material fetch (Phase 2 Task 3): one channel round trip for many
+// Batched material fetch: one channel round trip for many
 // paths, each slot the JSON bytes of MaterialInfo (or the error message for a
 // failed path), framed by stage.rs::frame_batch — the geometry batch frame,
 // with JSON slots instead of USDB frames.

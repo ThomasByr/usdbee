@@ -46,7 +46,7 @@ pub struct MaterialInfo {
 
 /// The UsdPreviewSurface channels the viewport consumes. Unauthored channels
 /// fold the USD node definition's defaults (no three.js default applies to a
-/// found UsdPreviewSurface); inputs this task does not model are skipped on the
+/// found UsdPreviewSurface); inputs not modeled here are skipped on the
 /// Rust side, never errors.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,7 +208,7 @@ pub(crate) fn bound_material_target(
     cache: &mut BindingCache,
     mtlx_memo: &mut MtlxMemo,
 ) -> Result<Option<sdf::Path>, String> {
-    // Spec R1: the viewport renders the preview purpose, so that query comes
+    // The viewport renders the preview purpose, so that query comes
     // first; `full` then rescues a mesh bound only at full purpose.
     // shortcut: every purpose query folds the all-purpose fallback in, so an
     // all-purpose binding shadows a full-only one, and one query cannot span
@@ -246,7 +246,7 @@ fn material_target_is_acceptable(
 /// How many UsdTransform2d hops an `st` chain is followed through.
 const MAX_ST_HOPS: usize = 4;
 
-/// Serialize the material for `path`. Controller resolution (Task 3): `path`
+/// Serialize the material for `path`: the path
 /// may be the mesh prim OR the material prim. A Material serializes directly;
 /// any other prim resolves its bound Material (collections, purpose-specific
 /// and ancestor bindings included) and serializes it. An unbound prim answers
@@ -366,7 +366,7 @@ fn embedded_mtlx(material: &Material) -> Result<Option<mtlx::EmbeddedMtlx>, Stri
     mtlx::embedded_from_material(material)
 }
 
-/// The Material's displacement terminal (spec R6). The terminal walk stops on
+/// The Material's displacement terminal. The terminal walk stops on
 /// the shader output, so the texture or constant feeding it comes from walking
 /// that output's own producers.
 /// shortcut: only a float constant maps to `scale` and only a resolved asset
@@ -396,7 +396,7 @@ fn displacement(material: &Material) -> Result<Option<Displacement>, String> {
         }
         None => {}
     }
-    // Spec R6: an unsupported producer, or a constant that is no float, leaves
+    // An unsupported producer, or a constant that is no float, leaves
     // nothing to displace; a payload of absent fields is no displacement.
     if displacement.scale.is_none() && displacement.file_path.is_none() {
         return Ok(None);
@@ -446,7 +446,7 @@ fn surface(
     Ok(None)
 }
 
-/// One PreviewSurface channel resolved through its producers (spec R3).
+/// One PreviewSurface channel resolved through its producers.
 enum Channel {
     /// A constant: an authored interface input's value, or the input's own.
     Constant(Value),
@@ -455,7 +455,7 @@ enum Channel {
     Texture(UVTexture),
 }
 
-/// Resolve `input` through its producers (spec R3): a `UsdUVTexture` output
+/// Resolve `input` through its producers: a `UsdUVTexture` output
 /// anywhere in the walk wins, else an authored interface value, else nothing.
 /// An unsupported producer (a Multiply node's output) leaves the channel
 /// absent, and so does a cycle or a chain past the crate's depth budget —
@@ -468,7 +468,7 @@ fn resolve_channel(input: &Input) -> Result<Option<Channel>, String> {
 /// walk wins, else an authored value, else nothing. A refused walk (cycle,
 /// depth budget) drops the channel. `fold_output_constants` admits an authored
 /// value on a shader output, which only the displacement terminal needs: a
-/// surface channel fed by an unsupported producer stays absent (spec R3).
+/// surface channel fed by an unsupported producer stays absent.
 fn channel_from_producers(
     producers: Result<Vec<ShadingAttribute>, openusd_schemas::SchemaError>,
     fold_output_constants: bool,
@@ -506,7 +506,7 @@ fn channel_from_producers(
 
 /// Whether an absent channel may take the node definition's default: nothing
 /// is wired and nothing is authored, so the walk came back empty for want of a
-/// producer rather than because it closed on a cycle or broke (spec R4).
+/// producer rather than because it closed on a cycle or broke.
 fn folds_definition_default(input: &Input) -> Result<bool, String> {
     let attribute = input.attribute();
     Ok(attribute.connections().map_err(err)?.is_empty()
@@ -824,7 +824,7 @@ pub(crate) fn authored(input: &Input) -> Result<Option<Value>, String> {
 
 /// A scalar channel: a constant from the producer walk; a texture-fed or
 /// unsupported/cyclic input is absent; the node definition's default folds in
-/// only when nothing is wired and nothing authored (spec R4).
+/// only when nothing is wired and nothing authored.
 fn scalar_channel(input: &Input, definition_default: Option<f32>) -> Result<Option<f64>, String> {
     Ok(match resolve_channel(input)? {
         Some(Channel::Constant(value)) => scalar(&value),
@@ -1025,7 +1025,7 @@ mod tests {
     }
 
     /// A chain past the producer walk's depth budget is refused, and the
-    /// refusal drops the channel instead of failing the material (spec R3).
+    /// refusal drops the channel instead of failing the material.
     /// The shape follows the crate's own `deep_chain_errors` test.
     #[test]
     fn depth_limit_drops_the_channel() -> openusd::Result<()> {
@@ -1068,7 +1068,7 @@ mod tests {
             .in_memory(name)
     }
 
-    /// Spec R6: a displacement terminal whose producer is neither an authored
+    /// A displacement terminal whose producer is neither an authored
     /// constant nor a `UsdUVTexture` — or whose constant is a vector — answers
     /// `None`, not a payload with every field absent.
     #[test]
@@ -1112,7 +1112,7 @@ mod tests {
         Ok(())
     }
 
-    /// Spec R6: a `UsdUVTexture` feeding the displacement terminal serializes
+    /// A `UsdUVTexture` feeding the displacement terminal serializes
     /// its file and the primvar reader's name, not just a constant scale. The
     /// texture output authors no value, the way real assets wire it: only the
     /// connection reaches it.
@@ -1202,7 +1202,7 @@ mod tests {
         Ok(())
     }
 
-    /// Spec R3: a surface channel fed by a producer that is neither an authored
+    /// A surface channel fed by a producer that is neither an authored
     /// interface input nor a `UsdUVTexture` output stays absent, even when that
     /// producer authors a value of its own (which only displacement folds).
     #[test]
@@ -1228,7 +1228,7 @@ mod tests {
         let surface = info.surface.expect("the surface terminal resolves");
         assert_eq!(
             surface.roughness, None,
-            "an unsupported producer leaves the channel absent (R3)"
+            "an unsupported producer leaves the channel absent"
         );
         Ok(())
     }

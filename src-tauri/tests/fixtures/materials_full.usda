@@ -215,7 +215,7 @@ def Scope "Materials"
         }
     }
 
-    # Bound only at full purpose by Tri_full: the rescue case for R1.
+    # Bound only at full purpose by Tri_full.
     def Material "Cyan"
     {
         token outputs:surface.connect = </Materials/Cyan/Surface.outputs:surface>

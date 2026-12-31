@@ -12,7 +12,7 @@ import type { GeometryHeader, MaterialInfo } from "../stage/types";
 export const GEOMETRY_MAGIC = 0x55534442;
 export const GEOMETRY_VERSION = 1;
 
-// Batched fetch (Phase 2.5 Task 3) header, little-endian, mirrored by
+// Batched fetch header, little-endian, mirrored by
 // src-tauri/src/stage.rs::frame_batch: batch magic "USBG" (0x55534247),
 // version u32, slot_count u32, then per slot status u32 (0 ok / 1 error),
 // length u32, bytes (the per-path USDB frame, or a UTF-8 error message),

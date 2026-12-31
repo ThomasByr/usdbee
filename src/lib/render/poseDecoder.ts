@@ -22,8 +22,8 @@
 // The batch variant wraps K frames: `[u32 LE frame count][frames...]`. Frames
 // carry no length prefix of their own — the geometry batch's slot headers are
 // the only self-describing tail — hence the cursor reader below. The prefetch
-// path does NOT decode the batch whole (that was a ~12k-allocation spike
-// every settle): splitAnimatedPoseBatch bounds the frames, and each frame is
+// path does NOT decode the batch whole, which allocated ~12k entries every
+// settle: splitAnimatedPoseBatch bounds the frames, and each frame is
 // decoded alone at takePose with the stage's cached string tables.
 import type { RenderNode } from "../stage/types";
 import { decodeGeometryBatch, geometryBatchLength } from "./geometryDecoder";
@@ -307,7 +307,7 @@ function toRenderNode(entry: FlatNode, children: RenderNode[]): RenderNode {
   };
 }
 
-// shortcut: the merged pose batches ALL geometry_animated prims with no slot cap (the old 32-slice batching is gone), upgrade to a capped batch + per-prim fallback when a stage with more than ~32 deforming prims appears.
+// shortcut: the merged pose batches ALL geometry_animated prims with no slot cap, upgrade to a capped batch + per-prim fallback when a stage with more than ~32 deforming prims appears.
 export function decodeAnimatedPose(payload: ArrayBuffer): AnimatedPose {
   const { pose, end } = readAnimatedPose(payload, 0);
   if (end !== payload.byteLength) {

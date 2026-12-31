@@ -40,8 +40,8 @@ fn f32_le(bytes: &[u8], index: usize) -> f32 {
     f32::from_le_bytes(bytes[index..index + 4].try_into().unwrap())
 }
 
-/// One packed geometry payload, the form the MeshCache stores now that a hit
-/// must not re-pack.
+/// One packed geometry payload, the form the MeshCache stores so a hit does
+/// not re-pack.
 fn stub_packed() -> Arc<[u8]> {
     pack_geometry(&stub_mesh()).into()
 }
@@ -90,7 +90,7 @@ fn pack_geometry_lays_out_header_and_sections() {
 }
 
 #[test]
-fn geometry_round_trip_via_owner_matches_task1_golden_values() {
+fn geometry_round_trip_via_owner_matches_golden_values() {
     let state = spawn_stage_owner();
     open_via_owner(&state, "basic.usda");
 
@@ -99,8 +99,8 @@ fn geometry_round_trip_via_owner_matches_task1_golden_values() {
 
     assert_eq!(u32_le(&bytes, 0), 0x5553_4442);
     assert_eq!(u32_le(&bytes, 4), 1);
-    assert_eq!(u32_le(&bytes, 8), 3, "Task 1 golden: 3 vertices");
-    assert_eq!(u32_le(&bytes, 12), 3, "Task 1 golden: one triangle");
+    assert_eq!(u32_le(&bytes, 8), 3, "golden: 3 vertices");
+    assert_eq!(u32_le(&bytes, 12), 3, "golden: one triangle");
     assert_eq!(
         u32_le(&bytes, 16),
         0b101,
@@ -235,7 +235,7 @@ fn batch_round_trip_frames_slots_fail_soft_per_path() {
 
 #[test]
 fn ok_slot_after_an_unaligned_error_slot_stays_aligned_and_decodes() {
-    // I1: an error slot's UTF-8 message need not be a multiple of 4; frame_batch
+    // An error slot's UTF-8 message need not be a multiple of 4; frame_batch
     // pads payloads to 4 bytes so the next slot starts aligned and stays
     // decodable instead of throwing RangeError in the frontend decoder.
     let state = spawn_stage_owner();
@@ -395,14 +395,14 @@ fn manifest_matches_authored_hierarchy_transforms_and_flags() {
 
 #[test]
 fn mesh_cache_evicts_oldest_entries_instead_of_clearing() {
-    // The old cache cleared itself at 2,048 entries, which threw away a whole
-    // animation loop's tessellations (a bike loop needs 3,934 keys and every
-    // step re-tessellated). Past that cap the map must stay warm.
+    // Clearing at 2,048 entries would throw away a whole animation loop's
+    // tessellations (a bike loop needs 3,934 keys and every step
+    // re-tessellated). Past that cap the map must stay warm.
     let mut cache = MeshCache::new();
     for i in 0..5000 {
         cache.insert(format!("/M{}", i), None, stub_packed());
     }
-    assert_eq!(cache.len(), 5000, "no clear at the old 2,048-entry cap");
+    assert_eq!(cache.len(), 5000, "no clear at the 2,048-entry cap");
     assert!(cache.get("/M0", None).is_some(), "old keys stay");
     assert!(cache.get("/M4999", None).is_some());
 

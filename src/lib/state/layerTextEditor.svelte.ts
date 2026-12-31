@@ -3,7 +3,7 @@ import type { LayerInfo } from "#lib/stage/types.js";
 import { layerTextStageChangedAction } from "#lib/stage/layerText.js";
 import { stageState } from "#lib/stage/stageState.svelte.js";
 
-// The Task 6 text layer editor: pick a stage layer, edit its usda text in
+// The text layer editor: pick a stage layer, edit its usda text in
 // a plain textarea, save it back into the stage's in-memory layer. The
 // backend parses first and refuses malformed text without touching the
 // stage; a valid import never writes any file (saving stays the only
@@ -52,7 +52,7 @@ export function createLayerTextEditor(port: LayerTextEditorPort = defaultPort) {
     if (stageSwitched) {
       // Tab switch: the draft belongs to the previous stage's layer, so it
       // is discarded even if the new stage has a layer with the same
-      // identifier (the "drafts discarded on switch" ruling).
+      // identifier (drafts are discarded on switch).
       selectedId = null;
       text = "";
       loadedText = "";

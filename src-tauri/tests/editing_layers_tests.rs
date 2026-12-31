@@ -728,8 +728,8 @@ fn save_layers_marks_all_layers_clean_on_full_success() {
     assert!(dirty.is_empty(), "all layers are clean: {:?}", dirty);
 }
 
-/// Spike (openusd 0.9 upgrade, spec item 8): what the crate's own
-/// `Layer::is_dirty` reports for the states the owner's dirty ledger tracks.
+/// What the crate's own `Layer::is_dirty` reports for the states the owner's
+/// dirty ledger tracks.
 /// 0.9 answers `unsaved || !overlay.is_empty()`, and `unsaved` is only set by
 /// a commit and cleared by a save (`sdf/layer.rs` 449, 1566, 674), so the
 /// flag cannot see an undo that lands back on the saved content, and a
@@ -768,7 +768,7 @@ fn crate_dirty_flag_against_the_ledger_states() {
     observed.push(("undone past the save point", layer.is_dirty()));
 
     for (state, dirty) in &observed {
-        eprintln!("spike item 8: {} -> is_dirty={}", state, dirty);
+        eprintln!("{} -> is_dirty={}", state, dirty);
     }
     assert!(!observed[0].1, "a freshly opened layer is not dirty");
     assert!(observed[1].1, "a committed edit dirties the layer");
@@ -803,7 +803,7 @@ fn crate_dirty_flag_against_the_ledger_states() {
         .export(saved_as.to_str().expect("UTF-8 path"))
         .expect("the session layer exports");
     eprintln!(
-        "spike item 8: session layer after export -> is_dirty={}",
+        "session layer after export -> is_dirty={}",
         session.is_dirty()
     );
     assert!(

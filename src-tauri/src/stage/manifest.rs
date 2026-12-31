@@ -15,14 +15,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-/// One node of the render manifest (Phase 2): the traversal mirrors
+/// One node of the render manifest: the traversal mirrors
 /// `serialize_tree` (abstract prims excluded, instance prims are leaves), and
 /// `transform` is the prim's local transform at `time` in the same
 /// row-major, row-vector convention as `PrimDetails::local_transform`
 /// (translation in the last row); identity when the prim authors no
 /// evaluable xformOpOrder.
 ///
-/// Task 4 composition rules: prims whose computed purpose (own + inherited,
+/// Composition rules: prims whose computed purpose (own + inherited,
 /// via the schemas `ImageableExt` walk) is `proxy` or `guide` are excluded;
 /// `visible` is the computed visibility (an `invisible` opinion on the prim
 /// or any imageable ancestor clears it, re-authoring `inherited` stops the
@@ -43,7 +43,7 @@ pub struct RenderNode {
     pub has_geometry: bool,
     pub animated: bool,
     /// The node's OWN geometry-defining attributes have authored time
-    /// samples (Task 6 ruling's "own sampled geometry attrs"): a playback
+    /// samples: a playback
     /// step must refetch this node's geometry. `animated` keeps its
     /// broader meaning (any motion signal, incl. ancestor transforms and
     /// instancer arrays); transform-only animated nodes keep their
@@ -66,12 +66,12 @@ pub struct RenderNode {
     pub children: Vec<RenderNode>,
 }
 
-/// The synthetic prototype-child path prefix (Task 4 controller ruling):
+/// The synthetic prototype-child path prefix:
 /// `<instancer>/__proto_<i>` addresses prototype `i`'s geometry.
 pub(crate) const PROTO_PREFIX: &str = "__proto_";
 
 /// Per-prim manifest facts that never depend on the queried time. Verified
-/// time-independent in the Task 1 profile: type names, computed purpose
+/// time-independent: type names, computed purpose
 /// (no time parameter), material bindings (relationships), the geometry flag
 /// and the authored time-samples audit (`samples_scene_motion`) re-derive
 /// identically for every call at every time. Transforms and visibility are
@@ -111,8 +111,8 @@ pub(crate) struct SkeletonFacts {
     /// the per-call visibility read flips across times, so the delta walk
     /// must include the prim even when nothing else about it samples.
     self_visibility_animated: bool,
-    /// Composed `material:binding` target (ancestor bindings included), loaded
-    /// for geometry prims exactly where the per-call walk used to look it up.
+    /// Composed `material:binding` target (ancestor bindings included),
+    /// loaded for geometry prims.
     material: Option<Arc<str>>,
     /// Computed `doubleSided`, read for geometry prims only (it is `uniform`,
     /// so the build-time value holds for every queried time).
@@ -413,8 +413,8 @@ fn resolved_material(
     }
 }
 
-/// Exact type names the manifest treats as renderable geometry (Task 5:
-/// curves tessellate to tubes, points tessellate to point clouds).
+/// Exact type names the manifest treats as renderable geometry:
+/// curves tessellate to tubes, points tessellate to point clouds.
 fn renders_geometry(type_name: &str) -> bool {
     matches!(
         type_name,
@@ -453,17 +453,17 @@ fn sizes_geometry(type_name: &str, name: &str) -> bool {
 }
 
 /// One attribute pass over a prim for every animated signal at once:
-/// `(moves transform, deforms geometry, visibility samples)` — the
-/// manifest walk previously enumerated the composed attribute list twice
-/// per prim with time-sample scans over every attribute, which measured
-/// as the kitchen manifest's hot spot (2745 nodes × 29 attributes).
+/// `(moves transform, deforms geometry, visibility samples)` — one pass
+/// avoids enumerating the composed attribute list twice per prim with
+/// time-sample scans over every attribute, the kitchen manifest's hot spot
+/// (2745 nodes × 29 attributes).
 /// `renders_geometry` is the prim's type-gated decision: a non-geometry
 /// prim's primvars can never animate rendered vertices, so its primvar
 /// names skip the (composed, pricey) time-sample query; `imageable`
 /// likewise gates the visibility check (a non-imageable prim's visibility
 /// is never computed per call).
 /// Geometry deformation covers points/normals/widths and primvars
-/// (Task 6 ruling 1a) plus the topology attrs tessellation reads at the
+/// plus the topology attrs tessellation reads at the
 /// requested time (faceVertexCounts/faceVertexIndices/curveVertexCounts) and
 /// the sizing attrs each gprim builder reads (`sizes_geometry`); transform motion covers xformOps, the
 /// PointInstancer's per-instance arrays, and — third flag — overall
@@ -616,7 +616,7 @@ fn signal_of(
 }
 
 /// One synthetic RenderNode per PointInstancer prototype, in `prototypes`
-/// order (controller ruling): the child's path is `<instancer>/__proto_<i>`,
+/// order: the child's path is `<instancer>/__proto_<i>`,
 /// its type/geometry/material come from the prototype prim, and its
 /// `instances` hold that prototype's instance matrices at `time`. Per the
 /// UsdGeomPointInstancer contract (pinned by the schemas doc), an instance
@@ -723,9 +723,8 @@ fn prototype_children(
 
     let mut children = Vec::with_capacity(prototypes.len());
     for (index, prototype_path) in prototypes.iter().enumerate() {
-        // A prototype target that composed no prototype renders nothing (the
-        // walk used to skip it through an is_valid check); skeleton build
-        // leaves such paths without facts.
+        // A prototype target that composed no prototype renders nothing;
+        // skeleton build leaves such paths without facts.
         let Some(prototype) = skeleton.facts.get(prototype_path.as_str()) else {
             continue;
         };
@@ -1381,9 +1380,8 @@ fn delta_prototype_children(
 }
 
 /// Computed visibility at the requested time — the per-time imageable
-/// query (Task 1: compute_visibility must stay per-time; only the build's
-/// `static_visible` may stand in for it). Non-imageable prims stay visible,
-/// matching the old renderable_state semantics).
+/// query (compute_visibility must stay per-time; only the build's
+/// `static_visible` may stand in for it). Non-imageable prims stay visible.
 fn computed_visibility(
     prim: &openusd::usd::Prim,
     imageable: bool,
@@ -1418,7 +1416,7 @@ fn node_visible(facts: &SkeletonFacts, time: Option<f64>, forced: bool) -> Resul
 
 /// The node's local matrix at `time`: the build's static value when the prim's
 /// xformOps author no samples, else the memoized per-time read. `Unsupported`
-/// keeps the old use-site fallback (identity).
+/// falls back to identity.
 fn node_transform(
     facts: &SkeletonFacts,
     time: Option<f64>,
@@ -1455,7 +1453,7 @@ pub fn serialize_render_manifest(
     // The stage-owner thread builds the skeleton once per stage-open and
     // reuses it; this free entry point (used by tests and any direct caller)
     // rebuilds it per call so the walk stays self-contained. Output shape
-    // and semantics are unchanged either way — a pure perf refactor.
+    // and semantics are unchanged either way.
     let mut transforms = new_transform_memo();
     let mut queries = new_xform_queries();
     let mut mtlx = MtlxMemo::new();

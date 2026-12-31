@@ -181,7 +181,7 @@ pub(crate) fn open_stage_with_session(
     let mut builder = Stage::builder()
         // Registers every enabled openusd-schemas family so `is_a`/
         // `from_prim` detection and schema-declared fallbacks resolve
-        // (Task 3; Mesh topology declares no fallback, so the
+        // (Mesh topology declares no fallback, so the
         // missing-topology Err semantics of tessellation are unchanged).
         .schema_registry(openusd_schemas::schema_registry())
         .resolver(resolver)

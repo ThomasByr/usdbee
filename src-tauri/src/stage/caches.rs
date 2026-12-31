@@ -211,10 +211,10 @@ impl MeshCache {
 
 /// Owner-thread cache of fully assembled pose frames keyed by their exact
 /// queried time (`None` or the f64 bits; exact keys are as safe here as in
-/// the MeshCache because playback asks for authored time codes). A warm pose
-/// used to re-walk the 190-node delta tree, re-pack the deforming mesh and
-/// copy the frame twice, all from data the other caches already held
-/// (2.9 ms/pose in dev); the response bytes are a pure function of
+/// the MeshCache because playback asks for authored time codes). Without
+/// this cache a warm pose would re-walk the 190-node delta tree, re-pack the
+/// deforming mesh and copy the frame twice, all from data the other caches
+/// already held (2.9 ms/pose in dev); the response bytes are a pure function of
 /// (stage, time) for as long as those caches stand, so the whole frame is
 /// what gets cached. A hit is a map lookup and the one copy the reply needs.
 pub struct PoseFrameCache {

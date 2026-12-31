@@ -5,7 +5,7 @@
     endTimeCode = 2
 )
 
-# Blocker 4: an excluded (guide) native instance under a MOVING excluded
+# An excluded (guide) native instance under a MOVING excluded
 # ancestor. The excluded chain lifts the copies with the chain's
 # transforms composed into their local matrices; the ancestor samples
 # translate, so the lifted copies must ride the delta with rebuilt

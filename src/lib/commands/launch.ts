@@ -1,4 +1,4 @@
-// Launch args (Task 9): files opened from the command line become tabs, and
+// Launch args: files opened from the command line become tabs, and
 // the camera options pin the view through the same command the palette runs.
 // Runs once per app start, after the Viewport publishes its viewer.
 

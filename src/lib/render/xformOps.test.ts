@@ -1,4 +1,4 @@
-// composeOpUpdate tests (Phase 3, Task 4): the gizmo's delta -> op math is
+// composeOpUpdate tests: the gizmo's delta -> op math is
 // pure and pinned here. Conventions (see src/lib/render/sceneBuilder.ts):
 // a USD row-major row-vector [f64; 16] and a three.js Matrix4 store the
 // same 16 numbers in the same order (translation at 12-14), and the
@@ -244,11 +244,9 @@ describe("composeOpUpdate", () => {
       0.262003, 0.963592, -0.05333, 0, -0.719846, 0.231937, 0.654237, 0, 0.642788, -0.133022, 0.754407, 0, 0,
       0, 0, 1,
     ];
-    // The angles DISCRIMINATE the pairings: with the old coincidental
-    // (0, 90, 90) the positional pairing (Z->v0, X->v2) composes the exact
-    // same matrix (a cyclic-permutation coincidence), so only distinct
-    // angles truly pin the convention — a wrong pairing now composes a
-    // different matrix and the divergence guard below refuses.
+    // The angles DISCRIMINATE the pairings: a positional pairing
+    // (Z->v0, X->v2) composes a different matrix, so the divergence guard
+    // below catches a wrong pairing.
     const target = compose([translation(0, 1, 0), new THREE.Matrix4().fromArray(local)]);
     const result = composeOpUpdate({
       mode: "translate",
@@ -277,10 +275,9 @@ describe("composeOpUpdate", () => {
   });
 
   it("authors the pivot translation for an off-origin rotate drag", () => {
-    // Lens 5's worked case: translate (10,0,0) authored, the prim rotated
+    // Translate (10,0,0) authored, the prim rotated
     // 90° about the anchor (12,1,0) — its origin (10,0,0) must land at
-    // (13,-1,0). Pre-fix the rotate branch dropped the pivot translation
-    // and the prim jumped back toward its old position.
+    // (13,-1,0).
     const local = compose([translation(10, 0, 0)]);
     const target = compose([translation(13, -1, 0), rotZ(90)]);
     const result = composeOpUpdate({
@@ -302,7 +299,7 @@ describe("composeOpUpdate", () => {
   });
 
   it("re-authors the translate for a rotate about an off-origin anchor", () => {
-    // Lens 2's case: translate (10,0,0), anchor (10,2,0), Rz90 — the
+    // Translate (10,0,0), anchor (10,2,0), Rz90 — the
     // authored translate must become (12,2,0), not stay (10,0,0).
     const local = compose([translation(10, 0, 0)]);
     const target = compose([translation(12, 2, 0), rotZ(90)]);
@@ -450,7 +447,7 @@ describe("evaluateGizmoGate", () => {
   }
 
   it("enables a plain prim with no authored xformOpOrder", () => {
-    // The ruling: a prim with NO order reports identity transforms and the
+    // A prim with NO order reports identity transforms and the
     // gate must ENABLE it (the create-op path authors the order too).
     expect(
       evaluateGizmoGate("/World/Ball", details({ path: "/World/Ball", local_transform: IDENTITY })),

@@ -14,8 +14,8 @@ export interface TreeRow {
   depth: number;
 }
 
-// The flat render list: exactly the rows the old recursive render produced,
-// depth-first, descending only into open (expanded or forceOpen) nodes.
+// The flat render list in depth-first order, descending only into open
+// (expanded or forceOpen) nodes.
 export function flattenTree(
   nodes: PrimNode[],
   expandedPaths: Record<string, boolean>,

@@ -67,7 +67,7 @@ fn missing_reference_is_reported_without_panicking() {
     fs::copy(fixture("scene_with_ref.usda"), &root).unwrap();
 
     // No panic, no Err: a missing layer is a reportable, recoverable
-    // outcome (Review Focus), not a load failure.
+    // outcome, not a load failure.
     let scan = scan_dependencies(&root).unwrap();
 
     let dep = scan
@@ -261,7 +261,7 @@ fn scan_reports_materialx_when_a_different_format_aborts() {
 
 #[test]
 fn unsupported_layer_format_degrades_the_scan() {
-    // F1: a scene whose composition tolerates an unreadable layer format
+    // A scene whose composition tolerates an unreadable layer format
     // (MaterialX here) must open with a degraded scan, not a failed one.
     let scan = scan_dependencies(&fixture("mtlx_scene.usda"))
         .expect("an unsupported layer format must not fail the scan");
@@ -276,9 +276,9 @@ fn unsupported_layer_format_degrades_the_scan() {
         "the MaterialX layer is a dependency: {:?}",
         scan.entries
     );
-    // Accepted loss (R1): the degraded scan stops at the layer stack, so the
-    // healthy root layer's own asset is missing too. This pins the limitation
-    // so a future asset walk has to change it on purpose.
+    // The degraded scan stops at the layer stack, so the healthy root layer's
+    // own asset is missing too. This pins the limitation so a future asset walk
+    // has to change it on purpose.
     assert!(
         !scan.entries.iter().any(|e| e.key.ends_with(".png")),
         "checker.png belongs to the healthy root layer and is not rediscovered: {:?}",
@@ -297,7 +297,7 @@ fn unsupported_layer_format_degrades_the_scan() {
 
 #[test]
 fn degraded_scan_reports_the_layer_stack_and_materialx() {
-    // R1: the degraded scan answers with the stage's layer stack, plus the
+    // The degraded scan answers with the stage's layer stack, plus the
     // MaterialX document the walk could not open. Assets of healthy layers
     // stay undiscovered.
     let dir = tempfile::tempdir().unwrap();
@@ -517,7 +517,7 @@ fn a_scan_error_that_is_not_an_unsupported_format_stays_fatal() {
 
 #[test]
 fn every_fixture_scans_without_error() {
-    // The fixtures are the shared corpus for Phases 1-3; this pins that
+    // The fixtures are the shared corpus; this pins that
     // each parses and scans cleanly as authored.
     for name in [
         "basic.usda",

@@ -1,4 +1,4 @@
-// F6 texture memo: one decode per file, independent clones per material,
+// Texture memo: one decode per file, independent clones per material,
 // and no entry survives a failed load or a scene disposal.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";

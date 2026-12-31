@@ -95,7 +95,7 @@ body,
   color: var(--text);
 }
 
-/* Task 5: unsaved-changes indicator in the sidebar header. */
+/* Unsaved-changes indicator in the sidebar header. */
 .dirty-dot {
   display: inline-block;
   width: 10px;
@@ -398,8 +398,8 @@ input[type="color"]::-webkit-color-swatch {
   font-size: 13px;
 }
 
-/* Prim-tree virtualization (Task 9): the windowed row slot. Height is set
-   inline from the ROW_HEIGHT constant in treeWindowing.ts. */
+/* Windowed prim-tree row. Height is set inline from the ROW_HEIGHT
+   constant in treeWindowing.ts. */
 .tree-row {
   position: absolute;
   left: 0;
@@ -470,7 +470,7 @@ input[type="color"]::-webkit-color-swatch {
   color: var(--text-body);
 }
 
-/* Prim-tree row actions (appearance/visibility buttons, Task 8) */
+/* Prim-tree row actions (appearance/visibility buttons) */
 .row-actions {
   display: flex;
   align-items: center;

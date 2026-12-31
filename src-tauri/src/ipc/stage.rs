@@ -86,7 +86,7 @@ pub async fn get_geometry_data(
     request_geometry_data(&state.sender(stage_id)?, &path, time).map(tauri::ipc::Response::new)
 }
 
-// Batched geometry (Phase 2.5 Task 3): one channel round trip for many
+// Batched geometry: one channel round trip for many
 // paths (the batch itself is bounded by the caller, at 32-64 in the
 // frontend); per-slot fail-soft, response framed by `frame_batch` over the
 // raw `tauri::ipc::Response` like the per-path bytes. The per-path command
@@ -129,7 +129,7 @@ pub async fn get_animated_pose_batch(
     request_animated_pose_batch(&state.sender(stage_id)?, &times).map(tauri::ipc::Response::new)
 }
 
-// Material binding data for one prim (Task 3): the prim may be the mesh
+// Material binding data for one prim: the prim may be the mesh
 // (its `material:binding` is resolved inside) or the material itself.
 #[tauri::command]
 pub async fn get_material_data(
@@ -140,7 +140,7 @@ pub async fn get_material_data(
     request_material_data(&state.sender(stage_id)?, &path)
 }
 
-// Every stage light (Round 2 F4): one read per load, no per-path variant.
+// Every stage light: one read per load, no per-path variant.
 #[tauri::command]
 pub async fn get_stage_lights(
     stage_id: u64,
@@ -149,7 +149,7 @@ pub async fn get_stage_lights(
     request_stage_lights(&state.sender(stage_id)?)
 }
 
-// Every stage camera (Round 2 F5): one read per load, no per-path variant.
+// Every stage camera: one read per load, no per-path variant.
 #[tauri::command]
 pub async fn get_stage_cameras(
     stage_id: u64,
@@ -158,7 +158,7 @@ pub async fn get_stage_cameras(
     request_stage_cameras(&state.sender(stage_id)?)
 }
 
-// Batched material (Phase 2 Task 3): one channel round trip for many paths,
+// Batched material: one channel round trip for many paths,
 // per-slot fail-soft, framed by `frame_batch` over the raw
 // `tauri::ipc::Response` like the geometry batch. Slots hold MaterialInfo
 // JSON rather than a USDB frame, so the frontend decodes each slot with

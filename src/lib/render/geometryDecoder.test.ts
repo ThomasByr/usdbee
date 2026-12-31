@@ -195,7 +195,7 @@ describe("decodeGeometryBatch", () => {
   });
 
   it("decodes an ok slot that follows an unaligned error slot", () => {
-    // I1: "prim not found: /World/Nope" is 27 bytes, so the padding contract
+    // "prim not found: /World/Nope" is 27 bytes, so the padding contract
     // is what keeps this ok slot's byteOffset a multiple of 4; without it
     // decodeGeometry throws RangeError on the typed-array view.
     const frame = buildPayload({

@@ -12,7 +12,7 @@ import { onUsdStageChanged } from "#lib/platform/events.js";
 import { stageState } from "../stage/stageState.svelte";
 import type { EditTargetInfo, LayerInfo, LayerSaveRequest } from "../stage/types";
 
-// Editing state (Phase 3): the current edit target, the dirty layers and
+// Editing state: the current edit target, the dirty layers and
 // the undo/redo availability. Dirty layers and undo state re-query on every
 // `usd-stage-changed`; `saveAll` is the only flow that writes USD content to
 // disk, and the SaveDialog only calls it from its explicit confirm click —
@@ -124,7 +124,7 @@ export const editState = $state({
   },
 
   // Subscribe to backend events; returns the unlisten fn for cleanup.
-  // Only the active stage's events refresh (Task 11 filters per tab).
+  // Only the active stage's events refresh (filters per tab).
   async init(): Promise<() => void> {
     const unlisten = await onUsdStageChanged((event) => {
       const payload = event.payload as { stage_id?: number } | null;
