@@ -42,6 +42,7 @@
     gizmoScale: "Switch to Gizmo Scale",
     gizmoToggleSpace: "Switch to Gizmo World/Local Space",
     focusGizmo: "Focus Camera on Gizmo",
+    selectStage: "Select Whole Stage",
     cycleCamera: "Cycle Through Cameras",
     commandPalette: "Open the Command Palette",
     nextTab: "Next Tab",

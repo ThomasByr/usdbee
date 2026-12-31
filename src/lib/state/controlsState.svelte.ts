@@ -17,6 +17,7 @@ export const DEFAULT_KEYBINDINGS = {
   gizmoScale: "3",
   gizmoToggleSpace: "x",
   focusGizmo: "mod+f",
+  selectStage: "mod+a",
   cycleCamera: "c",
   commandPalette: "mod+p",
   nextTab: "mod+tab",

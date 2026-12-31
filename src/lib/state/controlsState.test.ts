@@ -200,6 +200,28 @@ describe("selectionModifier preference", () => {
   });
 });
 
+describe("selectStage keybinding", () => {
+  it("binds selectStage to mod+a by default and matches Ctrl/Cmd+a only", async () => {
+    const { matchesBinding } = await import("../utils/keys.js");
+    expect(DEFAULT_KEYBINDINGS.selectStage).toBe("mod+a");
+    expect(
+      matchesBinding(
+        new KeyboardEvent("keydown", { key: "a", ctrlKey: true }),
+        controlsState.keybindings.selectStage,
+      ),
+    ).toBe(true);
+    expect(
+      matchesBinding(
+        new KeyboardEvent("keydown", { key: "a", metaKey: true }),
+        controlsState.keybindings.selectStage,
+      ),
+    ).toBe(true);
+    expect(
+      matchesBinding(new KeyboardEvent("keydown", { key: "a" }), controlsState.keybindings.selectStage),
+    ).toBe(false);
+  });
+});
+
 describe("focusGizmo keybinding", () => {
   it("binds focusGizmo to mod+f by default without collisions and matches Ctrl/Cmd+f", async () => {
     const { matchesBinding } = await import("../utils/keys.js");

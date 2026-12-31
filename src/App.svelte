@@ -372,6 +372,15 @@
         focusCameraOnGizmo();
         return;
       }
+      if (matchesBinding(e, kb.selectStage)) {
+        e.preventDefault();
+        void (async () => {
+          await stageState.ensureTree();
+          const root = stageState.tree[0];
+          if (root) await stageState.selectPrim(root.path);
+        })();
+        return;
+      }
       // The mod file and undo chords: the only mod actions past the tab block.
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
         e.preventDefault();
