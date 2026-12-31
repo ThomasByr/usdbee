@@ -621,6 +621,25 @@ describe("fixed center orbit", () => {
     frame(kit);
     expect(kit.orbitDragging).toBe(false);
   });
+
+  it("carries orbit momentum into inertial frames only while damping is enabled", () => {
+    const { kit } = makePivotKit();
+    kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+    (kit as unknown as { orbitInertiaX: number }).orbitInertiaX = 60;
+
+    const start = kit.camera.position.clone();
+    frame(kit);
+    const afterFirst = kit.camera.position.clone();
+    expect(afterFirst.distanceTo(start)).toBeGreaterThan(0);
+
+    kit.enableDamping = false;
+    frame(kit);
+    expect(kit.camera.position.distanceTo(afterFirst)).toBeCloseTo(0, 9);
+
+    kit.enableDamping = true;
+    frame(kit);
+    expect(kit.camera.position.distanceTo(afterFirst)).toBeCloseTo(0, 9);
+  });
 });
 
 describe("multi selection box frame updates", () => {

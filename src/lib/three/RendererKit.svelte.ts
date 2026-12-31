@@ -32,6 +32,10 @@ import {
 // Same threshold as OrbitControls' motion check, so its per-frame lookAt / spherical round-trip noise does not count as movement.
 const CAMERA_POSE_EPSILON = 1e-6;
 const MIN_CAMERA_PIVOT_DISTANCE = 1e-4;
+// Same factor OrbitControls uses for its zoom/pan damping.
+const ORBIT_DAMPING_FACTOR = 0.05;
+const ORBIT_INERTIA_MIN_PIXELS = 0.05;
+const ORBIT_INERTIA_STALE_MS = 100;
 const orbitForwardScratch = new THREE.Vector3();
 
 interface CameraFocusTurn {
@@ -135,6 +139,9 @@ export class RendererKit {
   private orbitPointerId = -1;
   private orbitLastX = 0;
   private orbitLastY = 0;
+  private orbitInertiaX = 0;
+  private orbitInertiaY = 0;
+  private orbitLastMoveAt = 0;
   private removeOrbitListeners: (() => void) | null = null;
   private lastFrameTime = 0;
   private lastNavTime = performance.now();
@@ -214,7 +221,7 @@ export class RendererKit {
     this.controls.enableRotate = false;
     this.orbitPivotCenter.copy(this.controls.target);
     this.controls.enableDamping = this.enableDamping;
-    this.controls.dampingFactor = 0.05;
+    this.controls.dampingFactor = ORBIT_DAMPING_FACTOR;
     // Any user camera move ends a bridge pin, or the next rebuild snaps the
     // view back to where the palette put it. A deliberate orbit also owns the
     // view from then on, so a later release keeps the pose the user sees.
@@ -258,6 +265,7 @@ export class RendererKit {
         this.orbitPointerId = e.pointerId;
         this.orbitLastX = e.clientX;
         this.orbitLastY = e.clientY;
+        this.resetOrbitInertia();
       }
     };
     const onPointerMove = (e: PointerEvent) => {
@@ -266,19 +274,29 @@ export class RendererKit {
       const dy = e.clientY - this.orbitLastY;
       this.orbitLastX = e.clientX;
       this.orbitLastY = e.clientY;
-      if (dx !== 0 || dy !== 0) this.orbitByPixels(dx, dy);
+      if (dx !== 0 || dy !== 0) {
+        this.orbitByPixels(dx, dy);
+        this.orbitInertiaX = dx;
+        this.orbitInertiaY = dy;
+        this.orbitLastMoveAt = performance.now();
+      }
     };
     const onPointerUp = (e: PointerEvent) => {
       if (e.pointerId === this.orbitPointerId && e.button === this.orbitButton) {
         this.orbitDragging = false;
         this.orbitButton = -1;
         this.orbitPointerId = -1;
+        // A flick released after a pause must not keep turning the camera.
+        if (performance.now() - this.orbitLastMoveAt > ORBIT_INERTIA_STALE_MS) {
+          this.resetOrbitInertia();
+        }
       }
     };
     const clearOrbit = () => {
       this.orbitDragging = false;
       this.orbitButton = -1;
       this.orbitPointerId = -1;
+      this.resetOrbitInertia();
     };
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointerdown", this.onUserCameraFocusCancel);
@@ -481,6 +499,8 @@ export class RendererKit {
       this.orbitDragging = false;
     }
 
+    this.advanceOrbitInertia();
+
     const controlsChanged = this.controls ? this.controls.update() : false;
     if (this.stats) this.stats.update();
     if (this.showBoundingBox && this.loadedGroup) {
@@ -591,6 +611,7 @@ export class RendererKit {
     this.orbitDragging = false;
     this.orbitButton = -1;
     this.orbitPointerId = -1;
+    this.resetOrbitInertia();
     if (this.renderer) this.renderer.dispose();
     if (this.resizeObserver) this.resizeObserver.disconnect();
   }
@@ -741,6 +762,38 @@ export class RendererKit {
     this.syncOrbitControlTarget();
   }
 
+  private resetOrbitInertia(): void {
+    this.orbitInertiaX = 0;
+    this.orbitInertiaY = 0;
+  }
+
+  private advanceOrbitInertia(): void {
+    if (this.orbitDragging) return;
+    if (
+      !this.enableDamping ||
+      this.cameraFocusTurn ||
+      !this.camera ||
+      !this.controls ||
+      this.controls.enabled === false ||
+      this.activeCameraIndex >= 0 ||
+      this.orbitBlockedProvider?.()
+    ) {
+      this.resetOrbitInertia();
+      return;
+    }
+    if (
+      Math.abs(this.orbitInertiaX) < ORBIT_INERTIA_MIN_PIXELS &&
+      Math.abs(this.orbitInertiaY) < ORBIT_INERTIA_MIN_PIXELS
+    ) {
+      this.resetOrbitInertia();
+      return;
+    }
+    this.orbitByPixels(this.orbitInertiaX * ORBIT_DAMPING_FACTOR, this.orbitInertiaY * ORBIT_DAMPING_FACTOR);
+    const keep = 1 - ORBIT_DAMPING_FACTOR;
+    this.orbitInertiaX *= keep;
+    this.orbitInertiaY *= keep;
+  }
+
   private syncOrbitControlTarget(): void {
     if (!this.camera || !this.controls) return;
     const radius = this.camera.position.distanceTo(this.orbitPivotCenter);
@@ -763,6 +816,7 @@ export class RendererKit {
     this.controls.reset();
     this.orbitPivotCenter.copy(this.controls.target);
     this.orbitDragging = false;
+    this.resetOrbitInertia();
 
     this.fov = 75;
     this.camera.fov = this.fov;
