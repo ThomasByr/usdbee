@@ -40,11 +40,7 @@
     stepFocusEyeActivity,
   } from "#lib/render/gizmoFocusEye.js";
   import { findPrototypeContext, representativeRenderPath } from "#lib/render/prototypeGizmo.js";
-  import {
-    computeOrbitPivotCenter,
-    isOrbitPivotAtGizmo,
-    stepOrbitPivotLock,
-  } from "#lib/render/orbitTarget.js";
+  import { isOrbitPivotAtGizmo, stepOrbitPivotLock } from "#lib/render/orbitTarget.js";
   import { snapFieldValues } from "#lib/render/gizmoSettings.js";
   import { getSceneManifest } from "#lib/platform/commands.js";
   import { createSurfaceTintApplier } from "#lib/render/hoverHighlight.js";
@@ -287,27 +283,6 @@
     const path = stageState.selectedPath;
     const m = getCachedManifest();
     setGizmoPrototypeContext(path, m && path ? findPrototypeContext(path, m) : null);
-  });
-
-  // Latch orbit pivot once per selection/scene change; animated poses and
-  // deselect never move it afterwards.
-  $effect(() => {
-    const paths =
-      stageState.selectedPaths.length > 0
-        ? [...stageState.selectedPaths]
-        : stageState.selectedPath
-          ? [stageState.selectedPath]
-          : [];
-    void stageState.activeStageId;
-    const group = viewer.loadedGroup;
-    if (paths.length === 0 || !group) return;
-    const nodes: THREE.Object3D[] = [];
-    for (const p of paths) {
-      const obj = group.getObjectByName(p) ?? (p === stageState.selectedPath ? viewer.selectedNode : null);
-      if (obj) nodes.push(obj);
-    }
-    const center = computeOrbitPivotCenter(nodes, new THREE.Vector3());
-    if (center) viewer.setOrbitPivotCenter(center);
   });
 
   $effect(() => {
