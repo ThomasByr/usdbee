@@ -625,7 +625,9 @@ describe("fixed center orbit", () => {
   it("carries orbit momentum into inertial frames only while damping is enabled", () => {
     const { kit } = makePivotKit();
     kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
-    (kit as unknown as { orbitInertiaX: number }).orbitInertiaX = 60;
+    kit.enableDamping = true;
+    // Flick speed in pixels per millisecond, as a drag would leave it.
+    (kit as unknown as { orbitInertiaX: number }).orbitInertiaX = 1;
 
     const start = kit.camera.position.clone();
     frame(kit);
@@ -639,6 +641,60 @@ describe("fixed center orbit", () => {
     kit.enableDamping = true;
     frame(kit);
     expect(kit.camera.position.distanceTo(afterFirst)).toBeCloseTo(0, 9);
+  });
+
+  it("starts the coast at the pointer speed, whatever the pointer event rate", () => {
+    const { kit } = makePivotKit();
+    const pivot = new THREE.Vector3(0, 0, 0);
+    kit.setOrbitPivotCenter(pivot);
+    kit.enableDamping = true;
+    frame(kit); // Prime the frame clock so the coast frame sees a 16 ms delta.
+    const internals = kit as unknown as {
+      orbitLastMoveAt: number;
+      trackOrbitSpeed: (dx: number, dy: number) => void;
+    };
+
+    // Drag at 1 px/ms: 8 ms pointer events, so 16 px per 16 ms frame.
+    internals.orbitLastMoveAt = clockMs;
+    for (let i = 0; i < 4; i++) {
+      clockMs += 8;
+      internals.trackOrbitSpeed(8, 0);
+    }
+
+    const pose = {
+      position: kit.camera.position.clone(),
+      quaternion: kit.camera.quaternion.clone(),
+    };
+    kit.orbitByPixels(16, 0);
+    const dragFrameAngle = pose.position.angleTo(kit.camera.position);
+    kit.camera.position.copy(pose.position);
+    kit.camera.quaternion.copy(pose.quaternion);
+
+    frame(kit, 16);
+    const coastFrameAngle = pose.position.angleTo(kit.camera.position);
+
+    expect(coastFrameAngle).toBeCloseTo(dragFrameAngle, 6);
+  });
+
+  it("cools the coast by the same wall-clock amount at any frame rate", () => {
+    const speedAfter = (stepMs: number, elapsedMs: number) => {
+      const { kit } = makePivotKit();
+      // A tall viewport keeps the orbit angle small enough to measure directly.
+      (kit.renderer as unknown as { domElement: { clientHeight: number } }).domElement = {
+        clientHeight: 100_000,
+      };
+      kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+      kit.enableDamping = true;
+      frame(kit);
+      (kit as unknown as { orbitInertiaX: number }).orbitInertiaX = 1; // px per ms
+
+      for (let i = 0; i < Math.round(elapsedMs / stepMs); i++) frame(kit, stepMs);
+      const before = kit.camera.position.clone();
+      frame(kit, stepMs);
+      return before.angleTo(kit.camera.position) / stepMs;
+    };
+
+    expect(speedAfter(32, 200)).toBeCloseTo(speedAfter(16, 200), 5);
   });
 });
 

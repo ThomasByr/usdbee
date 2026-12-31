@@ -34,7 +34,13 @@ const CAMERA_POSE_EPSILON = 1e-6;
 const MIN_CAMERA_PIVOT_DISTANCE = 1e-4;
 // Same factor OrbitControls uses for its zoom/pan damping.
 const ORBIT_DAMPING_FACTOR = 0.05;
-const ORBIT_INERTIA_MIN_PIXELS = 0.05;
+// The factor is authored at 60 fps; a longer frame decays harder so the coast
+// lasts the same wall-clock time at any frame rate.
+const ORBIT_DAMPING_REFERENCE_MS = 1000 / 60;
+// Smoothing window for the pointer speed that seeds a flick, and the longest gap
+// a single pointer event may span so a pause before the flick cannot dilute it.
+const ORBIT_SPEED_WINDOW_MS = 40;
+const ORBIT_INERTIA_MIN_SPEED = 0.02; // pixels per millisecond
 const ORBIT_INERTIA_STALE_MS = 100;
 const orbitForwardScratch = new THREE.Vector3();
 
@@ -131,7 +137,7 @@ export class RendererKit {
   showBoundingBox = $state(false);
   backgroundColor = $state("#1e1e1e");
   fov = $state<number>(75);
-  enableDamping = $state<boolean>(true);
+  enableDamping = $state<boolean>(false);
 
   // Internal loop state
   private animationFrameId: number = 0;
@@ -139,8 +145,11 @@ export class RendererKit {
   private orbitPointerId = -1;
   private orbitLastX = 0;
   private orbitLastY = 0;
+  // Orbit velocity in pixels per millisecond: tracks the pointer during a drag,
+  // then coasts after release, decaying per frame by ORBIT_DAMPING_FACTOR.
   private orbitInertiaX = 0;
   private orbitInertiaY = 0;
+  private orbitSpeedSeeded = false;
   private orbitLastMoveAt = 0;
   private removeOrbitListeners: (() => void) | null = null;
   private lastFrameTime = 0;
@@ -265,6 +274,7 @@ export class RendererKit {
         this.orbitPointerId = e.pointerId;
         this.orbitLastX = e.clientX;
         this.orbitLastY = e.clientY;
+        this.orbitLastMoveAt = performance.now();
         this.resetOrbitInertia();
       }
     };
@@ -276,9 +286,7 @@ export class RendererKit {
       this.orbitLastY = e.clientY;
       if (dx !== 0 || dy !== 0) {
         this.orbitByPixels(dx, dy);
-        this.orbitInertiaX = dx;
-        this.orbitInertiaY = dy;
-        this.orbitLastMoveAt = performance.now();
+        this.trackOrbitSpeed(dx, dy);
       }
     };
     const onPointerUp = (e: PointerEvent) => {
@@ -765,6 +773,17 @@ export class RendererKit {
   private resetOrbitInertia(): void {
     this.orbitInertiaX = 0;
     this.orbitInertiaY = 0;
+    this.orbitSpeedSeeded = false;
+  }
+
+  private trackOrbitSpeed(dxPixels: number, dyPixels: number): void {
+    const now = performance.now();
+    const dtMs = Math.min(Math.max(now - this.orbitLastMoveAt, 1), ORBIT_SPEED_WINDOW_MS);
+    this.orbitLastMoveAt = now;
+    const blend = this.orbitSpeedSeeded ? dtMs / (dtMs + ORBIT_SPEED_WINDOW_MS) : 1;
+    this.orbitSpeedSeeded = true;
+    this.orbitInertiaX += (dxPixels / dtMs - this.orbitInertiaX) * blend;
+    this.orbitInertiaY += (dyPixels / dtMs - this.orbitInertiaY) * blend;
   }
 
   private advanceOrbitInertia(): void {
@@ -782,14 +801,15 @@ export class RendererKit {
       return;
     }
     if (
-      Math.abs(this.orbitInertiaX) < ORBIT_INERTIA_MIN_PIXELS &&
-      Math.abs(this.orbitInertiaY) < ORBIT_INERTIA_MIN_PIXELS
+      Math.abs(this.orbitInertiaX) < ORBIT_INERTIA_MIN_SPEED &&
+      Math.abs(this.orbitInertiaY) < ORBIT_INERTIA_MIN_SPEED
     ) {
       this.resetOrbitInertia();
       return;
     }
-    this.orbitByPixels(this.orbitInertiaX * ORBIT_DAMPING_FACTOR, this.orbitInertiaY * ORBIT_DAMPING_FACTOR);
-    const keep = 1 - ORBIT_DAMPING_FACTOR;
+    const frameMs = this.timer.getDelta() * 1000;
+    this.orbitByPixels(this.orbitInertiaX * frameMs, this.orbitInertiaY * frameMs);
+    const keep = Math.pow(1 - ORBIT_DAMPING_FACTOR, frameMs / ORBIT_DAMPING_REFERENCE_MS);
     this.orbitInertiaX *= keep;
     this.orbitInertiaY *= keep;
   }
