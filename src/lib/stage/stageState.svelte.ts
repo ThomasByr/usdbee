@@ -120,6 +120,7 @@ export const stageState = $state({
     // The previous stage's notices belong to its scene, not this one.
     notificationStore.clearAll();
     this.selectedPath = null;
+    this.selectionScrollPath = null;
     this.selectedPaths = [];
     this.details = null;
     this.tree = [];
@@ -158,6 +159,7 @@ export const stageState = $state({
     this.variantInventory = [];
     this.variantBaseline = {};
     this.selectedPath = null;
+    this.selectionScrollPath = null;
     this.selectedPaths = [];
     this.details = null;
     this.status = "idle";
@@ -179,6 +181,7 @@ export const stageState = $state({
     this.variantInventory = [];
     this.variantBaseline = {};
     this.selectedPath = null;
+    this.selectionScrollPath = null;
     this.selectedPaths = [];
     this.details = null;
     this.status = "ready";
@@ -288,6 +291,12 @@ export const stageState = $state({
     return resetVariantSets(this, [...this.variantInventory]);
   },
 
+  // Request a one-off tree scroll to path.
+  revealInTree(path: string | null) {
+    this.selectionScrollPath = path;
+    this.selectionScrollTick += 1;
+  },
+
   // The previous prim's details stay visible (no `details = null`) until the
   // fresh payload lands: nulling them unmounts the inspector body, the panel
   // collapses and the tree's scroll position is lost. Stale details are safe
@@ -296,11 +305,6 @@ export const stageState = $state({
   // assignment applied (still the current generation when the payload
   // lands), false when a younger selection superseded it — the awaited
   // refresh paths re-run on false so they never read a stale payload.
-  revealInTree(path: string | null) {
-    this.selectionScrollPath = path;
-    this.selectionScrollTick += 1;
-  },
-
   async selectPrim(path: string, preserveSelectionPaths = false): Promise<boolean> {
     const generation = ++selectionGeneration;
     const pathChanged = this.selectedPath !== path;
@@ -328,6 +332,7 @@ export const stageState = $state({
   deselectPrim(): void {
     ++selectionGeneration;
     this.selectedPath = null;
+    this.selectionScrollPath = null;
     this.selectedPaths = [];
     this.details = null;
   },

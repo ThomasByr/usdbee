@@ -374,8 +374,12 @@
       }
       if (matchesBinding(e, kb.selectStage)) {
         e.preventDefault();
+        const stageIdBefore = stageState.activeStageId;
+        const selectedBefore = stageState.selectedPath;
         void (async () => {
           await stageState.ensureTree();
+          if (stageState.activeStageId !== stageIdBefore || stageState.selectedPath !== selectedBefore)
+            return;
           const root = stageState.tree[0];
           if (root) {
             await stageState.selectPrim(root.path);

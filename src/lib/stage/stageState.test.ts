@@ -38,6 +38,8 @@ async function flushAsync(): Promise<void> {
 beforeEach(() => {
   mockedInvoke.mockReset();
   notificationStore.clearAll();
+  stageState.selectedPath = null;
+  stageState.selectionScrollPath = null;
   stageState.variantInventory = [];
   stageState.variantBaseline = {};
 });
@@ -282,6 +284,41 @@ describe("stageState", () => {
     await stageState.loadStage("/a.usda");
 
     expect(notificationStore.history).toEqual([]);
+  });
+
+  it("deselectPrim drops the pending tree reveal target", () => {
+    stageState.revealInTree("/World/A");
+    expect(stageState.selectionScrollPath).toBe("/World/A");
+
+    stageState.deselectPrim();
+
+    expect(stageState.selectionScrollPath).toBeNull();
+  });
+
+  it("loadStage drops the previous stage's tree reveal target", async () => {
+    stageState.revealInTree("/World/A");
+    mockedInvoke.mockResolvedValueOnce(info);
+
+    await stageState.loadStage("/b.usda");
+
+    expect(stageState.selectionScrollPath).toBeNull();
+  });
+
+  it("clear drops the pending tree reveal target", () => {
+    stageState.revealInTree("/World/A");
+
+    stageState.clear();
+
+    expect(stageState.selectionScrollPath).toBeNull();
+  });
+
+  it("adoptOpenedStage drops the previous stage's tree reveal target", async () => {
+    stageState.revealInTree("/World/A");
+    mockedInvoke.mockResolvedValueOnce([]);
+
+    await stageState.adoptOpenedStage({ ...info, stage_id: 8 } as never);
+
+    expect(stageState.selectionScrollPath).toBeNull();
   });
 
   it("does not let a stale selection repopulate details after a newer load", async () => {

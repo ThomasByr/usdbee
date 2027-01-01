@@ -51,6 +51,7 @@
   // flat list; the scroll waits one tick for the derived rows to include it.
   let prevScrollTick = 0;
   let lastRevealPath: string | null = null;
+  let prevDetailsPath: string | null = null;
 
   $effect(() => {
     const tickValue = stageState.selectionScrollTick;
@@ -67,10 +68,14 @@
 
   // The inspector grows when the selection's details land, shrinking the
   // tree viewport after the first scroll; reveal again once it is laid out.
+  // Runs only when the details path changes, so a same-path refresh (frame
+  // step, scrub release, edit) leaves the manual scroll position alone.
   $effect(() => {
-    const detailsPath = stageState.details?.path;
+    const detailsPath = stageState.details?.path ?? null;
     const selected = stageState.selectedPath;
-    if (!detailsPath || detailsPath !== selected || selected !== lastRevealPath) return;
+    const pathChanged = detailsPath !== prevDetailsPath;
+    prevDetailsPath = detailsPath;
+    if (!pathChanged || !detailsPath || detailsPath !== selected || selected !== lastRevealPath) return;
     void tick().then(() => scrollSelectionIntoView(selected));
   });
 
