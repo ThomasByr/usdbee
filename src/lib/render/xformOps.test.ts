@@ -1545,4 +1545,178 @@ describe("composeOuterOffsetWrites", () => {
     });
     expect(shortTarget.ok).toBe(false);
   });
+
+  function withWriteData(attrs: AttributeInfo[], name: string, data: number[]): AttributeInfo[] {
+    const found = attrs.find((a) => a.name === name);
+    const typeName = found?.type_name ?? "matrix4d";
+    const valueType = found?.value.type ?? "matrix4d";
+    const replaced = attrs.map((a) => (a.name === name ? attr(name, typeName, valueType, data) : a));
+    if (found) return replaced;
+    return [...replaced, attr(name, typeName, valueType, data)];
+  }
+
+  function attrsAfterWrites(attrs: AttributeInfo[], writes: OpWrite[]): AttributeInfo[] {
+    let out = attrs;
+    for (const w of writes) {
+      if (w.name === "xformOpOrder") continue;
+      const found = out.find((a) => a.name === w.name);
+      const typeName = found?.type_name ?? w.type;
+      const valueType = found?.value.type ?? (w.type === "double3" ? "vec3d" : w.type);
+      out = found
+        ? out.map((a) => (a.name === w.name ? attr(w.name, typeName, valueType, w.data) : a))
+        : [...out, attr(w.name, typeName, valueType, w.data)];
+    }
+    return out;
+  }
+
+  function stackMatrix(order: string[], attrs: AttributeInfo[]): THREE.Matrix4 {
+    const out = new THREE.Matrix4();
+    for (const entry of order) {
+      if (entry === "!resetXformStack!") continue;
+      const a = attrs.find((x) => x.name === entry)!;
+      const data = a.value.data as number[];
+      out.multiply(
+        a.type_name === "matrix4d" ? new THREE.Matrix4().fromArray(data) : writeMatrix(entry, data),
+      );
+    }
+    return out;
+  }
+
+  it("normalizes an outer op displaced behind a created translate on the next drag", () => {
+    const paused = pyramidStack(X1_AT[30]);
+    const first = composeOuterOffsetWrites({
+      order: PYRAMID_ORDER,
+      attrs: pyramidAttrs(X1_AT[30]),
+      currentLocalMatrix: paused.toArray() as number[],
+      targetLocalMatrix: translation(5, 0, 3).multiply(paused).toArray() as number[],
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const outerValue = first.writes[0].data as number[];
+    const order = first.writes.find((w) => w.name === "xformOpOrder")!.data as string[];
+    const attrs = pyramidAttrs(X1_AT[30], [matrixAttr(OUTER_OP, outerValue)]);
+    const current = new THREE.Matrix4().fromArray(outerValue).multiply(paused);
+
+    const rotateTarget = pivotDrag(
+      new THREE.Vector3(1, 2, -50),
+      new THREE.Matrix4().makeRotationY(rad(55)),
+    ).multiply(current);
+    const rotate = composeOpUpdate({
+      mode: "rotate",
+      order,
+      attrs,
+      localMatrix: current.toArray() as number[],
+      targetLocalMatrix: rotateTarget.toArray() as number[],
+    });
+    expect(rotate.ok).toBe(true);
+    if (!rotate.ok) return;
+    const legacyOrder =
+      (rotate.writes.find((w) => w.name === "xformOpOrder")?.data as string[] | undefined) ?? order;
+    expect(legacyOrder.indexOf(OUTER_OP)).toBeGreaterThan(0);
+    const legacyAttrs = attrsAfterWrites(attrs, rotate.writes);
+    const legacyCurrent = stackMatrix(legacyOrder, legacyAttrs);
+    expectMatrixClose(legacyCurrent, rotateTarget);
+
+    const target2 = translation(2, -1, 6)
+      .multiply(pivotDrag(new THREE.Vector3(0.5, 1, -49), new THREE.Matrix4().makeRotationY(rad(30))))
+      .multiply(legacyCurrent);
+    const res = composeOuterOffsetWrites({
+      order: legacyOrder,
+      attrs: legacyAttrs,
+      currentLocalMatrix: legacyCurrent.toArray() as number[],
+      targetLocalMatrix: target2.toArray() as number[],
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const newOrder = res.writes.find((w) => w.name === "xformOpOrder")?.data as string[];
+    expect(newOrder[0]).toBe(OUTER_OP);
+    expect(newOrder[1]).toBe("xformOp:translate");
+    expect(newOrder.filter((e) => e === OUTER_OP)).toHaveLength(1);
+    expect(newOrder.filter((e) => e === "xformOp:translate")).toHaveLength(1);
+    const updatedAttrs = withWriteData(legacyAttrs, OUTER_OP, res.writes[0].data as number[]);
+    const recomposed = stackMatrix(newOrder, updatedAttrs);
+    expect(matricesClose(recomposed.toArray() as number[], target2.toArray() as number[])).toBe(true);
+    const diff = Math.max(
+      ...recomposed.toArray().map((v, i) => Math.abs(v - (target2.toArray() as number[])[i])),
+    );
+    expect(diff).toBeLessThan(1e-4);
+  });
+
+  it("normalizes an outer op after a reset token and removes repeated outer entries", () => {
+    const order = ["!resetXformStack!", "xformOp:transform", OUTER_OP, OUTER_OP];
+    const attrs = [
+      attr("xformOpOrder", "token[]", "token_array", order),
+      matrixAttr("xformOp:transform", M_TRANSFORM),
+      matrixAttr(OUTER_OP, translation(1, 2, 3).toArray() as number[]),
+    ];
+    const rest = new THREE.Matrix4().fromArray(M_TRANSFORM);
+    const target = translation(5, 0, 3).multiply(rest);
+    const res = composeOuterOffsetWrites({
+      order,
+      attrs,
+      currentLocalMatrix: translation(7, 0, 0).multiply(rest).toArray() as number[],
+      targetLocalMatrix: target.toArray() as number[],
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const newOrder = res.writes.find((w) => w.name === "xformOpOrder")?.data as string[];
+    expect(newOrder[0]).toBe("!resetXformStack!");
+    expect(newOrder[1]).toBe(OUTER_OP);
+    expect(newOrder.filter((e) => e === OUTER_OP)).toHaveLength(1);
+    const composed = new THREE.Matrix4().fromArray(res.writes[0].data as number[]).multiply(rest);
+    expectMatrixClose(composed, target);
+  });
+
+  it("refuses an inverted outer gizmo op spelling", () => {
+    const inverted = "!invert!xformOp:transform:gizmo";
+    const order = [inverted, "xformOp:transform"];
+    const attrs = [
+      attr("xformOpOrder", "token[]", "token_array", order),
+      matrixAttr("xformOp:transform:gizmo", M_TRANSFORM),
+      matrixAttr("xformOp:transform", M_TRANSFORM),
+    ];
+    const res = composeOuterOffsetWrites({
+      order,
+      attrs,
+      currentLocalMatrix: IDENTITY,
+      targetLocalMatrix: IDENTITY,
+    });
+    expect(res.ok).toBe(false);
+  });
+});
+
+describe("composeOpUpdate with the outer gizmo op", () => {
+  const OUTER_OP = "xformOp:transform:gizmo";
+
+  it.each(["translate", "rotate"] as const)("never rewrites a sole %s outer op in place", (mode) => {
+    const outer = translation(5, 0, -49);
+    const target = translation(8, 2, -40);
+    const attrs = [
+      attr("xformOpOrder", "token[]", "token_array", [OUTER_OP]),
+      attr(OUTER_OP, "matrix4d", "matrix4d", outer.toArray() as number[]),
+    ];
+    const res = composeOpUpdate({
+      mode,
+      order: [OUTER_OP],
+      attrs,
+      localMatrix: outer.toArray() as number[],
+      targetLocalMatrix: target.toArray() as number[],
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.writes.every((w) => w.name !== OUTER_OP)).toBe(true);
+    for (const w of res.writes.filter((w) => w.name === "xformOpOrder")) {
+      expect(w.data).toContain(OUTER_OP);
+    }
+    const emitted = res.writes.find((w) => w.name !== "xformOpOrder" && w.name !== OUTER_OP)!;
+    const defaults = {
+      path: "/Prim",
+      attributes: [attr(emitted.name, emitted.type, "vec3d", [0, 0, 0])],
+    } as PrimDetails;
+    const batch = defaultPreservingWrites(res.writes, defaults, 10);
+    expect(batch.every((w) => w.name !== OUTER_OP)).toBe(true);
+  });
 });

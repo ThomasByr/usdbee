@@ -2083,8 +2083,12 @@ describe("outer base offset on animated stages", () => {
     expect(composed.elements[12]).toBeCloseTo(5, 5);
     expect(composed.elements[13]).toBeCloseTo(0, 5);
     expect(composed.elements[14]).toBeCloseTo(-49, 5);
-    const dropped = new THREE.Matrix4().fromArray(start.toArray());
-    expect(matricesClose(composed.toArray() as number[], dropped.toArray() as number[])).toBe(false);
+    const stackAt60 = new THREE.Matrix4()
+      .fromArray(PYRAMID_TRANSFORM)
+      .multiply(new THREE.Matrix4().fromArray(X1_60))
+      .multiply(new THREE.Matrix4().fromArray(PYRAMID_X2));
+    const expectedAt60 = new THREE.Matrix4().makeTranslation(5, 0, 3).multiply(stackAt60);
+    expect(matricesClose(composed.toArray() as number[], expectedAt60.toArray() as number[])).toBe(true);
   });
 });
 

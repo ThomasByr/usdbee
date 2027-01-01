@@ -88,6 +88,11 @@ const CREATED_OP_TYPES: Record<GizmoMode, string> = {
 
 const RESET_TOKEN = "!resetXformStack!";
 
+// The op the interactive gizmo authors on animated stages: one outer
+// matrix4d at the front of xformOpOrder, written at the default time so the
+// animation keeps running relative to the dragged pose.
+const OUTER_GIZMO_OP = "xformOp:transform:gizmo";
+
 // The op kind of one xformOpOrder entry: strips one leading inversion
 // flag, refuses residual "!" markers, and takes the segment after
 // "xformOp:" up to the first ":". Returns null for unsupported spellings.
@@ -411,7 +416,8 @@ export function composeOpUpdate(input: {
     preserve &&
     active.length === 1 &&
     baseXformOpKind(active[0]) === "transform" &&
-    !active[0].includes("!")
+    !active[0].includes("!") &&
+    active[0] !== OUTER_GIZMO_OP
   ) {
     const attr = input.attrs.find((a) => a.name === active[0]);
     if (!attr) return fail(`no composed value for ${active[0]}`);
@@ -692,11 +698,6 @@ export function composeOpUpdate(input: {
   return { ok: true, writes };
 }
 
-// The op the interactive gizmo authors on animated stages: one outer
-// matrix4d at the front of xformOpOrder, written at the default time so the
-// animation keeps running relative to the dragged pose.
-const OUTER_GIZMO_OP = "xformOp:transform:gizmo";
-
 function isMatrix4Data(data: unknown): data is number[] {
   return (
     Array.isArray(data) &&
@@ -705,9 +706,10 @@ function isMatrix4Data(data: unknown): data is number[] {
   );
 }
 
-// Animated-stage gizmo edit: the left parent-space delta D = target * inv(current)
-// folded into the front-most matrix op, so L_new(t) = D * L_current(t) for every
-// frame and the paused frame lands exactly on the drag target.
+// Animated-stage gizmo edit: one outer matrix4d at the front of xformOpOrder,
+// normalized there when earlier writes displaced it or repeated it. Its value
+// is M_new = target * rest^-1 so the paused frame lands on the drag target while
+// the rest of the stack keeps animating relative to it.
 export function composeOuterOffsetWrites(input: {
   order: string[];
   attrs: AttributeInfo[];
@@ -716,6 +718,11 @@ export function composeOuterOffsetWrites(input: {
 }): ComposeResult {
   const orderError = canComposeOrder(input.order, input.attrs);
   if (orderError !== null) return fail(orderError);
+  for (const entry of input.order) {
+    if (entry !== OUTER_GIZMO_OP && entry.replace(/^!(invert|inverted)!/, "") === OUTER_GIZMO_OP) {
+      return fail("inverted outer gizmo op is not supported");
+    }
+  }
   if (!isMatrix4Data(input.currentLocalMatrix)) return fail("current transform is not a 4x4 matrix");
   if (!isMatrix4Data(input.targetLocalMatrix)) return fail("target transform is not a 4x4 matrix");
 
@@ -723,17 +730,24 @@ export function composeOuterOffsetWrites(input: {
   if (Math.abs(current.determinant()) < 1e-12) {
     return fail("transform stack is singular; cannot author a gizmo edit");
   }
-  const delta = new THREE.Matrix4().fromArray(input.targetLocalMatrix).multiply(current.invert());
 
-  const attr = input.attrs.find((a) => a.name === OUTER_GIZMO_OP);
-  const outer = isMatrix4Data(attr?.value.data)
-    ? new THREE.Matrix4().fromArray(attr.value.data)
-    : new THREE.Matrix4();
-  const updated = delta.multiply(outer);
+  const restOrder = input.order.filter((entry) => entry !== OUTER_GIZMO_OP);
+  const rest = new THREE.Matrix4();
+  for (const entry of restOrder) {
+    if (entry === RESET_TOKEN) continue;
+    const built = opMatrix(entry, input.attrs);
+    if ("error" in built) return fail(built.error);
+    rest.multiply(built.matrix);
+  }
+  if (Math.abs(rest.determinant()) < 1e-12) {
+    return fail("transform stack is singular; cannot author a gizmo edit");
+  }
+  const updated = new THREE.Matrix4().fromArray(input.targetLocalMatrix).multiply(rest.clone().invert());
+
+  const insertAt = restOrder[0] === RESET_TOKEN ? 1 : 0;
+  const newOrder = [...restOrder.slice(0, insertAt), OUTER_GIZMO_OP, ...restOrder.slice(insertAt)];
   const writes: OpWrite[] = [{ name: OUTER_GIZMO_OP, type: "matrix4d", data: updated.toArray() as number[] }];
-  if (!input.order.includes(OUTER_GIZMO_OP)) {
-    const insertAt = input.order[0] === RESET_TOKEN ? 1 : 0;
-    const newOrder = [...input.order.slice(0, insertAt), OUTER_GIZMO_OP, ...input.order.slice(insertAt)];
+  if (newOrder.length !== input.order.length || newOrder.some((v, i) => v !== input.order[i])) {
     writes.push({ name: "xformOpOrder", type: "token_array", data: newOrder });
   }
   return { ok: true, writes };
