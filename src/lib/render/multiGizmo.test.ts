@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { matricesClose } from "./xformOps";
 import {
@@ -93,6 +93,46 @@ describe("meanBBoxCenters", () => {
 
   it("is null for an empty list", () => {
     expect(meanBBoxCenters([])).toBeNull();
+  });
+
+  it("falls back to the world position for an empty box, with or without supplied boxes", () => {
+    const empty = new THREE.Object3D();
+    empty.position.set(10, 0, 0);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    mesh.position.set(2, 4, 6);
+    const group = new THREE.Group();
+    group.add(empty, mesh);
+    group.updateMatrixWorld(true);
+
+    const meshBox = new THREE.Box3().setFromObject(mesh, false);
+    for (const result of [
+      meanBBoxCenters([empty, mesh]),
+      meanBBoxCenters([empty, mesh], [undefined, meshBox]),
+      meanBBoxCenters([empty, mesh], [new THREE.Box3(), meshBox]),
+    ]) {
+      expect(result).not.toBeNull();
+      expect(result![0]).toBeCloseTo(6, 6);
+      expect(result![1]).toBeCloseTo(2, 6);
+      expect(result![2]).toBeCloseTo(3, 6);
+    }
+  });
+
+  it("uses supplied boxes without traversing the nodes", () => {
+    const a = new THREE.Object3D();
+    const b = new THREE.Object3D();
+    const boxA = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(2, 2, 2));
+    const boxB = new THREE.Box3(new THREE.Vector3(4, 4, 4), new THREE.Vector3(6, 6, 6));
+    const spy = vi.spyOn(THREE.Box3.prototype, "setFromObject");
+    try {
+      const result = meanBBoxCenters([a, b], [boxA, boxB]);
+      expect(spy).not.toHaveBeenCalled();
+      expect(result).not.toBeNull();
+      expect(result![0]).toBeCloseTo(3, 6);
+      expect(result![1]).toBeCloseTo(3, 6);
+      expect(result![2]).toBeCloseTo(3, 6);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

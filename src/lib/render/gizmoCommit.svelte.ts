@@ -395,11 +395,20 @@ function multiPivotAnchor(viewer: RendererKit, nodes: THREE.Object3D[]): THREE.V
   viewer.loadedGroup?.updateMatrixWorld();
   const worldMatrices = nodes.map((node) => node.matrixWorld.toArray() as number[]);
   const mean = meanWorldPositions(worldMatrices);
+  const selectionNodes = viewer.selectionNodes ?? [];
+  const selectionHelpers = viewer.selectionHelpers ?? [];
+  const boxes = nodes.map((node, k) => {
+    if (selectionHelpers.length > 0) {
+      const idx = selectionNodes.length > 0 ? selectionNodes.indexOf(node) : k;
+      return idx >= 0 ? selectionHelpers[idx]?.box : undefined;
+    }
+    return viewer.selectionHelper && viewer.selectedNode === node ? viewer.selectionHelper.box : undefined;
+  });
   const point = computePivotWorld(
     gizmoPolicy.pivotMode,
     worldMatrices,
     [...gizmoPolicy.customPivot] as [number, number, number],
-    meanBBoxCenters(nodes) ?? mean,
+    meanBBoxCenters(nodes, boxes) ?? mean,
   );
   return new THREE.Vector3(point[0], point[1], point[2]);
 }

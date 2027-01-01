@@ -23,22 +23,37 @@ export function meanWorldPositions(matrices: number[][]): [number, number, numbe
   return [x / matrices.length, y / matrices.length, z / matrices.length];
 }
 
-export function meanBBoxCenters(nodes: THREE.Object3D[]): [number, number, number] | null {
-  const center = new THREE.Vector3();
+// Scratch reused across nodes: a supplied box list skips the subtree
+// traversal, and an absent or empty box falls back to the node's world
+// position.
+const scratchBox = new THREE.Box3();
+const scratchCenter = new THREE.Vector3();
+
+export function meanBBoxCenters(
+  nodes: readonly THREE.Object3D[],
+  boxes?: readonly (THREE.Box3 | undefined)[],
+): [number, number, number] | null {
   let x = 0;
   let y = 0;
   let z = 0;
   let count = 0;
-  for (const node of nodes) {
-    const box = new THREE.Box3().setFromObject(node, false);
-    if (!box.isEmpty()) {
-      box.getCenter(center);
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    let box: THREE.Box3 | undefined;
+    if (boxes) {
+      box = boxes[i];
     } else {
-      center.setFromMatrixPosition(node.matrixWorld);
+      scratchBox.makeEmpty();
+      box = scratchBox.setFromObject(node, false);
     }
-    x += center.x;
-    y += center.y;
-    z += center.z;
+    if (box && !box.isEmpty()) {
+      box.getCenter(scratchCenter);
+    } else {
+      scratchCenter.setFromMatrixPosition(node.matrixWorld);
+    }
+    x += scratchCenter.x;
+    y += scratchCenter.y;
+    z += scratchCenter.z;
     count++;
   }
   return count === 0 ? null : [x / count, y / count, z / count];

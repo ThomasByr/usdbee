@@ -2087,3 +2087,42 @@ describe("outer base offset on animated stages", () => {
     expect(matricesClose(composed.toArray() as number[], dropped.toArray() as number[])).toBe(false);
   });
 });
+
+describe("multi frame sync box reuse", () => {
+  afterEach(() => {
+    stage.selectedPaths = [];
+    stage.selectedPath = "/Scene/Prim";
+    stage.details = null;
+  });
+
+  it("anchors a multi selection from the helper boxes without traversing the nodes", () => {
+    const group = new THREE.Group();
+    const nodeA = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    nodeA.name = "/A";
+    const nodeB = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    nodeB.name = "/B";
+    nodeB.position.set(8, 0, 0);
+    group.add(nodeA, nodeB);
+    group.updateMatrixWorld(true);
+    const viewer = makeViewer(nodeA);
+    viewer.loadedGroup = group;
+    viewer.selectionHelpers = [
+      { box: new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)) },
+      { box: new THREE.Box3(new THREE.Vector3(7, -1, -1), new THREE.Vector3(9, 1, 1)) },
+    ] as unknown as THREE.Box3Helper[];
+    viewer.selectionNodes = [nodeA, nodeB];
+    stage.selectedPath = "/A";
+    stage.selectedPaths = ["/A", "/B"];
+    stage.details = detailsAt(0);
+    initGizmo(viewer, () => "translate");
+
+    const setFromObject = vi.spyOn(THREE.Box3.prototype, "setFromObject");
+    try {
+      frameSyncGizmo(viewer);
+      expect(setFromObject).not.toHaveBeenCalled();
+    } finally {
+      setFromObject.mockRestore();
+    }
+    expect(proxy().position.x).toBeCloseTo(4, 6);
+  });
+});
