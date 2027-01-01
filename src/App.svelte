@@ -382,8 +382,7 @@
             return;
           const root = stageState.tree[0];
           if (root) {
-            await stageState.selectPrim(root.path);
-            stageState.revealInTree(root.path);
+            if (await stageState.selectPrim(root.path)) stageState.revealInTree(root.path);
           }
         })();
         return;
