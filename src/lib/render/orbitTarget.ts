@@ -16,24 +16,6 @@ export function isOrbitPress(
   return mapped === THREE.MOUSE.ROTATE && !mods.ctrlKey && !mods.metaKey && !mods.shiftKey;
 }
 
-const scratchBox = new THREE.Box3();
-const scratchUnion = new THREE.Box3();
-
-export function computeOrbitPivotCenter(
-  nodes: readonly THREE.Object3D[],
-  out: THREE.Vector3,
-): THREE.Vector3 | null {
-  if (nodes.length === 0) return null;
-  scratchUnion.makeEmpty();
-  for (const node of nodes) {
-    node.updateWorldMatrix(true, false);
-    scratchBox.setFromObject(node, false);
-    if (!scratchBox.isEmpty()) scratchUnion.union(scratchBox);
-  }
-  if (scratchUnion.isEmpty()) return null;
-  return scratchUnion.getCenter(out);
-}
-
 const MIN_ORBIT_POLAR = 0.01;
 const MAX_ORBIT_POLAR = Math.PI - 0.01;
 const MIN_ORBIT_RADIUS = 1e-6;
