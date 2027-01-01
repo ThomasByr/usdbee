@@ -691,3 +691,50 @@ export function composeOpUpdate(input: {
   }
   return { ok: true, writes };
 }
+
+// The op the interactive gizmo authors on animated stages: one outer
+// matrix4d at the front of xformOpOrder, written at the default time so the
+// animation keeps running relative to the dragged pose.
+const OUTER_GIZMO_OP = "xformOp:transform:gizmo";
+
+function isMatrix4Data(data: unknown): data is number[] {
+  return (
+    Array.isArray(data) &&
+    data.length === 16 &&
+    data.every((v) => typeof v === "number" && Number.isFinite(v))
+  );
+}
+
+// Animated-stage gizmo edit: the left parent-space delta D = target * inv(current)
+// folded into the front-most matrix op, so L_new(t) = D * L_current(t) for every
+// frame and the paused frame lands exactly on the drag target.
+export function composeOuterOffsetWrites(input: {
+  order: string[];
+  attrs: AttributeInfo[];
+  currentLocalMatrix: number[];
+  targetLocalMatrix: number[];
+}): ComposeResult {
+  const orderError = canComposeOrder(input.order, input.attrs);
+  if (orderError !== null) return fail(orderError);
+  if (!isMatrix4Data(input.currentLocalMatrix)) return fail("current transform is not a 4x4 matrix");
+  if (!isMatrix4Data(input.targetLocalMatrix)) return fail("target transform is not a 4x4 matrix");
+
+  const current = new THREE.Matrix4().fromArray(input.currentLocalMatrix);
+  if (Math.abs(current.determinant()) < 1e-12) {
+    return fail("transform stack is singular; cannot author a gizmo edit");
+  }
+  const delta = new THREE.Matrix4().fromArray(input.targetLocalMatrix).multiply(current.invert());
+
+  const attr = input.attrs.find((a) => a.name === OUTER_GIZMO_OP);
+  const outer = isMatrix4Data(attr?.value.data)
+    ? new THREE.Matrix4().fromArray(attr.value.data)
+    : new THREE.Matrix4();
+  const updated = delta.multiply(outer);
+  const writes: OpWrite[] = [{ name: OUTER_GIZMO_OP, type: "matrix4d", data: updated.toArray() as number[] }];
+  if (!input.order.includes(OUTER_GIZMO_OP)) {
+    const insertAt = input.order[0] === RESET_TOKEN ? 1 : 0;
+    const newOrder = [...input.order.slice(0, insertAt), OUTER_GIZMO_OP, ...input.order.slice(insertAt)];
+    writes.push({ name: "xformOpOrder", type: "token_array", data: newOrder });
+  }
+  return { ok: true, writes };
+}

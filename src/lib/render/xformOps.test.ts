@@ -13,6 +13,7 @@ import {
   canComposeOrder,
   clearTransformWrites,
   composeOpUpdate,
+  composeOuterOffsetWrites,
   evaluateGizmoGate,
   matricesClose,
   readXformOpOrder,
@@ -1276,5 +1277,272 @@ describe("defaultPreservingWrites", () => {
       { name: "xformOp:translate", type: "double3", data: [4, 5, 6] },
       { name: "xformOpOrder", type: "token_array", data: ["xformOp:translate"] },
     ]);
+  });
+});
+
+describe("composeOuterOffsetWrites", () => {
+  const OUTER_OP = "xformOp:transform:gizmo";
+  const PYRAMID_ORDER = ["xformOp:transform", "xformOp:transform:xform1", "xformOp:transform:xform2"];
+  const M_TRANSFORM = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -52, 1];
+  const X2 = [
+    0.06966087492121589, -0.0036507717575346233, -0.9975640502598242, 0, -0.13008288401132428,
+    0.9914216285750531, -0.012712107649239936, 0, 0.9890529843201056, 0.1306515451847543, 0.06858839514326774,
+    0, 0, 0, 0, 1,
+  ];
+  // Sampled frames of xformOp:transform:xform1 from the spinning pyramid asset.
+  const X1_AT: Record<number, number[]> = {
+    30: [
+      0.5824776968678022, 0, -0.8128466845916152, 0, 0, 1, 0, 0, 0.8128466845916152, 0, 0.5824776968678022, 0,
+      0, 0, 0, 1,
+    ],
+    45: [
+      0.1305261922200517, 0, -0.9914448613738104, 0, 0, 1, 0, 0, 0.9914448613738104, 0, 0.1305261922200517, 0,
+      0, 0, 0, 1,
+    ],
+    60: [
+      -0.3522500479212335, 0, -0.9359059267573258, 0, 0, 1, 0, 0, 0.9359059267573258, 0, -0.3522500479212335,
+      0, 0, 0, 0, 1,
+    ],
+    80: [
+      -0.8492021815265788, 0, -0.5280678506503681, 0, 0, 1, 0, 0, 0.5280678506503681, 0, -0.8492021815265788,
+      0, 0, 0, 0, 1,
+    ],
+    90: [
+      -0.9738769792773336, 0, -0.22707626303437328, 0, 0, 1, 0, 0, 0.22707626303437328, 0,
+      -0.9738769792773336, 0, 0, 0, 0, 1,
+    ],
+    120: [
+      -0.7298640726978356, 0, 0.6835923020228714, 0, 0, 1, 0, 0, -0.6835923020228714, 0, -0.7298640726978356,
+      0, 0, 0, 0, 1,
+    ],
+    150: [
+      0.1628954733945886, 0, 0.986643332084879, 0, 0, 1, 0, 0, -0.986643332084879, 0, 0.1628954733945886, 0,
+      0, 0, 0, 1,
+    ],
+  };
+
+  function matrixAttr(name: string, data: number[]): AttributeInfo {
+    return attr(name, "matrix4d", "matrix4d", data);
+  }
+
+  function pyramidAttrs(x1: number[], extra: AttributeInfo[] = []): AttributeInfo[] {
+    return [
+      attr("xformOpOrder", "token[]", "token_array", PYRAMID_ORDER),
+      matrixAttr("xformOp:transform", M_TRANSFORM),
+      matrixAttr("xformOp:transform:xform1", x1),
+      matrixAttr("xformOp:transform:xform2", X2),
+      ...extra,
+    ];
+  }
+
+  function pyramidStack(x1: number[]): THREE.Matrix4 {
+    return new THREE.Matrix4()
+      .fromArray(M_TRANSFORM)
+      .multiply(new THREE.Matrix4().fromArray(x1))
+      .multiply(new THREE.Matrix4().fromArray(X2));
+  }
+
+  // Recomposes the stack after applying the emitted writes, with xform1
+  // evaluated at the requested frame (the only animated op in the stack).
+  function composeAt(
+    writes: OpWrite[],
+    baseAttrs: AttributeInfo[],
+    baseOrder: string[],
+    x1AtTime: number[],
+  ): THREE.Matrix4 {
+    const order = (writes.find((w) => w.name === "xformOpOrder")?.data as string[] | undefined) ?? baseOrder;
+    const values = new Map<string, number[]>();
+    for (const a of baseAttrs) values.set(a.name, a.value.data as number[]);
+    for (const w of writes) if (w.name !== "xformOpOrder") values.set(w.name, w.data as number[]);
+    values.set("xformOp:transform:xform1", x1AtTime);
+    const out = new THREE.Matrix4();
+    for (const entry of order) {
+      if (entry === "!resetXformStack!") continue;
+      out.multiply(new THREE.Matrix4().fromArray(values.get(entry)!));
+    }
+    return out;
+  }
+
+  function expectMatrixClose(actual: THREE.Matrix4, expected: THREE.Matrix4, tolerance = 1e-5): void {
+    const a = actual.toArray();
+    const e = expected.toArray();
+    for (let i = 0; i < 16; i++) {
+      expect(Math.abs(a[i] - e[i])).toBeLessThanOrEqual(tolerance * (1 + Math.abs(e[i])));
+    }
+  }
+
+  function pivotDrag(pivot: THREE.Vector3, drag: THREE.Matrix4): THREE.Matrix4 {
+    return new THREE.Matrix4()
+      .makeTranslation(pivot.x, pivot.y, pivot.z)
+      .multiply(drag)
+      .multiply(new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z));
+  }
+
+  it("keeps a dragged pyramid at its drop position and spinning on itself at every frame", () => {
+    const current = pyramidStack(X1_AT[30]);
+    const target = translation(5, 0, 3).multiply(current);
+    const attrs = pyramidAttrs(X1_AT[30]);
+    const res = composeOuterOffsetWrites({
+      order: PYRAMID_ORDER,
+      attrs,
+      currentLocalMatrix: current.toArray() as number[],
+      targetLocalMatrix: target.toArray() as number[],
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.writes.every((w) => w.time === undefined)).toBe(true);
+    expect(res.writes.find((w) => w.name === "xformOpOrder")?.data).toEqual([OUTER_OP, ...PYRAMID_ORDER]);
+    expect(res.writes.some((w) => w.name === "xformOp:translate")).toBe(false);
+
+    const frames = [30, 60, 90, 150].map((t) => {
+      const composed = composeAt(res.writes, attrs, PYRAMID_ORDER, X1_AT[t]);
+      expect(composed.elements[12]).toBeCloseTo(5, 5);
+      expect(composed.elements[13]).toBeCloseTo(0, 5);
+      expect(composed.elements[14]).toBeCloseTo(-49, 5);
+      return composed;
+    });
+    const basis0 = new THREE.Vector3(
+      frames[0].elements[0],
+      frames[0].elements[4],
+      frames[0].elements[8],
+    ).normalize();
+    const basis1 = new THREE.Vector3(
+      frames[1].elements[0],
+      frames[1].elements[4],
+      frames[1].elements[8],
+    ).normalize();
+    expect(Math.acos(Math.min(1, Math.max(-1, basis0.dot(basis1))))).toBeGreaterThan(0.5);
+  });
+
+  it("lands rotate and scale drags exactly on the paused frame and shifts every frame by the same delta", () => {
+    const cases: { pivot: THREE.Vector3; drag: THREE.Matrix4 }[] = [
+      {
+        pivot: new THREE.Vector3(1, 2, -50),
+        drag: new THREE.Matrix4().makeRotationY(rad(55)),
+      },
+      {
+        pivot: new THREE.Vector3(0, 0, -50),
+        drag: new THREE.Matrix4().makeScale(1.5, 0.8, 2),
+      },
+    ];
+    for (const { pivot, drag } of cases) {
+      const G = pivotDrag(pivot, drag);
+      const current = pyramidStack(X1_AT[45]);
+      const target = G.clone().multiply(current);
+      const attrs = pyramidAttrs(X1_AT[45]);
+      const res = composeOuterOffsetWrites({
+        order: PYRAMID_ORDER,
+        attrs,
+        currentLocalMatrix: current.toArray() as number[],
+        targetLocalMatrix: target.toArray() as number[],
+      });
+
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expectMatrixClose(composeAt(res.writes, attrs, PYRAMID_ORDER, X1_AT[45]), target);
+      for (const t of [60, 120]) {
+        const expected = G.clone().multiply(pyramidStack(X1_AT[t]));
+        expectMatrixClose(composeAt(res.writes, attrs, PYRAMID_ORDER, X1_AT[t]), expected);
+      }
+    }
+  });
+
+  it("accumulates repeated drags on one outer op without re-authoring the order", () => {
+    const firstCurrent = pyramidStack(X1_AT[30]);
+    const firstAttrs = pyramidAttrs(X1_AT[30]);
+    const first = composeOuterOffsetWrites({
+      order: PYRAMID_ORDER,
+      attrs: firstAttrs,
+      currentLocalMatrix: firstCurrent.toArray() as number[],
+      targetLocalMatrix: translation(5, 0, 3).multiply(firstCurrent).toArray() as number[],
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const outerAfterFirst = first.writes[0].data as number[];
+    const orderAfterFirst = first.writes.find((w) => w.name === "xformOpOrder")!.data as string[];
+
+    const secondAttrs = pyramidAttrs(X1_AT[80], [matrixAttr(OUTER_OP, outerAfterFirst)]);
+    const prevAt80 = new THREE.Matrix4().fromArray(outerAfterFirst).multiply(pyramidStack(X1_AT[80]));
+    const G = pivotDrag(new THREE.Vector3(2, 1, -48), new THREE.Matrix4().makeRotationY(rad(20)));
+    const D2 = translation(-2, 1, 4).multiply(G);
+    const target2 = D2.clone().multiply(prevAt80);
+    const second = composeOuterOffsetWrites({
+      order: orderAfterFirst,
+      attrs: secondAttrs,
+      currentLocalMatrix: prevAt80.toArray() as number[],
+      targetLocalMatrix: target2.toArray() as number[],
+    });
+
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.writes).toHaveLength(1);
+    expect(second.writes[0].name).toBe(OUTER_OP);
+    expectMatrixClose(composeAt(second.writes, secondAttrs, orderAfterFirst, X1_AT[80]), target2);
+
+    const prevAt120 = new THREE.Matrix4().fromArray(outerAfterFirst).multiply(pyramidStack(X1_AT[120]));
+    const expectedAt120 = D2.clone().multiply(prevAt120);
+    expectMatrixClose(composeAt(second.writes, secondAttrs, orderAfterFirst, X1_AT[120]), expectedAt120);
+  });
+
+  it("keeps a leading reset token first when inserting the outer op", () => {
+    const order = ["!resetXformStack!", ...PYRAMID_ORDER];
+    const current = pyramidStack(X1_AT[30]);
+    const target = translation(4, -3, 2).multiply(current);
+    const attrs = pyramidAttrs(X1_AT[30]);
+    const res = composeOuterOffsetWrites({
+      order,
+      attrs,
+      currentLocalMatrix: current.toArray() as number[],
+      targetLocalMatrix: target.toArray() as number[],
+    });
+
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const newOrder = res.writes.find((w) => w.name === "xformOpOrder")?.data as string[];
+    expect(newOrder[0]).toBe("!resetXformStack!");
+    expect(newOrder[1]).toBe(OUTER_OP);
+    expectMatrixClose(composeAt(res.writes, attrs, order, X1_AT[30]), target);
+  });
+
+  it("accepts the outer op once authored", () => {
+    const current = pyramidStack(X1_AT[30]);
+    const order = [OUTER_OP, ...PYRAMID_ORDER];
+    const attrs = pyramidAttrs(X1_AT[30], [matrixAttr(OUTER_OP, IDENTITY)]);
+    expect(canComposeOrder(order, attrs)).toBeNull();
+  });
+
+  it("refuses a singular current transform, a mid-stack reset token, and a malformed target", () => {
+    const attrs = pyramidAttrs(X1_AT[30]);
+    const current = pyramidStack(X1_AT[30]);
+
+    const singular = composeOuterOffsetWrites({
+      order: PYRAMID_ORDER,
+      attrs,
+      currentLocalMatrix: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+      targetLocalMatrix: current.toArray() as number[],
+    });
+    expect(singular.ok).toBe(false);
+
+    const midReset = composeOuterOffsetWrites({
+      order: [
+        "xformOp:transform",
+        "!resetXformStack!",
+        "xformOp:transform:xform1",
+        "xformOp:transform:xform2",
+      ],
+      attrs,
+      currentLocalMatrix: current.toArray() as number[],
+      targetLocalMatrix: current.toArray() as number[],
+    });
+    expect(midReset.ok).toBe(false);
+
+    const shortTarget = composeOuterOffsetWrites({
+      order: PYRAMID_ORDER,
+      attrs,
+      currentLocalMatrix: current.toArray() as number[],
+      targetLocalMatrix: current.toArray().slice(0, 15) as number[],
+    });
+    expect(shortTarget.ok).toBe(false);
   });
 });

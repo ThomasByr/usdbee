@@ -3,9 +3,11 @@ import { TransformGizmo, previewLocalMatrix, type GizmoCommit } from "#lib/rende
 import {
   clearTransformWrites,
   composeOpUpdate,
+  composeOuterOffsetWrites,
   defaultPreservingWrites,
   evaluateGizmoGate,
   matricesClose,
+  readXformOpOrder,
   resetTransformWrites,
   transformWriteTime,
   type GizmoMode,
@@ -844,41 +846,56 @@ async function handleGizmoCommit(commit: GizmoCommit) {
       if (gizmo) reattach(gizmo, viewer, commit.endWorld);
       return;
     }
-    const result = composeFor(details, gizmoMode, target);
-    if (!result.ok) {
-      gizmoPolicy.error = result.error;
-      if (gizmo) reattach(gizmo, viewer, commit.endWorld);
-      return;
-    }
     // The write must not follow the live selection: the tree (and the tab
     // bar) stay clickable while it awaits IPC, so a mid-commit selection
     // change would redirect it onto another prim/stage. Pin the drag's prim
     // and stage.
     const primPath = details.path;
     const stageId = commitStageId;
-    // Authoring time (transformWriteTime with gizmoPolicy.timing): on a static stage the op values author at
-    // the DEFAULT time — no phantom samples, and the rust caches stay
-    // warm across default-time writes. Animated stages keep playhead
-    // authoring so an edit lands
-    // where the user is looking.
-    // shortcut: stage-level granularity, not per-prim; per-prim when
-    // animated stages' static prims feel slow to release
-    const opTime: number | null = transformWriteTime(
-      renderState.hasAnimated,
-      renderState.time ?? 0,
-      gizmoPolicy.timing,
-    );
-    let finalWrites = result.writes;
-    if (opTime !== null) {
-      let defaultDetails: PrimDetails;
-      try {
-        defaultDetails = await fetchDefaultDetails(stageId, primPath);
-      } catch {
-        gizmoPolicy.error = "could not read default transform values before authoring keyframe";
+    let finalWrites: OpWrite[];
+    let opTime: number | null;
+    if (!isPrototypeContextActive() && renderState.hasAnimated) {
+      // Animated stage: one outer matrix op at the default time carries the
+      // drag delta, so playback runs relative to the dragged pose and no
+      // keyframe is touched.
+      const outerResult = composeOuterOffsetWrites({
+        order: readXformOpOrder(details.attributes),
+        attrs: details.attributes,
+        currentLocalMatrix: local.toArray() as number[],
+        targetLocalMatrix: target,
+      });
+      if (!outerResult.ok) {
+        gizmoPolicy.error = outerResult.error;
         if (gizmo) reattach(gizmo, viewer, commit.endWorld);
         return;
       }
-      finalWrites = defaultPreservingWrites(result.writes, defaultDetails, opTime);
+      finalWrites = outerResult.writes;
+      opTime = null;
+    } else {
+      const result = composeFor(details, gizmoMode, target);
+      if (!result.ok) {
+        gizmoPolicy.error = result.error;
+        if (gizmo) reattach(gizmo, viewer, commit.endWorld);
+        return;
+      }
+      // Authoring time (transformWriteTime with gizmoPolicy.timing): on a static stage the op values author at
+      // the DEFAULT time — no phantom samples, and the rust caches stay
+      // warm across default-time writes.
+      // shortcut: stage-level granularity, not per-prim; per-prim when
+      // animated stages' static prims feel slow to release
+      opTime = transformWriteTime(renderState.hasAnimated, renderState.time ?? 0, gizmoPolicy.timing);
+      finalWrites = result.writes;
+      if (opTime !== null) {
+        let defaultDetails: PrimDetails;
+        try {
+          defaultDetails = await fetchDefaultDetails(stageId, primPath);
+        } catch {
+          gizmoPolicy.error = "could not read default transform values before authoring keyframe";
+          if (gizmo) reattach(gizmo, viewer, commit.endWorld);
+          return;
+        }
+        finalWrites = defaultPreservingWrites(result.writes, defaultDetails, opTime);
+      }
     }
     const error = await writeOpUpdate(finalWrites, opTime, primPath, stageId);
     if (error !== null) {

@@ -393,7 +393,7 @@ describe("hybrid authoring time", () => {
     );
   });
 
-  it("authors op values at the playhead on an animated stage", async () => {
+  it("authors an outer base offset at the default time on an animated stage", async () => {
     renderState.hasAnimated = true;
     renderState.time = 5;
     const viewer = makeViewer(new THREE.Object3D());
@@ -402,12 +402,13 @@ describe("hybrid authoring time", () => {
 
     await commit(5, 8);
 
-    expect(stage.setAttributeValues).toHaveBeenCalledWith(
-      [{ name: "xformOp:translate", value: { type: "double3", data: [8, 0, 0] }, time: 5 }],
-      "/Scene/Prim",
-      1,
-      [],
-    );
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+    const writes = stage.setAttributeValues.mock.calls[0][0] as Array<{
+      name: string;
+      time: number | null;
+    }>;
+    expect(writes.every((w) => w.time === null)).toBe(true);
+    expect(writes.map((w) => w.name)).toEqual(["xformOp:transform:gizmo", "xformOpOrder"]);
   });
 });
 
@@ -647,10 +648,10 @@ describe("unified write timing", () => {
     expect(writes.find((w) => w.name === "xformOpOrder")?.time).toBeNull();
   });
 
-  it("applies the timing policy to drag commits", async () => {
+  it("keeps drag commits at the default time on an animated stage regardless of timing", async () => {
     renderState.hasAnimated = true;
     renderState.time = 15;
-    gizmoPolicy.timing = "default";
+    gizmoPolicy.timing = "playhead";
     const viewer = makeViewer(new THREE.Object3D());
     stage.details = detailsAt(5);
     initGizmo(viewer, () => "translate");
@@ -659,7 +660,10 @@ describe("unified write timing", () => {
 
     await commit(5, 8);
 
-    expect(lastWrites().find((w) => w.name === "xformOp:translate")?.time).toBeNull();
+    const writes = lastWrites();
+    expect(writes.some((w) => w.name === "xformOp:transform:gizmo")).toBe(true);
+    expect(writes.every((w) => w.time === null)).toBe(true);
+    expect(writes.some((w) => w.name === "xformOp:translate")).toBe(false);
   });
 });
 
@@ -1079,11 +1083,10 @@ describe("keyframe default preservation", () => {
     expect(writes.find((w) => w.name === "xformOp:translate")?.time).toBeNull();
   });
 
-  it("refuses a drag commit when default details cannot be read with zero writes", async () => {
+  it("authors an outer base offset on an animated drag commit without reading defaults", async () => {
     renderState.hasAnimated = true;
     renderState.time = 15;
     gizmoPolicy.timing = "auto";
-    mockedGetPrimDetails.mockRejectedValueOnce(new Error("network"));
     const viewer = makeViewer(new THREE.Object3D());
     stage.details = detailsAt(5);
     initGizmo(viewer, () => "translate");
@@ -1092,8 +1095,9 @@ describe("keyframe default preservation", () => {
 
     await commit(5, 8);
 
-    expect(gizmoPolicy.error).toBe("could not read default transform values before authoring keyframe");
-    expect(stage.setAttributeValues).not.toHaveBeenCalled();
+    expect(gizmoPolicy.error).toBeNull();
+    expect(mockedGetPrimDetails).not.toHaveBeenCalled();
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
     expect(gizmoPolicy.kit!.controls.enabled).toBe(true);
   });
 
@@ -1953,5 +1957,133 @@ describe("user-facing error chip and commit error clearing minors", () => {
     (gizmoPolicy as any).dismissedGateMessage = null;
 
     expect(ns.getGizmoMessage()).toBe("prim is inactive; reactivate it before editing");
+  });
+});
+
+describe("outer base offset on animated stages", () => {
+  const PYRAMID_ORDER = ["xformOp:transform", "xformOp:transform:xform1", "xformOp:transform:xform2"];
+  const PYRAMID_TRANSFORM = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -52, 1];
+  const PYRAMID_X2 = [
+    0.06966087492121589, -0.0036507717575346233, -0.9975640502598242, 0, -0.13008288401132428,
+    0.9914216285750531, -0.012712107649239936, 0, 0.9890529843201056, 0.1306515451847543, 0.06858839514326774,
+    0, 0, 0, 0, 1,
+  ];
+  const X1_30 = [
+    0.5824776968678022, 0, -0.8128466845916152, 0, 0, 1, 0, 0, 0.8128466845916152, 0, 0.5824776968678022, 0,
+    0, 0, 0, 1,
+  ];
+  const X1_60 = [
+    -0.3522500479212335, 0, -0.9359059267573258, 0, 0, 1, 0, 0, 0.9359059267573258, 0, -0.3522500479212335, 0,
+    0, 0, 0, 1,
+  ];
+  const mockedGetPrimDetails = vi.mocked(getPrimDetails);
+
+  afterEach(() => {
+    mockedGetPrimDetails.mockClear();
+    renderState.hasAnimated = false;
+    renderState.time = null;
+    gizmoPolicy.timing = "auto";
+    gizmoPolicy.error = null;
+  });
+
+  function matrixAttr(name: string, data: number[]): PrimDetails["attributes"][number] {
+    return {
+      name,
+      type_name: "matrix4d",
+      variability: "varying",
+      authored: true,
+      value: { type: "matrix4d", data },
+    };
+  }
+
+  function pyramidDetails(x1: number[]): PrimDetails {
+    const local = new THREE.Matrix4()
+      .fromArray(PYRAMID_TRANSFORM)
+      .multiply(new THREE.Matrix4().fromArray(x1))
+      .multiply(new THREE.Matrix4().fromArray(PYRAMID_X2));
+    return {
+      ...detailsAt(0),
+      attributes: [
+        {
+          name: "xformOpOrder",
+          type_name: "token[]",
+          variability: "uniform",
+          authored: true,
+          value: { type: "token_array", data: PYRAMID_ORDER },
+        },
+        matrixAttr("xformOp:transform", PYRAMID_TRANSFORM),
+        matrixAttr("xformOp:transform:xform1", x1),
+        matrixAttr("xformOp:transform:xform2", PYRAMID_X2),
+      ],
+      local_transform: local.toArray() as number[],
+      world_transform: local.toArray() as number[],
+    };
+  }
+
+  it("authors one outer matrix op at the default time and inserts it outermost", async () => {
+    renderState.hasAnimated = true;
+    renderState.time = 30;
+    const viewer = makeViewer(new THREE.Object3D());
+    const details = pyramidDetails(X1_30);
+    stage.details = details;
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.onDragStart!();
+    mockedGetPrimDetails.mockClear();
+    stage.setAttributeValues.mockClear();
+
+    const start = new THREE.Matrix4().fromArray(details.world_transform!);
+    const end = new THREE.Matrix4().makeTranslation(5, 0, 3).multiply(start);
+    await gizmoPolicy.kit!.onCommit!({ startWorld: start, endWorld: end });
+
+    expect(gizmoPolicy.error).toBeNull();
+    expect(stage.setAttributeValues).toHaveBeenCalledTimes(1);
+    expect(mockedGetPrimDetails).not.toHaveBeenCalled();
+    const writes = stage.setAttributeValues.mock.calls[0][0] as Array<{
+      name: string;
+      value: { type: string; data: unknown };
+      time: number | null;
+    }>;
+    expect(writes.every((w) => w.time === null)).toBe(true);
+    expect(writes.some((w) => w.name === "xformOp:translate")).toBe(false);
+    const outer = writes.find((w) => w.name === "xformOp:transform:gizmo");
+    expect(outer?.value.type).toBe("matrix4d");
+    expect(outer?.value.data).toHaveLength(16);
+    expect(writes.find((w) => w.name === "xformOpOrder")?.value.data).toEqual([
+      "xformOp:transform:gizmo",
+      ...PYRAMID_ORDER,
+    ]);
+  });
+
+  it("keeps the dropped pyramid at the dragged position when the animation advances", async () => {
+    renderState.hasAnimated = true;
+    renderState.time = 30;
+    const viewer = makeViewer(new THREE.Object3D());
+    const details = pyramidDetails(X1_30);
+    stage.details = details;
+    initGizmo(viewer, () => "translate");
+    gizmoPolicy.kit!.onDragStart!();
+    stage.setAttributeValues.mockClear();
+
+    const start = new THREE.Matrix4().fromArray(details.world_transform!);
+    const end = new THREE.Matrix4().makeTranslation(5, 0, 3).multiply(start);
+    await gizmoPolicy.kit!.onCommit!({ startWorld: start, endWorld: end });
+
+    const writes = stage.setAttributeValues.mock.calls[0][0] as Array<{
+      name: string;
+      value: { type: string; data: unknown };
+    }>;
+    const order = writes.find((w) => w.name === "xformOpOrder")!.value.data as string[];
+    const values = new Map<string, number[]>();
+    for (const a of details.attributes) values.set(a.name, a.value.data as number[]);
+    for (const w of writes) if (w.name !== "xformOpOrder") values.set(w.name, w.value.data as number[]);
+    values.set("xformOp:transform:xform1", X1_60);
+    const composed = new THREE.Matrix4();
+    for (const entry of order) composed.multiply(new THREE.Matrix4().fromArray(values.get(entry)!));
+
+    expect(composed.elements[12]).toBeCloseTo(5, 5);
+    expect(composed.elements[13]).toBeCloseTo(0, 5);
+    expect(composed.elements[14]).toBeCloseTo(-49, 5);
+    const dropped = new THREE.Matrix4().fromArray(start.toArray());
+    expect(matricesClose(composed.toArray() as number[], dropped.toArray() as number[])).toBe(false);
   });
 });
