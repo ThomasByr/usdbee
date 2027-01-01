@@ -306,8 +306,8 @@ export async function refreshSceneAfterEdit(viewer: RendererKit, paths: string[]
     viewer.camera.fov = view.fov;
     viewer.camera.updateProjectionMatrix();
     viewer.controls.update();
-    // Only empty selections lack the Viewport latch effect that sets the selection pivot.
-    if (!stageState.selectedPath) viewer.resetOrbitPivotToTarget?.();
+    // Keep the saved pivot on the restored look-at target after framing reset it.
+    viewer.resetOrbitPivotToTarget?.();
   }
   return true;
 }

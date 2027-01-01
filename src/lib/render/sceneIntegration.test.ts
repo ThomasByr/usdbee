@@ -3147,12 +3147,16 @@ describe("multi selection boxes", () => {
 });
 
 describe("refreshSceneAfterEdit selection orbit pivot preservation", () => {
-  it("does not overwrite the latched selection pivot after a full rebuild with an active selection", async () => {
+  it("moves the orbit pivot to the restored view target after a full rebuild with an active selection", async () => {
     const prevSelectedPath = stageState.selectedPath;
     const prevSelectedPaths = stageState.selectedPaths;
     stageState.selectedPath = "/Scene/Shape";
-    const resetPivot = vi.fn();
-    const kit = Object.assign(integrateKit(), { resetOrbitPivotToTarget: resetPivot });
+    const kit = integrateKit();
+    const targetsAtReset: number[][] = [];
+    const resetPivot = vi.fn(() => {
+      targetsAtReset.push(kit.controls.target.toArray());
+    });
+    kit.resetOrbitPivotToTarget = resetPivot;
     const oldGroup = new THREE.Group();
     kit.loadedGroup = oldGroup;
     kit.scene!.add(oldGroup);
@@ -3168,8 +3172,9 @@ describe("refreshSceneAfterEdit selection orbit pivot preservation", () => {
       const rebuilt = await refreshSceneAfterEdit(kit, ["/"]);
 
       expect(rebuilt).toBe(true);
-      // Only integrateScene framing syncs the pivot; active selection keeps the latch effect's pivot.
-      expect(resetPivot).toHaveBeenCalledTimes(1);
+      expect(targetsAtReset.length).toBeGreaterThanOrEqual(1);
+      expect(targetsAtReset[targetsAtReset.length - 1]).toEqual([1, 2, 3]);
+      expect(kit.controls.target.toArray()).toEqual([1, 2, 3]);
     } finally {
       stageState.selectedPath = prevSelectedPath;
       stageState.selectedPaths = prevSelectedPaths;

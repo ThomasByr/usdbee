@@ -696,6 +696,61 @@ describe("fixed center orbit", () => {
 
     expect(speedAfter(32, 200)).toBeCloseTo(speedAfter(16, 200), 5);
   });
+
+  it("drops the coast after a frame gap longer than the stale window", () => {
+    const { kit } = makePivotKit();
+    kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+    kit.enableDamping = true;
+    (kit as unknown as { orbitInertiaX: number }).orbitInertiaX = 1;
+    frame(kit);
+    const before = kit.camera.position.clone();
+
+    frame(kit, 300);
+
+    expect(kit.camera.position.distanceTo(before)).toBeCloseTo(0, 9);
+    expect((kit as unknown as { orbitInertiaX: number }).orbitInertiaX).toBe(0);
+  });
+
+  it("drops momentum and the velocity seed when a pointer event gap exceeds the speed window", () => {
+    const { kit } = makePivotKit();
+    kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+    kit.enableDamping = true;
+    const internals = kit as unknown as {
+      orbitLastMoveAt: number;
+      orbitInertiaX: number;
+      trackOrbitSpeed: (dx: number, dy: number) => void;
+    };
+
+    internals.orbitLastMoveAt = clockMs;
+    clockMs += 8;
+    internals.trackOrbitSpeed(8, 0);
+    clockMs += 8;
+    internals.trackOrbitSpeed(8, 0);
+    expect(internals.orbitInertiaX).toBeGreaterThan(0);
+
+    clockMs += 60;
+    internals.trackOrbitSpeed(60, 0);
+    expect(internals.orbitInertiaX).toBe(0);
+
+    clockMs += 8;
+    internals.trackOrbitSpeed(8, 0);
+    expect(internals.orbitInertiaX).toBeCloseTo(1, 6);
+  });
+
+  it("drops orbit inertia while frames are parked for the export modal", () => {
+    const { kit } = makePivotKit();
+    kit.setOrbitPivotCenter(new THREE.Vector3(0, 0, 0));
+    kit.enableDamping = true;
+    (kit as unknown as { orbitInertiaX: number }).orbitInertiaX = 1;
+    kit.showExportModal = true;
+    frame(kit);
+    expect((kit as unknown as { orbitInertiaX: number }).orbitInertiaX).toBe(0);
+
+    kit.showExportModal = false;
+    const before = kit.camera.position.clone();
+    frame(kit);
+    expect(kit.camera.position.distanceTo(before)).toBeCloseTo(0, 9);
+  });
 });
 
 describe("multi selection box frame updates", () => {
@@ -1244,7 +1299,7 @@ describe("focus-driven selection box lock state", () => {
     }
   });
 
-  it("setOrbitPivotCenter selection latch resets box to orange even when pivot unchanged", () => {
+  it("setOrbitPivotCenter resets box to orange even when pivot unchanged", () => {
     const { kit } = makeLockKit();
     const { helper, dispose } = attachBox(kit);
     try {

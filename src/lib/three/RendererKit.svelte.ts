@@ -146,7 +146,8 @@ export class RendererKit {
   private orbitLastX = 0;
   private orbitLastY = 0;
   // Orbit velocity in pixels per millisecond: tracks the pointer during a drag,
-  // then coasts after release, decaying per frame by ORBIT_DAMPING_FACTOR.
+  // then coasts after release, decaying by ORBIT_DAMPING_FACTOR per 60 Hz
+  // reference frame.
   private orbitInertiaX = 0;
   private orbitInertiaY = 0;
   private orbitSpeedSeeded = false;
@@ -383,6 +384,7 @@ export class RendererKit {
       this.lastFrameTime = now;
       this.lastNavTime = now;
       this.timer.update(now); // Drain accumulated time so playback doesn't jump
+      this.resetOrbitInertia();
       this.wasExportParked = true;
       return;
     }
@@ -778,8 +780,13 @@ export class RendererKit {
 
   private trackOrbitSpeed(dxPixels: number, dyPixels: number): void {
     const now = performance.now();
-    const dtMs = Math.min(Math.max(now - this.orbitLastMoveAt, 1), ORBIT_SPEED_WINDOW_MS);
+    const rawDtMs = now - this.orbitLastMoveAt;
     this.orbitLastMoveAt = now;
+    if (rawDtMs > ORBIT_SPEED_WINDOW_MS) {
+      this.resetOrbitInertia();
+      return;
+    }
+    const dtMs = Math.max(rawDtMs, 1);
     const blend = this.orbitSpeedSeeded ? dtMs / (dtMs + ORBIT_SPEED_WINDOW_MS) : 1;
     this.orbitSpeedSeeded = true;
     this.orbitInertiaX += (dxPixels / dtMs - this.orbitInertiaX) * blend;
@@ -807,9 +814,13 @@ export class RendererKit {
       this.resetOrbitInertia();
       return;
     }
-    const frameMs = this.timer.getDelta() * 1000;
-    this.orbitByPixels(this.orbitInertiaX * frameMs, this.orbitInertiaY * frameMs);
-    const keep = Math.pow(1 - ORBIT_DAMPING_FACTOR, frameMs / ORBIT_DAMPING_REFERENCE_MS);
+    const rawFrameMs = this.timer.getDelta() * 1000;
+    if (rawFrameMs > ORBIT_INERTIA_STALE_MS) {
+      this.resetOrbitInertia();
+      return;
+    }
+    this.orbitByPixels(this.orbitInertiaX * rawFrameMs, this.orbitInertiaY * rawFrameMs);
+    const keep = Math.pow(1 - ORBIT_DAMPING_FACTOR, rawFrameMs / ORBIT_DAMPING_REFERENCE_MS);
     this.orbitInertiaX *= keep;
     this.orbitInertiaY *= keep;
   }
